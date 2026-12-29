@@ -1,0 +1,37 @@
+{
+  "categories_review": {
+    "integration_type": "hub",
+    "source": "Bluadio DESIGN.md, owner MIT approval, gh repo view and PyPI fixture pins",
+    "value": [
+      "media_entertainment.speakers_audio"
+    ]
+  },
+  "default_branch": "main",
+  "readme": {
+    "descriptions": {
+      "en": "Manage Bluetooth speakers through Bluadio proxies in Home Assistant.",
+      "ko": "Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관리합니다."
+    },
+    "discussions": false,
+    "issues": true,
+    "license_name": "MIT License",
+    "license_notices": {
+      "en": [],
+      "ko": []
+    },
+    "related_projects": [],
+    "title": "Bluadio"
+  },
+  "readmes": [
+    "README.md",
+    "README.ko.md"
+  ],
+  "repository": "eigger/hass-bluadio",
+  "standards": {
+    "kind": "release",
+    "resolved_sha": "fea0ccb1a8457672a21750ed84c27fb1875742f5",
+    "tag": "v1.4.0"
+  },
+  "tests_workflow": "tests.yml",
+  "validate_workflow": "validate.yml"
+}

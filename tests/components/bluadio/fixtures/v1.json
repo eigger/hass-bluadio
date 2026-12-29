@@ -1,0 +1,644 @@
+{
+  "http": {
+    "POST /v1/enroll": {
+      "body": {
+        "code": "<code>",
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "device_key_secret": "<secret>",
+        "media_origins": [
+          "https://ha.example"
+        ]
+      },
+      "status": 200,
+      "response": {
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "api_major": 1,
+        "token": "<token>",
+        "scopes": [
+          "control",
+          "update"
+        ]
+      }
+    },
+    "DELETE /v1/session": {
+      "body": null,
+      "status": 204,
+      "response": null
+    },
+    "GET /v1/state": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "api_major": 1,
+        "service_version": "0.1.0.dev0",
+        "deployment": "standalone",
+        "capabilities": [
+          "self_update"
+        ],
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "seq": 0,
+        "adapters": [
+          {
+            "adapter_id": "hci0",
+            "powered": true
+          }
+        ],
+        "speakers": [
+          {
+            "device_key": "abababababababababababababababababababababababababababababababab",
+            "adapter_id": "hci0",
+            "speaker_id": "00000000-0000-4000-8000-000000000003",
+            "route_id": "00000000-0000-4000-8000-000000000004",
+            "bond_state": "paired",
+            "name_revision": 1,
+            "name": "Demo",
+            "device_name": "Demo",
+            "display_name": null,
+            "connection": "disconnected",
+            "playback": "idle",
+            "volume": 0.5,
+            "muted": false,
+            "error_code": null,
+            "lease_id": null,
+            "generation": null,
+            "command_seq": null
+          }
+        ],
+        "discovery_enabled": true,
+        "candidates": [],
+        "leases": [],
+        "maintenance": false
+      }
+    },
+    "GET /v1/events": {
+      "body": null,
+      "status": 101,
+      "response": null
+    },
+    "PUT /v1/media-origins": {
+      "body": {
+        "media_origins": [
+          "https://ha.example"
+        ]
+      },
+      "status": 200,
+      "response": {
+        "media_origins": [
+          "https://ha.example"
+        ]
+      }
+    },
+    "PUT /v1/discovery": {
+      "body": {
+        "enabled": true
+      },
+      "status": 200,
+      "response": {
+        "enabled": true
+      }
+    },
+    "POST /v1/scans": {
+      "body": {
+        "adapter_id": "hci0"
+      },
+      "status": 202,
+      "response": {
+        "scan_id": "00000000-0000-4000-8000-000000000009"
+      }
+    },
+    "GET /v1/scans/{scan_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "scan_id": "00000000-0000-4000-8000-000000000009",
+        "status": "completed",
+        "candidates": [
+          {
+            "device_key": "abababababababababababababababababababababababababababababababab",
+            "adapter_id": "hci0",
+            "scan_id": "00000000-0000-4000-8000-000000000009",
+            "candidate_id": "00000000-0000-4000-8000-00000000000a",
+            "name": "Demo",
+            "address_suffix": "AB:CD",
+            "capability": "a2dp_sink",
+            "expires_in_s": 600,
+            "rssi": -52
+          }
+        ]
+      }
+    },
+    "DELETE /v1/scans/{scan_id}": {
+      "body": null,
+      "status": 204,
+      "response": null
+    },
+    "POST /v1/leases": {
+      "body": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "request_id": "00000000-0000-4000-8000-000000000006"
+      },
+      "status": 201,
+      "response": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "status": "active",
+        "ttl_s": 15,
+        "termination_confirmed": false
+      }
+    },
+    "GET /v1/leases/{lease_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "status": "active",
+        "ttl_s": 15,
+        "termination_confirmed": false
+      }
+    },
+    "PUT /v1/leases/{lease_id}": {
+      "body": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "generation": 2
+      },
+      "status": 200,
+      "response": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "status": "active",
+        "ttl_s": 15,
+        "termination_confirmed": false
+      }
+    },
+    "DELETE /v1/leases/{lease_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "status": "released",
+        "ttl_s": 0,
+        "termination_confirmed": true
+      },
+      "query": {
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "generation": 2
+      }
+    },
+    "POST /v1/pairings": {
+      "body": {
+        "scan_id": "00000000-0000-4000-8000-000000000009",
+        "candidate_id": "00000000-0000-4000-8000-00000000000a",
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "lease_id": "00000000-0000-4000-8000-00000000000e",
+        "generation": 1,
+        "request_id": "00000000-0000-4000-8000-000000000007",
+        "name_revision": 1
+      },
+      "status": 202,
+      "response": {
+        "job_id": "00000000-0000-4000-8000-00000000000b"
+      }
+    },
+    "GET /v1/pairings/{job_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "status": "succeeded",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "route_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    "DELETE /v1/pairings/{job_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "status": "cancelled"
+      }
+    },
+    "PATCH /v1/speakers/{speaker_id}": {
+      "body": {
+        "name_revision": 2,
+        "display_name": "Room"
+      },
+      "status": 200,
+      "response": {
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "bond_state": "paired",
+        "name_revision": 2,
+        "name": "Room",
+        "device_name": "Demo",
+        "display_name": "Room",
+        "connection": "disconnected",
+        "playback": "idle",
+        "volume": 0.5,
+        "muted": false,
+        "error_code": null,
+        "lease_id": null,
+        "generation": null,
+        "command_seq": null
+      },
+      "headers": {
+        "If-Match": "\"00000000-0000-4000-8000-000000000004\""
+      }
+    },
+    "DELETE /v1/speakers/{speaker_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "unpair_status": "not_requested"
+      },
+      "headers": {
+        "If-Match": "\"00000000-0000-4000-8000-000000000004\""
+      }
+    },
+    "POST /v1/speakers/{speaker_id}/commands": {
+      "body": {
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "command_seq": 1,
+        "request_id": "00000000-0000-4000-8000-000000000008",
+        "command": "play_url",
+        "args": {
+          "url": "https://ha.example/audio.wav"
+        }
+      },
+      "status": 202,
+      "response": {
+        "request_id": "00000000-0000-4000-8000-000000000008"
+      }
+    },
+    "GET /v1/requests/{request_id}": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "kind": "command",
+        "status": "succeeded",
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "error_code": null
+      }
+    },
+    "GET /v1/update": {
+      "body": null,
+      "status": 200,
+      "response": {
+        "installed_version": "0.1.0.dev0",
+        "deployment": "standalone",
+        "latest_version": null,
+        "supported_api_majors": [
+          1
+        ],
+        "release_url": null,
+        "request_id": null,
+        "status": "idle",
+        "error_code": null
+      }
+    },
+    "POST /v1/update": {
+      "body": {
+        "version": "0.1.0",
+        "request_id": "00000000-0000-4000-8000-00000000000d"
+      },
+      "status": 202,
+      "response": {
+        "request_id": "00000000-0000-4000-8000-00000000000d"
+      }
+    }
+  },
+  "events": [
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 0,
+      "type": "snapshot",
+      "data": {
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "api_major": 1,
+        "service_version": "0.1.0.dev0",
+        "deployment": "standalone",
+        "capabilities": [
+          "self_update"
+        ],
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "seq": 0,
+        "adapters": [
+          {
+            "adapter_id": "hci0",
+            "powered": true
+          }
+        ],
+        "speakers": [
+          {
+            "device_key": "abababababababababababababababababababababababababababababababab",
+            "adapter_id": "hci0",
+            "speaker_id": "00000000-0000-4000-8000-000000000003",
+            "route_id": "00000000-0000-4000-8000-000000000004",
+            "bond_state": "paired",
+            "name_revision": 1,
+            "name": "Demo",
+            "device_name": "Demo",
+            "display_name": null,
+            "connection": "disconnected",
+            "playback": "idle",
+            "volume": 0.5,
+            "muted": false,
+            "error_code": null,
+            "lease_id": null,
+            "generation": null,
+            "command_seq": null
+          }
+        ],
+        "discovery_enabled": true,
+        "candidates": [],
+        "leases": [],
+        "maintenance": false
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 1,
+      "type": "discovery.updated",
+      "data": {
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "scan_id": "00000000-0000-4000-8000-000000000009",
+        "candidate_id": "00000000-0000-4000-8000-00000000000a",
+        "name": "Demo",
+        "address_suffix": "AB:CD",
+        "capability": "a2dp_sink",
+        "expires_in_s": 600,
+        "rssi": -52
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 2,
+      "type": "discovery.expired",
+      "data": {
+        "scan_id": "00000000-0000-4000-8000-000000000009",
+        "candidate_id": "00000000-0000-4000-8000-00000000000a"
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 3,
+      "type": "speaker.updated",
+      "data": {
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "bond_state": "paired",
+        "name_revision": 2,
+        "name": "Room",
+        "device_name": "Demo",
+        "display_name": "Room",
+        "connection": "disconnected",
+        "playback": "idle",
+        "volume": 0.5,
+        "muted": false,
+        "error_code": null,
+        "lease_id": null,
+        "generation": null,
+        "command_seq": null
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 4,
+      "type": "command.finished",
+      "data": {
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "command_seq": 1,
+        "request_id": "00000000-0000-4000-8000-000000000008",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "error_code": null
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 5,
+      "type": "speaker.removed",
+      "data": {
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "route_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 6,
+      "type": "speaker.added",
+      "data": {
+        "device_key": "abababababababababababababababababababababababababababababababab",
+        "adapter_id": "hci0",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "route_id": "00000000-0000-4000-8000-00000000000f",
+        "bond_state": "paired",
+        "name_revision": 1,
+        "name": "Demo",
+        "device_name": "Demo",
+        "display_name": null,
+        "connection": "disconnected",
+        "playback": "idle",
+        "volume": 0.5,
+        "muted": false,
+        "error_code": null,
+        "lease_id": null,
+        "generation": null,
+        "command_seq": null
+      }
+    }
+  ],
+  "gap": [
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 0,
+      "type": "snapshot",
+      "data": {
+        "bridge_id": "00000000-0000-4000-8000-000000000001",
+        "api_major": 1,
+        "service_version": "0.1.0.dev0",
+        "deployment": "standalone",
+        "capabilities": [
+          "self_update"
+        ],
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "seq": 0,
+        "adapters": [
+          {
+            "adapter_id": "hci0",
+            "powered": true
+          }
+        ],
+        "speakers": [
+          {
+            "device_key": "abababababababababababababababababababababababababababababababab",
+            "adapter_id": "hci0",
+            "speaker_id": "00000000-0000-4000-8000-000000000003",
+            "route_id": "00000000-0000-4000-8000-000000000004",
+            "bond_state": "paired",
+            "name_revision": 1,
+            "name": "Demo",
+            "device_name": "Demo",
+            "display_name": null,
+            "connection": "disconnected",
+            "playback": "idle",
+            "volume": 0.5,
+            "muted": false,
+            "error_code": null,
+            "lease_id": null,
+            "generation": null,
+            "command_seq": null
+          }
+        ],
+        "discovery_enabled": true,
+        "candidates": [],
+        "leases": [],
+        "maintenance": false
+      }
+    },
+    {
+      "epoch": "00000000-0000-4000-8000-00000000000c",
+      "seq": 2,
+      "type": "discovery.expired",
+      "data": {
+        "scan_id": "00000000-0000-4000-8000-000000000009",
+        "candidate_id": "00000000-0000-4000-8000-00000000000a"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "status": 401,
+      "response": {
+        "error_code": "unauthorized",
+        "retryable": false
+      }
+    },
+    {
+      "status": 403,
+      "response": {
+        "error_code": "forbidden",
+        "retryable": false
+      }
+    },
+    {
+      "status": 404,
+      "response": {
+        "error_code": "not_found",
+        "retryable": false
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error_code": "busy",
+        "retryable": false
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error_code": "candidate_expired",
+        "retryable": false
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error_code": "lease_expired",
+        "retryable": false
+      }
+    },
+    {
+      "status": 409,
+      "response": {
+        "error_code": "request_conflict",
+        "retryable": false
+      }
+    },
+    {
+      "status": 412,
+      "response": {
+        "error_code": "route_mismatch",
+        "retryable": false
+      }
+    },
+    {
+      "status": 422,
+      "response": {
+        "error_code": "invalid_argument",
+        "retryable": false
+      }
+    }
+  ],
+  "duplicate": {
+    "replay": {
+      "body": {
+        "lease_id": "00000000-0000-4000-8000-000000000005",
+        "generation": 2,
+        "command_seq": 1,
+        "request_id": "00000000-0000-4000-8000-000000000008",
+        "command": "play_url",
+        "args": {
+          "url": "https://ha.example/audio.wav"
+        }
+      },
+      "status": 202,
+      "response": {
+        "request_id": "00000000-0000-4000-8000-000000000008"
+      }
+    },
+    "conflict": {
+      "lease_id": "00000000-0000-4000-8000-000000000005",
+      "generation": 2,
+      "command_seq": 1,
+      "request_id": "00000000-0000-4000-8000-000000000008",
+      "command": "stop",
+      "args": {}
+    }
+  }
+}

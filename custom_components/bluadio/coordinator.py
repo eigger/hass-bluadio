@@ -1,0 +1,66 @@
+"""Isolate each bridge's availability and event cursor."""
+
+import aiohttp
+import asyncio
+import logging
+from datetime import timedelta
+
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import BridgeError
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def changed(cursor, event):
+    """Duplicates are harmless. Any advance, gap or restart needs authoritative state."""
+    return event["epoch"] != cursor["epoch"] or event["seq"] > cursor["seq"]
+
+
+class Bridge(DataUpdateCoordinator):
+    def __init__(self, hass, entry, bridge_id, client):
+        super().__init__(
+            hass,
+            _LOGGER,
+            name="Bluadio",
+            config_entry=entry,
+            update_interval=timedelta(seconds=30),
+        )
+        self.client = client
+        self.bridge_id = bridge_id
+
+    async def _async_update_data(self):
+        try:
+            return await self.client.state(self.bridge_id)
+        except BridgeError as err:
+            raise UpdateFailed(str(err)) from err
+
+    async def watch(self):
+        delay = 1
+        while True:
+            try:
+                async for event in self.client.events():
+                    if (
+                        self.last_update_success
+                        and event["type"] != "snapshot"
+                        and (
+                            event["epoch"] != self.data["epoch"]
+                            or event["seq"] > self.data["seq"] + 1
+                        )
+                    ):
+                        break
+                    if not self.last_update_success or changed(self.data, event):
+                        await self.async_refresh()
+                    delay = 1
+            except (
+                aiohttp.ClientError,
+                ValueError,
+                TypeError,
+                KeyError,
+                OSError,
+                TimeoutError,
+                BridgeError,
+            ):
+                pass
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)

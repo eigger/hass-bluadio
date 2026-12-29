@@ -55,15 +55,19 @@
 
 ## H0. 저장소와 기준 확정
 
-- [ ] 사용자 변경과 기존 Git 이력을 확인한다. 신규라면 문서 3개와 최소 제외 규칙으로 첫 로컬 커밋을 만든다. 최초 push 전에 eigger/hass-bluadio 원격을 확인해 연결하고 push 후 기본 브랜치를 확인한다.
-- [ ] eigger/hass-repo-standards의 AGENTS.md, README, docs/adoption.md, docs/checklist.md와 templates/integration/USAGE.md를 읽는다. DESIGN 기준 v1.4.0의 resolved SHA를 검증하고 최신 기준과 차이를 확인한다. 대상 저장소의 공통 지침은 유지한다.
-- [ ] 도메인, 실제 URL, 권한, 라이선스, 버전 하한 검증 계획과 ZIP 첨부 가능 여부를 확인한다. 미확인 값은 임의 입력하지 않는다.
+- [x] 사용자 변경과 기존 Git 이력을 확인한다. 신규라면 문서 3개와 최소 제외 규칙으로 첫 로컬 커밋을 만든다. 최초 push 전에 eigger/hass-bluadio 원격을 확인해 연결하고 push 후 기본 브랜치를 확인한다.
+- [x] eigger/hass-repo-standards의 AGENTS.md, README, docs/adoption.md, docs/checklist.md와 templates/integration/USAGE.md를 읽는다. DESIGN 기준 v1.4.0의 resolved SHA를 검증하고 최신 기준과 차이를 확인한다. 대상 저장소의 공통 지침은 유지한다.
+- [x] 도메인, 실제 URL, 권한, 라이선스, 버전 하한 검증 계획과 ZIP 첨부 가능 여부를 확인한다. 미확인 값은 임의 입력하지 않는다.
+
+근거 — Git 이력 없는 문서 3개에서 890fc90 생성 후 사용자 승인으로 공개 origin 생성 및 main push. gh repo view로 eigger/hass-bluadio, ADMIN, main 확인. MIT 승인. immutable-releases API enabled=false로 첨부 가능 설정 확인, 실제 첨부는 H9. 중앙 5개 문서 및 chirp·catprinter 구조 참조. git ls-remote HEAD, v1.4.0 및 로컬 HEAD 모두 fea0ccb1a8457672a21750ed84c27fb1875742f5. manage_integration.py verify-release 성공.
 
 ## H1. HA 구조와 표준 채택 준비
 
-- [ ] custom_components/bluadio와 tests/components/bluadio를 구성한다. manifest, const, config_flow, api, coordinator, 플랫폼과 번역을 역할별로 배치한다. SBC 전용 라이브러리를 HA에 설치하지 않는다.
-- [ ] 중앙 도구의 변경 계획을 검토하고 공통 템플릿을 적용한다. .hass-standards.json, STANDARDS.md, ADOPTION_CHECKLIST.md에 기준, 근거, 미확인 항목을 기록한다. 필수 검증은 실제 완료 전 TODO로 유지한다.
-- [ ] HA와 pytest-homeassistant-custom-component의 호환 조합에서 최소 로딩 테스트를 작성한다. 런타임 요구사항과 테스트 환경을 분리한다.
+- [x] custom_components/bluadio와 tests/components/bluadio를 구성한다. manifest, const, config_flow, api, coordinator, 플랫폼과 번역을 역할별로 배치한다. SBC 전용 라이브러리를 HA에 설치하지 않는다.
+- [x] 중앙 도구의 변경 계획을 검토하고 공통 템플릿을 적용한다. .hass-standards.json, STANDARDS.md, ADOPTION_CHECKLIST.md에 기준, 근거, 미확인 항목을 기록한다. 필수 검증은 실제 완료 전 TODO로 유지한다.
+- [x] HA와 pytest-homeassistant-custom-component의 호환 조합에서 최소 로딩 테스트를 작성한다. 런타임 요구사항과 테스트 환경을 분리한다.
+
+근거 — 중앙 plan 검토 후 adopt apply, MIT 확인 후 README 재생성. WSL CPython 3.14.7에서 pytest 플러그인 0.13.340 / 0.13.375, HA 2026.6.4 / 2026.10.4 각각 python -m pytest 5 passed. habluetooth 최신 의존성의 recover_adapter 누락으로 초기 실패 후 HA constraints의 6.8.1 / 7.1.2로 고정. uv pip check 양쪽 성공. 최신 HA 2026.12.4와 플러그인 지원 상한은 다르며 별도 검증 필요. HA fixture와 모의 API 사용. 실제 서비스·장치 미검증.
 
 ## H2. API와 프록시 수명주기
 

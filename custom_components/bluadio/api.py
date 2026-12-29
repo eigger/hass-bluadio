@@ -1,0 +1,80 @@
+"""Pinned HTTPS transport. Never follow redirects or replay mutations."""
+
+import asyncio
+import json
+from urllib.parse import quote
+
+import aiohttp
+from homeassistant.exceptions import HomeAssistantError
+
+
+class BridgeError(HomeAssistantError):
+    """Sanitized protocol failure."""
+
+
+class Client:
+    """One authenticated bridge."""
+
+    def __init__(self, session, address, fingerprint, token=None):
+        self.session = session
+        self.base = address + "/v1/"
+        self.pin = aiohttp.Fingerprint(bytes.fromhex(fingerprint))
+        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    async def request(self, method, path, body=None, *, route=None, params=None):
+        headers = self.headers.copy()
+        if route:
+            headers["If-Match"] = f'"{route}"'
+        try:
+            async with (
+                asyncio.timeout(10),
+                self.session.request(
+                    method,
+                    self.base + path,
+                    ssl=self.pin,
+                    headers=headers,
+                    json=body,
+                    params=params,
+                    allow_redirects=False,
+                ) as response,
+            ):
+                if response.status == 204:
+                    return None
+                data = await response.json()
+                if not isinstance(data, dict) or not 200 <= response.status < 300:
+                    raise BridgeError(
+                        f"Bluadio HTTP {response.status}. Refresh bridge state."
+                    )
+                return data
+        except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
+            raise BridgeError(
+                "Check bridge connectivity and certificate fingerprint."
+            ) from None
+
+    async def state(self, bridge_id):
+        state = await self.request("GET", "state")
+        if (
+            state.get("bridge_id") != bridge_id
+            or state.get("api_major") != 1
+            or not isinstance(state.get("seq"), int)
+            or not state.get("epoch")
+            or any(
+                not isinstance(state.get(k), list)
+                for k in ("speakers", "candidates", "leases", "adapters")
+            )
+        ):
+            raise BridgeError("Check bridge identity and API version.")
+        return state
+
+    async def lookup(self, request_id):
+        return await self.request("GET", "requests/" + quote(request_id, safe=""))
+
+    async def events(self):
+        # Use an explicit Upgrade request policy. aiohttp ws_connect follows redirects.
+        async with self.session.ws_connect(
+            self.base + "events", ssl=self.pin, headers=self.headers, heartbeat=30
+        ) as socket:
+            async for message in socket:
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    break
+                yield json.loads(message.data)

@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Register proxy",
+        "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.",
+        "data": {
+          "address": "Address",
+          "fingerprint": "Certificate fingerprint",
+          "code": "One-time code"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Check address and fingerprint, then issue a new code.",
+      "invalid": "Check the fields and Home Assistant URL."
+    },
+    "abort": {
+      "already_configured": "Already registered.",
+      "added": "Proxy added.",
+      "unsupported": "Unsupported API."
+    }
+  }
+}

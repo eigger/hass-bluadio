@@ -1,0 +1,32 @@
+name: Tests
+'on':
+  push:
+    branches:
+    - main
+  pull_request: null
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  current:
+    uses: eigger/hass-repo-standards/.github/workflows/python-tests.yml@v1.4.0
+    with:
+      standards-ref: fea0ccb1a8457672a21750ed84c27fb1875742f5
+      domain: bluadio
+      python-versions: '["3.14"]'
+      requirements: requirements_test.txt
+      test-profile: ha
+      pytest-args: tests/components/bluadio/ -v
+  minimum:
+    uses: eigger/hass-repo-standards/.github/workflows/python-tests.yml@v1.4.0
+    with:
+      standards-ref: fea0ccb1a8457672a21750ed84c27fb1875742f5
+      domain: bluadio
+      python-versions: '["3.14"]'
+      requirements: requirements_test_min.txt
+      test-profile: ha
+      pytest-args: tests/components/bluadio/ -v
+      expected-ha-version: 2026.6.4
