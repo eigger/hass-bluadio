@@ -57,9 +57,68 @@ class Sessions:
             "owners": {},
             "pending": {},
         }
+        self.updates = self.data.setdefault("updates", {})
         self.owners = self.data["owners"]
         self.uncertain.update(self.owners)
         await self.cleanup()
+        for key in list(self.data["pending"]):
+            try:
+                await self.recover_pair(key)
+            except BridgeError:
+                continue
+
+    async def recover_pair(self, key):
+        """Resolve only the previously authorized job. Never reissue it."""
+        pending = self.data["pending"][key]
+        if key in self.owners:
+            await self.release(key)
+        sid = pending["speaker_id"]
+        bid = pending["bridge_id"]
+        client = self.bridges[bid].client
+        if pending.get("submitted") and not pending.get("route_id"):
+            if not pending.get("job_id"):
+                lookup = await client.lookup(pending["request_id"])
+                if not lookup.get("job_id"):
+                    if lookup.get("status") in ("failed", "cancelled"):
+                        del self.data["pending"][key]
+                        await self.save()
+                        return
+                    raise BridgeError("Pairing result is unknown.")
+                pending["job_id"] = lookup["job_id"]
+            job = await client.request("GET", "pairings/" + pending["job_id"])
+            if job["status"] == "succeeded" and job["speaker_id"] == sid:
+                pending["route_id"] = job["route_id"]
+            elif job["status"] not in ("failed", "cancelled"):
+                raise BridgeError("Pairing is unresolved.")
+        if pending.get("route_id"):
+            speakers = dict(self.entry.data["speakers"])
+            speaker = speakers.get(
+                sid,
+                {
+                    "name": pending["name"],
+                    "device_key": key,
+                    "revision": 1,
+                    "routes": {},
+                },
+            )
+            if (
+                speaker.get("deleting")
+                or speaker["device_key"] != key
+                or speaker["routes"].get(bid, pending["route_id"])
+                != pending["route_id"]
+            ):
+                raise BridgeError("Check registered routes.")
+            first = sid not in speakers
+            speakers[sid] = dict(
+                speaker, routes={**speaker["routes"], bid: pending["route_id"]}
+            )
+            self.hass.config_entries.async_update_entry(
+                self.entry, data={**self.entry.data, "speakers": speakers}
+            )
+            if first and hasattr(self, "add"):
+                self.add(sid)
+        del self.data["pending"][key]
+        await self.save()
 
     async def save(self):
         async with self.writer:
@@ -194,6 +253,9 @@ class Sessions:
             )
             if not response or response.get("request_id") != owner["command_id"]:
                 raise BridgeError("Command receipt is unknown.")
+        except asyncio.CancelledError:
+            self.uncertain.add(key)
+            raise
         except BridgeError:
             self.uncertain.add(key)
             result = await client.lookup(owner["command_id"])

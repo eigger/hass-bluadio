@@ -32,6 +32,14 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_init(self, user_input=None):
+        if self.runtime.data["pending"]:
+            for key in list(self.runtime.data["pending"]):
+                if not self.runtime.locks[key].locked():
+                    async with self.runtime.locks[key]:
+                        try:
+                            await self.runtime.recover_pair(key)
+                        except BridgeError:
+                            pass
         choices = ["approve", "scan", "discovery", "proxy"]
         if self.speakers:
             choices.append("manage")
@@ -146,6 +154,7 @@ class Options(config_entries.OptionsFlow):
             return self.async_create_entry(data={})
         if not candidates:
             return self.async_abort(reason="expired")
+        self.prior = {s["device_key"]: sid for sid, s in self.speakers.items()}
         labels = {
             k: f"{c['name']} ({c['address_suffix']}) — {self.proxies()[bid]} / {c['adapter_id']}"
             for k, (bid, c) in candidates.items()
@@ -165,6 +174,8 @@ class Options(config_entries.OptionsFlow):
                 (i for i, s in self.speakers.items() if s["device_key"] == key),
                 str(uuid4()),
             )
+            if self.prior.get(key) != (sid if sid in self.speakers else None):
+                raise BridgeError("Registration changed. Review the new route.")
             speaker = self.speakers.get(
                 sid, {"name": name, "device_key": key, "routes": {}, "revision": 1}
             )
@@ -182,6 +193,8 @@ class Options(config_entries.OptionsFlow):
             client = rt.bridges[bid].client
             try:
                 owner = await rt.acquire(key, sid, bid, c["adapter_id"])
+                pending["submitted"] = True
+                await rt.save()
                 job = await client.request(
                     "POST",
                     "pairings",
@@ -213,16 +226,8 @@ class Options(config_entries.OptionsFlow):
                 await rt.save()
             finally:
                 await rt.release(key)
-            first = sid not in self.speakers
-            self.save(
-                sid,
-                dict(speaker, routes={**speaker["routes"], bid: pending["route_id"]}),
-            )
-            del rt.data["pending"][key]
-            await rt.save()
+            await rt.recover_pair(key)
             await rt.bridges[bid].async_refresh()
-            if first:
-                rt.add(sid)
 
     async def async_step_manage(self, user_input=None):
         if user_input:

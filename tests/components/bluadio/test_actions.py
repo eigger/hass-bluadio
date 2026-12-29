@@ -137,3 +137,85 @@ async def test_unconfirmed_restart(hass, rig, monkeypatch):
     assert key in entry.runtime_data.uncertain
     with pytest.raises(BridgeError):
         await entry.runtime_data.acquire(key, sid, bid, "hci0", route)
+
+
+async def test_cancelled_command(hass, rig, monkeypatch):
+    import asyncio
+
+    entry, _, _ = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, route = next(iter(speaker["routes"].items()))
+    key = speaker["device_key"]
+    await rt.acquire(key, sid, bid, "adapter-demo", route)
+    client = rt.bridges[bid].client
+    with monkeypatch.context() as patch:
+        post = AsyncMock(side_effect=asyncio.CancelledError)
+        patch.setattr(client, "request", post)
+        with pytest.raises(asyncio.CancelledError):
+            await rt.command(key, "play_url", {})
+        with pytest.raises(BridgeError):
+            await rt.command(key, "resume", {})
+        post.assert_awaited_once()
+    await rt.release(key)
+
+
+async def test_pending_recovery(hass, rig, monkeypatch):
+    entry, _, _ = rig
+    rt = entry.runtime_data
+    bid = next(iter(rt.bridges))
+    rt.data["pending"]["other"] = {
+        "bridge_id": bid,
+        "speaker_id": "other",
+        "submitted": True,
+        "job_id": "job",
+        "name": "Other",
+    }
+    await rt.save()
+    read = AsyncMock(return_value={"status": "cancelled"})
+    monkeypatch.setattr(rt.bridges[bid].client, "request", read)
+    await rt.recover_pair("other")
+    read.assert_awaited_once_with("GET", "pairings/job")
+    assert not rt.data["pending"]
+
+
+async def test_stale_approval(hass, rig):
+    from unittest.mock import PropertyMock, patch
+
+    from custom_components.bluadio.options import Options
+
+    entry, calls, _ = rig
+    flow = Options()
+    flow.prior = {}
+    calls.clear()
+    with patch.object(
+        Options, "config_entry", new_callable=PropertyMock, return_value=entry
+    ):
+        with pytest.raises(BridgeError, match="Registration changed"):
+            await flow.pair(
+                "other",
+                {
+                    "device_key": next(iter(entry.data["speakers"].values()))[
+                        "device_key"
+                    ]
+                },
+                "Room",
+            )
+    assert not calls
+
+
+async def test_lost_update_receipt(hass, rig, monkeypatch):
+    from custom_components.bluadio.update import Service
+
+    entry, _, _ = rig
+    rt = entry.runtime_data
+    b = next(iter(rt.bridges.values()))
+    b.data["update"]["latest_version"] = "0.1.0"
+    service = Service(b, rt)
+    request = AsyncMock(side_effect=BridgeError("timeout"))
+    monkeypatch.setattr(b.client, "request", request)
+    for _ in range(2):
+        with pytest.raises(BridgeError):
+            await service.async_install(None, False)
+    assert [c.args[0] for c in request.await_args_list] == ["POST", "GET"]
+    assert request.await_args_list[-1].args[1] == "requests/" + rt.updates[b.bridge_id]

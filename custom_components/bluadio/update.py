@@ -85,10 +85,21 @@ class Service(CoordinatorEntity, UpdateEntity):
             raise BridgeError("Stop playback and check update compatibility.")
         self.installing = True
         try:
+            previous = self.sessions.updates.get(b.bridge_id)
+            if previous:
+                result = await b.client.lookup(previous)
+                if result.get("status") in ("failed", "cancelled", "succeeded"):
+                    del self.sessions.updates[b.bridge_id]
+                    await self.sessions.save()
+                await b.async_refresh()
+                raise BridgeError("Review the previous update before installing.")
+            request_id = str(uuid4())
+            self.sessions.updates[b.bridge_id] = request_id
+            await self.sessions.save()
             await b.client.request(
                 "POST",
                 "update",
-                {"version": self.latest_version, "request_id": str(uuid4())},
+                {"version": self.latest_version, "request_id": request_id},
             )
             await b.async_refresh()
         finally:
