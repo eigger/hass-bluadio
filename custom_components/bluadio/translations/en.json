@@ -20,5 +20,67 @@
       "added": "Proxy added.",
       "unsupported": "Unsupported API."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "menu_options": {
+          "scan": "Scan now",
+          "discovery": "Automatic discovery",
+          "approve": "Approve pairing",
+          "manage": "Manage speaker",
+          "proxy": "Reauthenticate or remove proxy"
+        }
+      },
+      "scan": {
+        "title": "Scan now",
+        "data": {
+          "bridge": "Proxy"
+        }
+      },
+      "discovery": {
+        "title": "Automatic discovery",
+        "data": {
+          "bridge": "Proxy",
+          "enabled": "Enabled"
+        }
+      },
+      "approve": {
+        "title": "Approve pairing",
+        "data": {
+          "candidate": "Speaker and route",
+          "name": "Speaker name"
+        }
+      },
+      "manage": {
+        "title": "Manage speaker",
+        "data": {
+          "speaker": "Speaker"
+        }
+      },
+      "edit": {
+        "title": "Manage speaker",
+        "data": {
+          "name": "Speaker name",
+          "proxy": "Proxy",
+          "remove": "Remove speaker and all routes"
+        }
+      },
+      "proxy": {
+        "title": "Reauthenticate or remove proxy",
+        "data": {
+          "bridge": "Proxy",
+          "remove": "Remove instead of reauthenticating"
+        }
+      }
+    },
+    "abort": {
+      "failed": "Check the bridge and pairing state before trying again.",
+      "expired": "No valid candidate. Scan again.",
+      "scanning": "Scan started. Return to Approve pairing.",
+      "busy": "Stop playback and check pending operations.",
+      "reauth": "Open the reauthentication card in Devices & services.",
+      "in_use": "Remove routes first. For the last proxy remove the integration."
+    }
   }
 }

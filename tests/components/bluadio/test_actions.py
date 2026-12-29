@@ -1,0 +1,139 @@
+"""Exercise HA options and service actions against a stateful bridge."""
+
+from copy import deepcopy
+from unittest.mock import AsyncMock
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.bluadio.api import BridgeError, Client
+
+
+@pytest.fixture
+async def rig(hass, contract, mock_config_entry, monkeypatch):
+    http = contract["http"]
+    state = http["GET /v1/state"]["response"]
+    speaker = state["speakers"].pop()
+    candidate = http["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
+    state["candidates"] = [candidate]
+    calls = []
+    active = {}
+
+    async def request(self, method, path, body=None, **kw):
+        calls.append((method, path, body))
+        if path == "update":
+            return http["GET /v1/update"]["response"]
+        if path == "state":
+            return deepcopy(state)
+        if path == "leases":
+            active.update(body, status="active")
+            return dict(active)
+        if path.startswith("leases/"):
+            assert kw["params"]["generation"] == str(active["generation"])
+            return dict(active, status="released", termination_confirmed=True)
+        if path == "pairings":
+            speaker["speaker_id"] = body["speaker_id"]
+            return {"job_id": "job"}
+        if path == "pairings/job":
+            state["speakers"] = [speaker]
+            return {
+                "status": "succeeded",
+                "speaker_id": speaker["speaker_id"],
+                "route_id": speaker["route_id"],
+            }
+        if path.endswith("/commands"):
+            if body["command"] == "pause":
+                raise BridgeError("timeout")
+            return {"request_id": body["request_id"]}
+        if path.startswith("requests/"):
+            return {"status": "unknown"}
+        if path.startswith("speakers/"):
+            assert kw["route"] == speaker["route_id"]
+            return {}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(Client, "request", request)
+    entry = mock_config_entry
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "controller_id": "controller"}
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert all(method == "GET" for method, _, _ in calls)
+    flow = hass.config_entries.options
+    result = await flow.async_init(entry.entry_id)
+    fid = result["flow_id"]
+    await flow.async_configure(fid, {"next_step_id": "approve"})
+    result = await flow.async_configure(
+        fid,
+        {
+            "candidate": "/".join(
+                (state["bridge_id"], candidate["scan_id"], candidate["candidate_id"])
+            )
+        },
+    )
+    assert result["type"] == "create_entry", result
+    await hass.async_block_till_done()
+    (player,) = hass.states.async_all("media_player")
+    return entry, calls, player.entity_id
+
+
+async def test_play_and_lost_response(hass, rig):
+    entry, calls, entity = rig
+
+    async def action(name, **kwargs):
+        await hass.services.async_call(
+            "media_player", name, dict(entity_id=entity, **kwargs), blocking=True
+        )
+
+    calls.clear()
+    await action("volume_set", volume_level=0.3)
+    assert not calls
+    await action(
+        "play_media",
+        media_content_type="music",
+        media_content_id="https://ha.example/a.wav",
+    )
+    assert calls[-1][2]["args"]["volume"] == 0.3
+    assert hass.states.get(entity).state != "playing"
+    with pytest.raises(HomeAssistantError):
+        await action("media_pause")
+    assert calls[-1][1].startswith("requests/")
+    with pytest.raises(HomeAssistantError):
+        await action("media_play")
+    assert len([c for c in calls if c[1].endswith("/commands")]) == 2
+    await action("media_stop")
+    assert not entry.runtime_data.owners
+
+
+async def test_manage(hass, rig):
+    entry, _, entity = rig
+    flow = hass.config_entries.options
+    (sid,) = entry.data["speakers"]
+    for remove in (False, True):
+        fid = (await flow.async_init(entry.entry_id))["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "manage"})
+        await flow.async_configure(fid, {"speaker": sid})
+        result = await flow.async_configure(
+            fid, {"name": "Room", "proxy": "auto", "remove": remove}
+        )
+        assert result["type"] == "create_entry"
+        await hass.async_block_till_done()
+        assert (hass.states.get(entity) is None) == remove
+    assert not entry.data["speakers"]
+
+
+async def test_unconfirmed_restart(hass, rig, monkeypatch):
+    entry, _, _ = rig
+    runtime = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, route = next(iter(speaker["routes"].items()))
+    key = speaker["device_key"]
+    await runtime.acquire(key, sid, bid, "hci0", route)
+    monkeypatch.setattr(
+        Client, "request", AsyncMock(side_effect=BridgeError("offline"))
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert key in entry.runtime_data.uncertain
+    with pytest.raises(BridgeError):
+        await entry.runtime_data.acquire(key, sid, bid, "hci0", route)

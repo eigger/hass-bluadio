@@ -10,8 +10,10 @@
 
 import json
 from pathlib import Path
+
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
 from custom_components.bluadio.api import Client
 
 
@@ -40,7 +42,11 @@ def mock_config_entry(contract):
         unique_id="bluadio",
         data={
             "bridges": {
-                key: dict(address="https://bridge", fingerprint="ab" * 32, token="test")
+                key: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "test",
+                }
             },
             "speakers": {},
             "scopes": {key: ["control", "update"]},

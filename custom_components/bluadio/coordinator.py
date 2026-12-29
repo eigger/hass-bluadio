@@ -1,10 +1,10 @@
 """Isolate each bridge's availability and event cursor."""
 
-import aiohttp
 import asyncio
 import logging
 from datetime import timedelta
 
+import aiohttp
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import BridgeError
@@ -26,12 +26,26 @@ class Bridge(DataUpdateCoordinator):
             config_entry=entry,
             update_interval=timedelta(seconds=30),
         )
+        self.can_update = "update" in entry.data.get("scopes", {}).get(bridge_id, [])
         self.client = client
         self.bridge_id = bridge_id
 
     async def _async_update_data(self):
         try:
-            return await self.client.state(self.bridge_id)
+            state = await self.client.state(self.bridge_id)
+            if (
+                self.can_update
+                and state.get("deployment") == "standalone"
+                and "self_update" in state.get("capabilities", [])
+            ):
+                try:
+                    state = {
+                        **state,
+                        "update": await self.client.request("GET", "update"),
+                    }
+                except BridgeError:
+                    pass
+            return state
         except BridgeError as err:
             raise UpdateFailed(str(err)) from err
 
@@ -48,6 +62,7 @@ class Bridge(DataUpdateCoordinator):
                             or event["seq"] > self.data["seq"] + 1
                         )
                     ):
+                        await self.async_refresh()
                         break
                     if not self.last_update_success or changed(self.data, event):
                         await self.async_refresh()

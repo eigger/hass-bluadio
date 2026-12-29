@@ -40,14 +40,19 @@
         "seq": 0,
         "adapters": [
           {
-            "adapter_id": "hci0",
-            "powered": true
+            "adapter_id": "adapter-demo",
+            "powered": true,
+            "transport": "unknown",
+            "name": "Demo adapter",
+            "available": true,
+            "capacity": 1,
+            "active_speaker_ids": []
           }
         ],
         "speakers": [
           {
             "device_key": "abababababababababababababababababababababababababababababababab",
-            "adapter_id": "hci0",
+            "adapter_id": "adapter-demo",
             "speaker_id": "00000000-0000-4000-8000-000000000003",
             "route_id": "00000000-0000-4000-8000-000000000004",
             "bond_state": "paired",
@@ -100,7 +105,7 @@
     },
     "POST /v1/scans": {
       "body": {
-        "adapter_id": "hci0"
+        "adapter_id": "adapter-demo"
       },
       "status": 202,
       "response": {
@@ -116,7 +121,7 @@
         "candidates": [
           {
             "device_key": "abababababababababababababababababababababababababababababababab",
-            "adapter_id": "hci0",
+            "adapter_id": "adapter-demo",
             "scan_id": "00000000-0000-4000-8000-000000000009",
             "candidate_id": "00000000-0000-4000-8000-00000000000a",
             "name": "Demo",
@@ -139,7 +144,7 @@
         "bridge_id": "00000000-0000-4000-8000-000000000001",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "lease_id": "00000000-0000-4000-8000-000000000005",
         "generation": 2,
         "purpose": "playback",
@@ -152,7 +157,7 @@
         "bridge_id": "00000000-0000-4000-8000-000000000001",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "lease_id": "00000000-0000-4000-8000-000000000005",
         "generation": 2,
         "purpose": "playback",
@@ -170,7 +175,7 @@
         "bridge_id": "00000000-0000-4000-8000-000000000001",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "lease_id": "00000000-0000-4000-8000-000000000005",
         "generation": 2,
         "purpose": "playback",
@@ -192,7 +197,7 @@
         "bridge_id": "00000000-0000-4000-8000-000000000001",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "lease_id": "00000000-0000-4000-8000-000000000005",
         "generation": 2,
         "purpose": "playback",
@@ -210,7 +215,7 @@
         "bridge_id": "00000000-0000-4000-8000-000000000001",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "lease_id": "00000000-0000-4000-8000-000000000005",
         "generation": 2,
         "purpose": "playback",
@@ -264,7 +269,7 @@
       "status": 200,
       "response": {
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "route_id": "00000000-0000-4000-8000-000000000004",
         "bond_state": "paired",
@@ -365,14 +370,19 @@
         "seq": 0,
         "adapters": [
           {
-            "adapter_id": "hci0",
-            "powered": true
+            "adapter_id": "adapter-demo",
+            "powered": true,
+            "transport": "unknown",
+            "name": "Demo adapter",
+            "available": true,
+            "capacity": 1,
+            "active_speaker_ids": []
           }
         ],
         "speakers": [
           {
             "device_key": "abababababababababababababababababababababababababababababababab",
-            "adapter_id": "hci0",
+            "adapter_id": "adapter-demo",
             "speaker_id": "00000000-0000-4000-8000-000000000003",
             "route_id": "00000000-0000-4000-8000-000000000004",
             "bond_state": "paired",
@@ -402,7 +412,7 @@
       "type": "discovery.updated",
       "data": {
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "scan_id": "00000000-0000-4000-8000-000000000009",
         "candidate_id": "00000000-0000-4000-8000-00000000000a",
         "name": "Demo",
@@ -427,7 +437,7 @@
       "type": "speaker.updated",
       "data": {
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "route_id": "00000000-0000-4000-8000-000000000004",
         "bond_state": "paired",
@@ -473,7 +483,7 @@
       "type": "speaker.added",
       "data": {
         "device_key": "abababababababababababababababababababababababababababababababab",
-        "adapter_id": "hci0",
+        "adapter_id": "adapter-demo",
         "speaker_id": "00000000-0000-4000-8000-000000000003",
         "route_id": "00000000-0000-4000-8000-00000000000f",
         "bond_state": "paired",
@@ -509,14 +519,19 @@
         "seq": 0,
         "adapters": [
           {
-            "adapter_id": "hci0",
-            "powered": true
+            "adapter_id": "adapter-demo",
+            "powered": true,
+            "transport": "unknown",
+            "name": "Demo adapter",
+            "available": true,
+            "capacity": 1,
+            "active_speaker_ids": []
           }
         ],
         "speakers": [
           {
             "device_key": "abababababababababababababababababababababababababababababababab",
-            "adapter_id": "hci0",
+            "adapter_id": "adapter-demo",
             "speaker_id": "00000000-0000-4000-8000-000000000003",
             "route_id": "00000000-0000-4000-8000-000000000004",
             "bond_state": "paired",
