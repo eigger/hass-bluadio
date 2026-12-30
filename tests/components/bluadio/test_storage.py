@@ -1017,3 +1017,36 @@ async def test_audio_search(hass, proxies, monkeypatch):
         return_response=True,
     )
     assert [item.title for item in result[eid].result] == ["audio/mpeg"]
+
+
+async def test_queue_end_waits_for_slow_disconnect(hass, proxies):
+    entry, one, _ = proxies
+    one.speaker["player_extensions"] = 1
+    sent = []
+    respond = one.respond
+
+    def capture(method, path, body, route):
+        if path.endswith("/commands"):
+            sent.append(body)
+        return respond(method, path, body, route)
+
+    one.respond = capture
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    await play(hass, one)
+    await rt.bridges[one.id].async_refresh()
+    states = []
+    hass.bus.async_listen(
+        "state_changed",
+        lambda e: states.append((e.data["entity_id"], e.data["new_state"].state)),
+    )
+    one.drains = 3
+    one.speaker.update(playback="idle", completed_request_id=sent[-1]["request_id"])
+    await rt.bridges[one.id].async_refresh()
+    await until(lambda: not rt.locks[one.key].locked() and not rt.owners)
+    await hass.async_block_till_done()
+    assert not rt.uncertain
+    player = entity(hass, one)
+    assert player.state == "idle"
+    assert (player.entity_id, "unknown") not in states

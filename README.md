@@ -69,6 +69,8 @@ Back up Home Assistant before updating. Service updates require a standalone ins
 
 Each proxy’s update entity shows the installed and latest service version and installs updates. If it has no **Install** button, the service is older than 0.3.1. Run `~/.local/bin/bluadio update` on the proxy once.
 
+Services newer than 0.5.0 check for a new version every 6 hours. To check at once, run the `homeassistant.update_entity` action on the update entity. `last_checked` is the time of the last successful check (UTC). If `check_status` is `failed`, the last result is kept: check the proxy’s internet connection and run the action again. With service 0.5.0 or earlier it shows `unknown`.
+
 Check the update entity’s `update_status` attribute. A result of `rolled_back` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and verify the installed version and the result on the host. When a previous request remains unresolved, the next install action only checks its result. Avoid repeated attempts until you confirm the outcome.
 
 **To remove one device, open its device page and choose Delete from the device menu.** Deleting a group temporarily clears its HA devices and entities. Bluadio keeps the registrations and recreates the group. A custom group title may reset. If devices remain missing, stop playback and reload the integration.

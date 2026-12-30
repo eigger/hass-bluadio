@@ -185,6 +185,8 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 | 독립 SBC | GET /v1/update로 상태를 확인한다. self_update와 관리 권한이 있으면 프록시별 update 엔티티에서 확인 후 POST /v1/update를 호출한다. 지원하지 않으면 버전과 로컬 bluadio update 안내만 제공한다. |
 | HA 앱 | Supervisor 앱 업데이트 화면에서 관리한다. 같은 대상에 별도 설치 버튼을 만들지 않는다. |
 
+서비스는 6시간마다 새 버전을 확인한다. 사용자가 엔티티를 새로고침하면(homeassistant.update_entity) POST /v1/update/check로 즉시 확인한다. 응답에 checked_at이 없는 0.5.0 이하 서비스에는 이 요청을 보내지 않고 상태만 다시 읽는다. last_checked는 마지막으로 성공한 확인 시각, check_status는 ok, failed, not_checked, unknown(미지원) 중 하나다. GitHub 확인, 확인 요청 또는 GET /v1/update가 실패하면 이전 결과를 유지하고 failed로 표시한다. GET /v1/update를 읽지 못한 동안에는 보관한 결과로 설치하지 않는다.
+
 업데이트 엔티티는 권한과 관계없이 독립 설치 프록시마다 만든다. 설치 기능은 상태의 scopes에 update가 있으면 준다. scopes를 보내지 않는 0.3.0 이하 서비스는 등록할 때 받은 권한을 따른다. GET /v1/state의 service_version과 GET /v1/update의 installed_version을 비교하고 대상 버전의 supported_api_majors를 확인한다. 업데이트 요청의 request_id와 status를 대조한다. 롤백은 rolled_back으로 표시하며 성공으로 처리하지 않는다. 현 통합에서 지원하지 않는 API로의 업데이트는 차단하고 호환 통합 버전을 먼저 안내한다. 호환되지 않는 프록시만 격리한다. API 전환 시 양쪽 버전을 지원하는 중간 통합을 먼저 배포한다. HA와 SBC를 동시에 자동 갱신하지 않는다.
 
 기본은 알림 후 수동 승인이다. 활성 세션이 있으면 보류하고 명령을 자동 반복하지 않는다. 유지보수 중 대상은 신규 경로 후보에서 제외한다. 재시작으로 연결이 끊겨도 같은 요청을 재설치하지 않고 복귀 후 bridge_id, 설치 버전, 작업 결과와 임대를 대조한다. 실패·자동 복구·미응답을 구분한다. 버전 불일치, 재생 중 설치 거부, 복구 후 등록과 엔티티 유지, 다른 프록시의 연속 재생을 실제 HA fixture와 실기기로 확인한다.

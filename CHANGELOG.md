@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stopping now waits up to 10 seconds for the speaker to disconnect. It no longer reports **Output termination is unconfirmed** when that takes more than a moment. The same applies when a queue ends.
+- Refreshing the update entity now checks GitHub for a new Bluadio service at once. This needs a service newer than 0.5.0, which also checks every 6 hours on its own.
+- The update entity shows the last successful check in `last_checked` and its result in `check_status`. If a check fails, the last known version stays visible.
+
 ## 0.3.0 · 2026-12-30
 
 - Group proxies and speakers separately. Existing devices migrate automatically. To delete one device, open its device page. Back up Home Assistant before updating.

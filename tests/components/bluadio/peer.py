@@ -63,7 +63,7 @@ class Peer:
                 return err
         if path == "state":
             return self.state
-        if path == "update":
+        if path in ("update", "update/check"):
             return self.update
         if path == "leases":
             self.lease = dict(body, status="active")

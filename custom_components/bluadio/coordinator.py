@@ -31,6 +31,9 @@ class Bridge(DataUpdateCoordinator):
         self.observed_at = 0.0
         self.client = client
         self.bridge_id = bridge_id
+        self.update_stale = False
+        # The last confirmed check when a requested check got no answer.
+        self.lost_check = False
 
     async def _async_update_data(self):
         try:
@@ -47,11 +50,38 @@ class Bridge(DataUpdateCoordinator):
                         **state,
                         "update": await self.client.request("GET", "update"),
                     }
+                    self.update_stale = False
                 except BridgeError:
-                    pass
+                    self.update_stale = True
+                    if self.data and self.data.get("update"):
+                        state = {**state, "update": self.data["update"]}
             return state
         except BridgeError as err:
             raise UpdateFailed(str(err)) from err
+
+    async def check_release(self):
+        """Ask the service to look for a release now. It allows itself 30 seconds."""
+        before = self.data["update"].get("checked_at")
+        try:
+            await self.client.request("POST", "update/check", {}, timeout=40)
+            self.lost_check = False
+        except BridgeError:
+            self.lost_check = before
+        await self.async_refresh()
+
+    @property
+    def check_status(self):
+        report = self.data.get("update") or {}
+        if self.update_stale:
+            return "failed"
+        if "checked_at" not in report:
+            return "unknown"  # Services up to 0.5.0 do not report it.
+        checked = report["checked_at"]
+        if report.get("check_error") or (
+            self.lost_check is not False and self.lost_check == checked
+        ):
+            return "failed"
+        return "ok" if checked else "not_checked"
 
     async def watch(self):
         delay = 1
