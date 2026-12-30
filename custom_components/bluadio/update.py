@@ -136,6 +136,15 @@ class Service(CoordinatorEntity, UpdateEntity):
         return self.update_status in ("pending", "installing")
 
     @property
+    def update_percentage(self):
+        if not self.in_progress:
+            return None
+        progress = self.report.get("progress")
+        if type(progress) in (int, float) and 0 <= progress <= 100:
+            return progress
+        return None
+
+    @property
     def release_summary(self):
         ko = self.coordinator.hass.config.language == "ko"
         if self.update_status == "rolled_back":

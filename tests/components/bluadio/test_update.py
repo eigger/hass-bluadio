@@ -305,3 +305,38 @@ async def test_manual_refresh(hass, offer, monkeypatch, mode):
     await hass.async_block_till_done()
     attrs = hass.states.async_all("update")[0].attributes
     assert (attrs["last_checked"], attrs["check_status"]) == (second, "ok")
+
+
+@pytest.mark.parametrize(
+    ("status", "progress", "expected"),
+    [
+        ("pending", 0, 0),
+        ("pending", 45, 45),
+        ("installing", 95, 95),
+        ("pending", None, None),
+        ("pending", -1, None),
+        ("pending", 101, None),
+        ("pending", True, None),
+        ("pending", "50", None),
+        ("pending", float("nan"), None),
+        ("idle", 50, None),
+        ("succeeded", 100, None),
+        ("failed", 50, None),
+        ("rolled_back", 95, None),
+    ],
+)
+async def test_update_percentage(hass, offer, status, progress, expected):
+    b = offer.coordinator
+    rid = "req-1"
+    if status in ("pending", "installing", "succeeded", "failed", "rolled_back"):
+        offer.sessions.updates[b.bridge_id] = rid
+        offer.report["request_id"] = rid
+    offer.report["status"] = status
+    if progress is None:
+        offer.report.pop("progress", None)
+    else:
+        offer.report["progress"] = progress
+    await b.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.async_all("update")[0]
+    assert state.attributes["update_percentage"] == expected

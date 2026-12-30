@@ -349,6 +349,7 @@
         "release_url": null,
         "request_id": null,
         "status": "idle",
+        "progress": null,
         "error_code": null,
         "checked_at": null,
         "check_error": null
@@ -367,6 +368,7 @@
         "release_url": null,
         "request_id": null,
         "status": "idle",
+        "progress": null,
         "error_code": null,
         "checked_at": null,
         "check_error": null
