@@ -1,4 +1,4 @@
-"""Show service releases. Install them only on explicitly authorized hosts."""
+"""Show service releases. Install them only on services that allow it."""
 
 from uuid import uuid4
 
@@ -142,11 +142,11 @@ class Service(CoordinatorEntity, UpdateEntity):
             and self.version_is_newer(self.latest_version, self.installed_version)
         ):
             return (
-                "프록시에서 bluadio update로 설치하세요. 여기서 설치하려면 프록시에서 "
-                "bluadio enroll --allow-update로 만든 코드로 통합을 재구성하세요."
+                "프록시에서 bluadio update를 한 번 실행하세요. "
+                "다음부터는 여기서 설치할 수 있습니다."
                 if ko
-                else "Install with bluadio update on the proxy. To install from here, "
-                "reconfigure with a code from bluadio enroll --allow-update."
+                else "Run bluadio update on the proxy once. "
+                "Later updates can be installed from here."
             )
         return None
 

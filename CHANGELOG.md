@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 · 2026-12-30
+
+- Service updates can be installed from the update entity without registering the proxy again. This needs Bluadio service 0.3.1. Update an older service once with `bluadio update` on the proxy.
+
 ## 0.1.4 · 2026-12-30
 
 - The player no longer turns **Unknown** for a moment after every command. It keeps its last confirmed state, and shows **Buffering** for a new track, until the proxy answers. A command without an answer still shows **Unknown**.
