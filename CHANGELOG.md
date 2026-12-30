@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 · 2026-12-30
+
+- The player no longer turns **Unknown** for a moment after every command. It keeps its last confirmed state, and shows **Buffering** for a new track, until the proxy answers. A command without an answer still shows **Unknown**.
+- A finished track shows **Idle** at once instead of **Unknown**.
+- Show playback position and duration. This needs Bluadio service 0.3.0 on the proxy. The duration of some files appears only once they have been received completely.
+- Every standalone proxy now has an update entity with its installed and latest service version. Earlier versions hid it unless the proxy was registered with update permission. Installing from Home Assistant still needs that permission, and the entity says how to grant it.
+
 ## 0.1.3 · 2026-12-30
 
 - Speakers can now be chosen as the player on the **Media** page and browse Home Assistant's audio files and text-to-speech. Earlier versions did not appear there.

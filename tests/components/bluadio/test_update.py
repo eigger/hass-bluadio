@@ -29,12 +29,10 @@ async def offer(hass, mock_config_entry, contract):
     return Service(bridge, rt)
 
 
-@pytest.mark.parametrize("condition", ["scope", "supervisor", "capability"])
+@pytest.mark.parametrize("condition", ["supervisor", "capability"])
 async def test_no_update_entity(hass, mock_config_entry, contract, condition):
     state = contract["http"]["GET /v1/state"]["response"]
-    if condition == "scope":
-        mock_config_entry.data["scopes"][state["bridge_id"]] = ["control"]
-    elif condition == "supervisor":
+    if condition == "supervisor":
         state["deployment"] = "supervisor"
     else:
         state["capabilities"] = []
@@ -42,6 +40,27 @@ async def test_no_update_entity(hass, mock_config_entry, contract, condition):
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert not hass.states.async_all("update")
+
+
+async def test_without_permission_shows_but_never_installs(
+    hass, mock_config_entry, contract, monkeypatch
+):
+    bid = contract["http"]["GET /v1/state"]["response"]["bridge_id"]
+    mock_config_entry.data["scopes"][bid] = ["control"]
+    contract["http"]["GET /v1/update"]["response"]["latest_version"] = "0.2.0"
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    (entity,) = hass.states.async_all("update")
+    assert entity.state == "on" and entity.attributes["latest_version"] == "0.2.0"
+    assert "--allow-update" in entity.attributes["release_summary"]
+    assert not entity.attributes["supported_features"] & UpdateEntityFeature.INSTALL
+    rt = mock_config_entry.runtime_data
+    post = AsyncMock()
+    monkeypatch.setattr(rt.bridges[bid].client, "request", post)
+    with pytest.raises(BridgeError):
+        await Service(rt.bridges[bid], rt).async_install(None, False)
+    post.assert_not_called()
 
 
 @pytest.mark.parametrize(

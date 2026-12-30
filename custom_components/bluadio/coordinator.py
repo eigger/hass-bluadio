@@ -36,10 +36,8 @@ class Bridge(DataUpdateCoordinator):
             started = self.hass.loop.time()
             state = await self.client.state(self.bridge_id)
             self.observed_at = started
-            if (
-                self.can_update
-                and state.get("deployment") == "standalone"
-                and "self_update" in state.get("capabilities", [])
+            if state.get("deployment") == "standalone" and "self_update" in state.get(
+                "capabilities", []
             ):
                 try:
                     state = {

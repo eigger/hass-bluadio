@@ -175,7 +175,7 @@ speaker_id, device_key, 경로, 이름, entity_id, unique_id, 기기 ID와 사�
 
 - HA에서 접근 가능한 미디어 기본 주소를 제안하고 사용자가 SBC에서도 접근 가능한지 확인한다. 기본 주소와 추가 허용 출처는 관리자 화면에서 PUT /v1/media-origins로 갱신한다. media-source 식별자는 전송 직전에 해석한다. URL, 인증 헤더와 서명 쿼리를 영속 작업 기록·로그·진단에 저장하지 않는다.
 - idle 상태의 볼륨과 음소거는 HA에 저장하고 Bluetooth 연결을 시도하지 않는다. 다음 play_url에 url, volume, muted를 함께 보낸다. 활성 세션에서 volume_set과 mute_set은 실제 상태가 확인된 뒤 저장한다. 물리 스피커 전체 볼륨 동기화는 보장하지 않는다.
-- buffering, playing, paused, idle을 실제 이벤트에 따라 표시한다. 재개는 일시정지한 세션에만 허용한다. 만료된 음원(media_unauthorized), 허용되지 않은 주소(origin_denied), 미지원 형식(unsupported_media), 페어링 유실(bond_missing)을 구분한다. 제어 API 401인 경우에만 프록시 재인증을 안내한다.
+- buffering, playing, paused, idle을 실제 이벤트에 따라 표시한다. 명령이 접수되고 확인되기 전에는 마지막 확인 상태를, 새 재생이면 buffering을 유지한다. 결과를 모를 때만 unknown이다. 프록시가 임대를 이미 끝냈으면 idle로 표시하되 소유권은 종료를 확인한 뒤에 푼다. 재생 위치와 길이는 서비스가 보낼 때만 표시한다. 재개는 일시정지한 세션에만 허용한다. 만료된 음원(media_unauthorized), 허용되지 않은 주소(origin_denied), 미지원 형식(unsupported_media), 페어링 유실(bond_missing)을 구분한다. 제어 API 401인 경우에만 프록시 재인증을 안내한다.
 - 출력을 시작한 이후의 오류나 결과 불명 상태에서 자동 재생을 반복하지 않는다. 사용자가 다시 요청하면 새 URL을 발급하고 이전 임대 정리를 확인한다. 짧은 TTS의 첫 음절, 자연 종료, 긴 스트림 중 정지, 실패 후 다음 트랙과 다른 스피커의 볼륨 유지까지 검증한다.
 
 ## 구현 경계와 장애 복구
@@ -198,7 +198,7 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 | 독립 SBC | GET /v1/update로 상태를 확인한다. self_update와 관리 권한이 있으면 프록시별 update 엔티티에서 확인 후 POST /v1/update를 호출한다. 지원하지 않으면 버전과 로컬 bluadio update 안내만 제공한다. |
 | HA 앱 | Supervisor 앱 업데이트 화면에서 관리한다. 같은 대상에 별도 설치 버튼을 만들지 않는다. |
 
-GET /v1/state의 service_version과 GET /v1/update의 installed_version을 비교하고 대상 버전의 supported_api_majors를 확인한다. 업데이트 요청의 request_id와 status를 대조한다. 롤백은 rolled_back으로 표시하며 성공으로 처리하지 않는다. 현 통합에서 지원하지 않는 API로의 업데이트는 차단하고 호환 통합 버전을 먼저 안내한다. 호환되지 않는 프록시만 격리한다. API 전환 시 양쪽 버전을 지원하는 중간 통합을 먼저 배포한다. HA와 SBC를 동시에 자동 갱신하지 않는다.
+업데이트 엔티티는 권한과 관계없이 독립 설치 프록시마다 만든다. 설치 기능은 등록할 때 update 권한을 받은 프록시에만 준다. GET /v1/state의 service_version과 GET /v1/update의 installed_version을 비교하고 대상 버전의 supported_api_majors를 확인한다. 업데이트 요청의 request_id와 status를 대조한다. 롤백은 rolled_back으로 표시하며 성공으로 처리하지 않는다. 현 통합에서 지원하지 않는 API로의 업데이트는 차단하고 호환 통합 버전을 먼저 안내한다. 호환되지 않는 프록시만 격리한다. API 전환 시 양쪽 버전을 지원하는 중간 통합을 먼저 배포한다. HA와 SBC를 동시에 자동 갱신하지 않는다.
 
 기본은 알림 후 수동 승인이다. 활성 세션이 있으면 보류하고 명령을 자동 반복하지 않는다. 유지보수 중 대상은 신규 경로 후보에서 제외한다. 재시작으로 연결이 끊겨도 같은 요청을 재설치하지 않고 복귀 후 bridge_id, 설치 버전, 작업 결과와 임대를 대조한다. 실패·자동 복구·미응답을 구분한다. 버전 불일치, 재생 중 설치 거부, 복구 후 등록과 엔티티 유지, 다른 프록시의 연속 재생을 실제 HA fixture와 실기기로 확인한다.
 

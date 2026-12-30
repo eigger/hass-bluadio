@@ -53,6 +53,8 @@ Before restoring a backup, shut down the original Home Assistant instance. Verif
 
 Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. For an incompatible release, update the Home Assistant integration first.
 
+Each proxy’s update entity shows the installed and latest service version. If it has no **Install** button, the proxy was registered without update permission. Run `~/.local/bin/bluadio enroll --allow-update` on the proxy, stop playback, select **Reconfigure** on the integration and enter the fingerprint and the new code. Speakers are kept.
+
 Check the update entity’s `update_status` attribute. A result of `rolled_back` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and verify the installed version and the result on the host. When a previous request remains unresolved, the next install action only checks its result. Avoid repeated attempts until you confirm the outcome.
 
 To remove a speaker, open its menu on the integration page and select **Delete**. Playback stops and every proxy forgets it. A proxy that is offline does so once it responds again. To remove a proxy, keep it switched on, stop playback, open the proxy’s device page and select **Delete**. Its speakers stay, and those without another proxy become unavailable until you add them again. For the last proxy remove the integration.
