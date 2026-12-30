@@ -390,15 +390,16 @@ async def test_proxy(tmp_path):
         assert len(entry.data["speakers"][sid]["routes"]) == 2
         if joint:
             await approve(other, "Room")
+            await approve(other, "Desk")
+            desk = entry.data["speakers"][dest]["routes"][other]
             replacement = entry.data["speakers"][sid]["routes"][other]
             assert replacement != rid
             await rt.bridges[other].client.request(
                 "DELETE", "speakers/" + sid, route=rid
             )
             await rt.bridges[other].async_refresh()
-            assert any(
-                s["route_id"] == replacement for s in rt.bridges[other].data["speakers"]
-            )
+            kept = {s["route_id"] for s in rt.bridges[other].data["speakers"]}
+            assert kept == {replacement, desk}
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid

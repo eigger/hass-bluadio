@@ -115,7 +115,7 @@
       "failed": "Check the bridge and pairing state before trying again.",
       "expired": "No valid candidate. Scan again.",
       "scanning": "Scan started. Return to Approve pairing.",
-      "busy": "Stop playback and check pending operations. Select automatic before removing a pinned route.",
+      "busy": "Run the media_player.media_stop action and check pending operations. Select automatic before removing a pinned route.",
       "reauth": "Open the reauthentication card in Devices & services.",
       "in_use": "Remove routes first. For the last proxy remove the integration.",
       "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
@@ -128,7 +128,7 @@
   },
   "exceptions": {
     "update_blocked": {
-      "message": "Stop playback, wait for maintenance to finish and check installed versions and API compatibility."
+      "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
     },
     "update_review": {
       "message": "No update was repeated. Check the previous result and installed version on the proxy."

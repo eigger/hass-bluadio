@@ -84,15 +84,16 @@ class Options(config_entries.OptionsFlow):
             bid in s["routes"] for s in self.speakers.values()
         ):
             return self.async_abort(reason="in_use")
+        runtime = self.runtime  # A reload during the request drops the entry's copy.
         try:
-            await self.runtime.bridges[bid].client.request("DELETE", "session")
+            await runtime.bridges[bid].client.request("DELETE", "session")
         except BridgeError:
             return self.async_abort(reason="failed")
         data = dict(entry.data)
         for field in ("bridges", "scopes"):
             data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
         self.hass.config_entries.async_update_entry(entry, data=data)
-        if device := find_device(self.runtime, bid):
+        if device := find_device(runtime, bid):
             dr.async_get(self.hass).async_remove_device(device.id)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_create_entry(data={})

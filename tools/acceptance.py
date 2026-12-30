@@ -132,7 +132,7 @@ def check_counts(peers):
         assert fake.counts["websocket"] >= 1
         assert fake.counts["enroll"] == 1
         assert fake.counts["delete_session"] == 1
-    assert totals["pairings"] == 5
-    assert totals["leases"] == 8
+    assert totals["pairings"] == 6
+    assert totals["leases"] == 9
     assert totals["command"] == 6
     assert sum(len(p[0].plays) for p in peers.values()) == 2

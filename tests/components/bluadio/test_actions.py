@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.bluadio.api import BridgeError, Client
 
@@ -118,7 +119,10 @@ async def test_manage(hass, rig):
     for remove in (False, True):
         fid = (await flow.async_init(entry.entry_id))["flow_id"]
         await flow.async_configure(fid, {"next_step_id": "manage"})
-        await flow.async_configure(fid, {"speaker": sid})
+        form = await flow.async_configure(fid, {"speaker": sid})
+        (bid,) = entry.runtime_data.bridges
+        labels = form["data_schema"].schema["proxy"].container
+        assert labels == {"auto": "auto", bid: "https://bridge"}
         result = await flow.async_configure(
             fid,
             {
@@ -317,6 +321,9 @@ async def test_same_name_players_isolated(hass, rig):
     await flow.async_configure(fid, {"name": "Room", "remove": True, "proxy": "auto"})
     await hass.async_block_till_done()
     assert hass.states.get(second) and not hass.states.get(entity)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    found = {value for d in devices for _, value in d.identifiers}
+    assert other in found and sid not in found and set(rt.bridges) <= found
 
 
 async def test_switch_requires_confirmed_release(hass, rig, monkeypatch):

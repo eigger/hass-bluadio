@@ -1,6 +1,7 @@
 """Identity, ownership, discovery, and storage regression tests."""
 
 import asyncio
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -189,6 +190,41 @@ async def test_reauthenticate_and_remove_proxy(hass, contract, monkeypatch):
     assert (
         len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
     )
+
+
+async def test_proxy_removal_survives_a_reload(hass, contract, monkeypatch):
+    hass.config.internal_url = "https://ha.example"
+    originals = contract["http"]
+    unload = None
+
+    async def request(self, method, path, *args, **kwargs):
+        if method == "DELETE" and path == "session" and unload:
+            assert await unload()
+        data = originals[method + " /v1/" + path]["response"]
+        if path in ("enroll", "state"):
+            return dict(data, bridge_id=self.base.split("/")[2].split(":")[0])
+        return data
+
+    monkeypatch.setattr(Client, "request", request)
+    for name, pin in (("one", "ab"), ("two", "cd")):
+        await hass.config_entries.flow.async_init(
+            "bluadio",
+            context={"source": "user"},
+            data={"address": name + ".local", "fingerprint": pin * 32, "code": "new"},
+        )
+        await hass.async_block_till_done()
+    (entry,) = hass.config_entries.async_entries("bluadio")
+    options = hass.config_entries.options
+    fid = (await options.async_init(entry.entry_id))["flow_id"]
+    await options.async_configure(fid, {"next_step_id": "proxy"})
+    unload = partial(hass.config_entries.async_unload, entry.entry_id)
+    result = await options.async_configure(fid, {"bridge": "one.local", "remove": True})
+    unload = None
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert list(entry.runtime_data.bridges) == ["two.local"]
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.identifiers == {("bluadio", "two.local")}
 
 
 async def test_stream_gap_epoch_and_unload(
