@@ -51,6 +51,9 @@ class Records(Store):
 
 class Sessions:
     renew_interval = 5
+    renew_timeout = 3
+    renew_retry = 1
+    lease_time = 15  # The service ends a lease this long after the last renewal.
     confirm_timeout = 10  # The service allows 8 seconds for a disconnect.
     close_timeout = 15
 
@@ -443,23 +446,35 @@ class Sessions:
             )
         )
 
-    async def renew(self, key, owner):
-        try:
-            while self.owners.get(key) is owner:
-                await asyncio.sleep(self.renew_interval)
-                path = "leases/" + owner["lease_id"]
-                result = await self.client(owner).request(
-                    "PUT",
-                    path,
-                    {
-                        k: owner[k]
-                        for k in ("controller_id", "device_key", "generation")
-                    },
-                )
-                if not self.matches(owner, result) or result.get("status") != "active":
+    async def renew(self, key, owner, until):
+        """Extend the lease. One late or lost reply must not end the playback.
+
+        The lease outlives a few failed attempts, counted from the last request
+        that is known to have arrived. Renewing twice is safe. A clear refusal or
+        the end of the lease goes to release, never to a new lease.
+        """
+        path = "leases/" + owner["lease_id"]
+        body = {k: owner[k] for k in ("controller_id", "device_key", "generation")}
+        clock = self.hass.loop.time
+        delay = self.renew_interval
+        while self.owners.get(key) is owner:
+            await asyncio.sleep(delay)
+            start = clock()
+            if start >= until:
+                break
+            try:
+                async with asyncio.timeout(min(self.renew_timeout, until - start)):
+                    result = await self.client(owner).request("PUT", path, body)
+            except (BridgeError, TimeoutError) as err:
+                status = getattr(err, "status", None)
+                if status and status < 500:
                     break
-        except BridgeError:
-            pass
+                delay = self.renew_retry
+                continue
+            if not self.matches(owner, result) or result.get("status") != "active":
+                break
+            until = start + self.lease_time
+            delay = self.renew_interval
         if self.owners.get(key) is owner:
             self.uncertain.add(key)
             async with self.locks[key]:
@@ -498,6 +513,7 @@ class Sessions:
         owner["accepted"] = False
         self.uncertain.add(key)
         await self.save()
+        until = self.hass.loop.time() + self.lease_time
         result = await self.client(owner).request(
             "POST", "leases", {k: v for k, v in owner.items() if k != "accepted"}
         )
@@ -513,7 +529,7 @@ class Sessions:
         await self.save()
         self.uncertain.discard(key)
         self.renewals[key] = self.entry.async_create_background_task(
-            self.hass, self.renew(key, owner), "Bluadio lease"
+            self.hass, self.renew(key, owner, until), "Bluadio lease"
         )
         return owner
 

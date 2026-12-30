@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.sessions import Sessions
 
 from .peer import Peer, missing, until
 
@@ -78,7 +79,7 @@ class Proxy(Peer):
         if path == "leases":
             if body["generation"] <= self.high:
                 return missing(409)
-            return self.grant(**body)
+            return self.grant(**{"route_id": None, **body})
         if path.startswith("leases/"):
             if method == "PUT":
                 return self.lease
@@ -494,3 +495,86 @@ async def test_default_renewal_and_stop(hass, proxies):
     assert task.cancelled()
     assert one.key not in rt.owners and one.key not in rt.renewals
     assert one.count("DELETE", "leases/") == 1
+
+
+@pytest.fixture
+def fast(monkeypatch):
+    """The production proportions at a fiftieth of the time."""
+    for name, value in (
+        ("renew_interval", 0.1),
+        ("renew_timeout", 0.06),
+        ("renew_retry", 0.02),
+        ("lease_time", 0.3),
+    ):
+        monkeypatch.setattr(Sessions, name, value)
+
+
+@pytest.mark.parametrize("failure", ["lost", "server", "hang"])
+async def test_renewal_survives_a_short_outage(hass, proxies, fast, failure):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    if failure == "hang":
+        one.pause("PUT", "leases/")
+    else:
+        one.fault["PUT", "leases/"] = missing(503 if failure == "server" else None)
+    await play(hass, one)
+    owner = rt.owners[one.key]
+    await until(lambda: one.count("PUT", "leases/") >= 2)
+    one.fault.clear()
+    one.gates.clear()
+    start = hass.loop.time()
+    # Well past the end of the first lease.
+    await until(lambda: hass.loop.time() > start + 2 * rt.lease_time)
+    assert rt.owners[one.key] is owner and one.key in rt.renewals
+    assert one.key not in rt.uncertain
+    assert not one.count("DELETE", "leases/") and one.count("POST", "leases") == 1
+
+
+async def test_renewal_gives_up_when_the_lease_ends(hass, proxies, fast):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    one.fault["PUT", "leases/"] = missing(None)
+    one.fault["DELETE", "leases/"] = missing(None)
+    start = hass.loop.time()
+    await play(hass, one)
+    await until(lambda: one.count("DELETE", "leases/"))
+    assert hass.loop.time() - start >= rt.lease_time
+    assert one.count("PUT", "leases/") > 2
+    await until(lambda: one.key not in rt.renewals)
+    # Nobody knows whether the speaker stopped, so it stays reserved.
+    assert one.key in rt.owners and one.key in rt.uncertain
+    assert one.count("POST", "leases") == 1
+
+
+@pytest.mark.parametrize("status", [404, 409])
+async def test_refused_renewal_is_not_repeated(hass, proxies, fast, status):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    one.fault["PUT", "leases/"] = missing(status)
+    await play(hass, one)
+    await until(lambda: one.key not in entry.runtime_data.owners)
+    assert one.count("PUT", "leases/") == 1
+    assert one.count("DELETE", "leases/") == 1
+
+
+async def test_pairing_survives_a_lost_renewal(hass, proxies, fast):
+    """A cancelled pairing makes the proxy forget the speaker."""
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    rt.data["pending"][one.key] = {"bridge_id": one.id, "speaker_id": one.sid}
+    one.fault["PUT", "leases/"] = missing(None)
+    await rt.acquire(one.key, one.sid, one.id, one.speaker["adapter_id"])
+    await until(lambda: one.count("PUT", "leases/") >= 2)
+    one.fault.clear()
+    start = hass.loop.time()
+    await until(lambda: hass.loop.time() > start + 2 * rt.lease_time)
+    assert rt.owners[one.key]["purpose"] == "pair"
+    assert not one.count("DELETE", "leases/")
+    await rt.release(one.key)

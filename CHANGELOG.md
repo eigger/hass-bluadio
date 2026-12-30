@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- One late or lost reply from the proxy no longer stops playback or cancels a pairing. Home Assistant tries again until the 15-second lease ends.
+
 ## 0.1.1 · 2026-12-30
 
 - Speakers that do not announce their audio profile before pairing now appear when approving a pairing, marked as not confirmed. Earlier versions hid them. Devices that turn out not to play audio are reported as such.
@@ -20,6 +24,10 @@
 - Update entities check installed versions and API compatibility, report rollback and preserve unresolved requests through restarts.
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 - Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
+
+## 미출시
+
+- 프록시의 응답이 한 번 늦거나 끊겨도 재생이 멈추거나 페어링이 취소되지 않습니다. Home Assistant가 15초 임대가 끝날 때까지 다시 시도합니다.
 
 ## 0.1.1 · 2026-12-30
 
