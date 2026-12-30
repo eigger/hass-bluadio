@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from . import picker
+from . import picker, services
 from .api import BridgeError, Client
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
@@ -30,6 +30,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     await picker.async_setup(hass)
+    await services.async_setup(hass)
     return True
 
 

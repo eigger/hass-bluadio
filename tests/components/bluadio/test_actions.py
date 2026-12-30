@@ -14,7 +14,8 @@ from .peer import delete, edit, finish, search, settled
 
 
 @pytest.fixture
-async def rig(hass, contract, mock_config_entry, monkeypatch):
+async def rig(hass, contract, mock_config_entry, monkeypatch, request):
+    via_service = getattr(request, "param", False)
     http = contract["http"]
     state = http["GET /v1/state"]["response"]
     speaker = state["speakers"].pop()
@@ -57,7 +58,7 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
         if path == "scans":
             return {"scan_id": "scan"}
         if path == "scans/scan":
-            return {"status": "completed"}
+            return {"status": "completed", "candidates": [candidate]}
         raise AssertionError(path)
 
     monkeypatch.setattr(Client, "request", request)
@@ -68,6 +69,8 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert all(method == "GET" for method, _, _ in calls)
+    if via_service:
+        return entry, calls, None
     fid, _ = await search(hass, entry)
     pick = "/".join(
         (state["bridge_id"], candidate["adapter_id"], candidate["device_key"])
@@ -1150,3 +1153,83 @@ async def test_long_service_reboot_recovers_on_refresh(hass, rig, monkeypatch):
     await hass.async_block_till_done()
     assert not rt.owners and not rt.uncertain
     assert hass.states.get(entity).state == "idle"
+
+
+@pytest.mark.parametrize("rig", [True], indirect=True)
+async def test_device_actions(hass, rig):
+    from custom_components.bluadio.registry import find_device
+
+    entry, calls, _ = rig
+    rt = entry.runtime_data
+    proxy = find_device(rt, next(iter(rt.bridges)))
+    assert proxy.model == "Proxy"
+
+    async def run(action, device=proxy, **fields):
+        return await hass.services.async_call(
+            "bluadio",
+            action,
+            {"device_id": device.id, **fields},
+            blocking=True,
+            return_response=action in ("diagnose", "scan", "list_speakers"),
+        )
+
+    assert (await run("diagnose"))["online"]
+    assert await run("list_speakers") == {"speakers": []}
+    with pytest.raises(HomeAssistantError):
+        await run("remove")
+    with pytest.raises(HomeAssistantError):
+        await run("pair", candidate_id="expired")
+    (candidate,) = (await run("scan"))["candidates"]
+    assert "device_key" not in candidate
+    assert not any(m == "POST" and p == "pairings" for m, p, _ in calls)
+    await run("pair", candidate_id=candidate["candidate_id"])
+    await hass.async_block_till_done()
+    (sid,) = entry.data["speakers"]
+    speaker = find_device(rt, sid)
+    assert speaker.model == "Speaker"
+    assert (await run("list_speakers"))["speakers"][0]["device_id"] == speaker.id
+    with pytest.raises(HomeAssistantError):
+        await run("scan", speaker)
+    hass.config.internal_url = "https://ha.example"
+    await run("test", speaker)
+    command = next(body for _, p, body in calls if p.endswith("/commands"))
+    assert "/api/bluadio/test.wav" in command["args"]["url"]
+    await run("remove", speaker)
+    await settled(hass, entry)
+    assert not entry.data["speakers"]
+
+
+async def test_action_access_and_selectors(hass, rig, hass_read_only_user, hass_client):
+    from pathlib import Path
+
+    import yaml
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    from homeassistant.helpers.selector import selector
+
+    descriptions = yaml.safe_load(
+        await hass.async_add_executor_job(
+            Path("custom_components/bluadio/services.yaml").read_text
+        )
+    )
+    for action in ("scan", "list_speakers", "pair", "diagnose", "remove", "test"):
+        field = descriptions[action]["fields"]["device_id"]
+        selector(field["selector"])
+        expected = "Speaker" if action in ("test", "remove") else "Proxy"
+        assert field["selector"]["device"]["filter"]["model"] == expected
+        data = {"device_id": "invalid"}
+        if action == "pair":
+            data["candidate_id"] = "invalid"
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "bluadio",
+                action,
+                data,
+                blocking=True,
+                context=Context(user_id=hass_read_only_user.id),
+                return_response=action in ("scan", "list_speakers", "diagnose"),
+            )
+    client = await hass_client()
+    response = await client.get("/api/bluadio/test.wav")
+    assert response.status == 200
+    assert (await response.read()).startswith(b"RIFF")

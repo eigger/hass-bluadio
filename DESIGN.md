@@ -300,3 +300,7 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 
 API v1의 스캔과 명시적 등록 절차를 공유한다. PipeWire의 ALSA 하드웨어 출력 하나를 capacity 1인 transport=local 경로로 표시한다. 후보는 capability=local_output, 등록 후 bond_state=local이며 output_type은 USB DAC, AUX, HDMI 중 하나다. 프록시 ID와 출력 식별자를 함께 사용해 다른 방의 동일 모델을 분리한다. Bluetooth 페어링, 연결 유지와 OS 기본 출력 변경은 수행하지 않는다.
 HA는 등록 중에도 출력 종류를 저장해 재시작 후 복구한다. Bluetooth 연결 센서와 연결 유지 스위치를 생성하지 않는다. 경로가 다시 나타나면 기존 엔티티를 사용한다.
+
+## 기기별 관리자 작업
+
+HA의 관리자 작업 등록 기능을 사용한다. 단일 device_id를 모델별로 필터링하고 실행 시 로드된 항목의 등록 정보를 다시 확인한다. 프록시의 scan, list_speakers, diagnose는 응답 전용이다. pair는 같은 프록시에서 유효한 candidate_id만 받아 설정 화면과 동일한 임대와 복구 절차를 거친다. 스피커의 test는 HA의 서명된 WAV 주소로 알림 재생을 요청하고 remove는 기기 삭제와 같은 전체 경로 정리를 예약한다. 별도 CLI 실행이나 프록시 API 변경은 없다.

@@ -76,7 +76,7 @@ class Sessions:
         self.closed = False
         self.retired = False
 
-    def candidates(self):
+    def candidates(self, *, candidate_ids=None):
         """Return one entry per device and adapter, taken from the latest scan.
 
         The keys stay the same across scans, so a choice made in an open form
@@ -89,6 +89,8 @@ class Sessions:
             if not b.last_update_success or bid in self.removing:
                 continue
             for c in b.data["candidates"]:
+                if candidate_ids is not None and c["candidate_id"] not in candidate_ids:
+                    continue
                 if (
                     c["capability"] not in ("a2dp_sink", "unknown", "local_output")
                     or (

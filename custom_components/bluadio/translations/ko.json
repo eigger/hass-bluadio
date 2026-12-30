@@ -303,5 +303,71 @@
         "name": "블루투스 연결 유지"
       }
     }
+  },
+  "services": {
+    "scan": {
+      "name": "스피커 검색",
+      "description": "검색한 후보와 후보 ID를 반환합니다.",
+      "fields": {
+        "device_id": {
+          "name": "프록시",
+          "description": "작업을 실행할 프록시를 선택하세요."
+        }
+      }
+    },
+    "pair": {
+      "name": "스피커 페어링",
+      "description": "이 프록시에 검색 결과에서 선택한 스피커를 등록합니다.",
+      "fields": {
+        "device_id": {
+          "name": "프록시",
+          "description": "작업을 실행할 프록시를 선택하세요."
+        },
+        "candidate_id": {
+          "name": "후보 ID",
+          "description": "같은 프록시에서 검색한 candidate_id를 입력하세요."
+        }
+      }
+    },
+    "list_speakers": {
+      "name": "스피커 목록 조회",
+      "description": "이 프록시에 등록된 스피커를 반환합니다.",
+      "fields": {
+        "device_id": {
+          "name": "프록시",
+          "description": "작업을 실행할 프록시를 선택하세요."
+        }
+      }
+    },
+    "diagnose": {
+      "name": "프록시 진단",
+      "description": "연결 상태, 어댑터 상태와 오류 코드를 확인합니다.",
+      "fields": {
+        "device_id": {
+          "name": "프록시",
+          "description": "작업을 실행할 프록시를 선택하세요."
+        }
+      }
+    },
+    "test": {
+      "name": "시험음 재생",
+      "description": "현재 음량으로 시험음을 2초간 재생합니다.",
+      "fields": {
+        "device_id": {
+          "name": "스피커",
+          "description": "작업을 실행할 스피커를 선택하세요."
+        }
+      }
+    },
+    "remove": {
+      "name": "스피커 삭제",
+      "description": "모든 프록시에서 이 스피커를 삭제하고 페어링 해제를 요청합니다.",
+      "fields": {
+        "device_id": {
+          "name": "스피커",
+          "description": "작업을 실행할 스피커를 선택하세요."
+        }
+      }
+    }
   }
 }

@@ -1,0 +1,63 @@
+scan:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Proxy
+
+pair:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Proxy
+    candidate_id:
+      required: true
+      selector:
+        text:
+
+list_speakers:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Proxy
+
+diagnose:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Proxy
+
+test:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Speaker
+
+remove:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: bluadio
+            model: Speaker
