@@ -50,6 +50,12 @@
       },
       "output_comparison": {
         "default": "mdi:compare-horizontal"
+      },
+      "delay_reporting": {
+        "default": "mdi:bluetooth-check"
+      },
+      "bluetooth_delay": {
+        "default": "mdi:timer-outline"
       }
     },
     "switch": {

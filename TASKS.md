@@ -383,3 +383,8 @@ M1–M5 검증 기록
 - [x] 24비트 3바이트와 4바이트 형식 지원, 설정 복원과 센서 비교를 추가했다. 독립 리뷰에 따라 재생 시작 전 중단 시 MPV를 먼저 종료하고 복원 결과를 다시 조회하도록 변경했다. Linux 프록시 371개, HA 351개 테스트 통과.
 - [x] 격리한 Debian 컨테이너에서 MPV 0.40.0, PipeWire 1.4.2, WirePlumber 0.5.8로 확인했다. 형식별로 새 세션을 열고 api.alsa.pcm.sink 어댑터에 api.alsa.path="null", node.name=alsa_output.test, audio.rate=48000, audio.channels=2를 지정했다. USB Device 객체와 device.id만 시험용으로 주입했다. Playback에 6초 24비트 무음 WAV를 공급하고 48000/S24LE와 48000/S24_32LE 각각 ready 이후 pw-dump Format 및 output_audio 일치와 Props의 audio.format=UNKNOWN 복원을 확인했다.
 - [ ] 물리 USB DAC, AUX, HDMI에서 지원 목록과 실제 출력 확인이 남았다. 가상 시험으로 물리 DAC의 유효 비트 수나 비트 단위 무변환은 확인할 수 없다.
+
+### Bluetooth 스피커별 지연 진단
+
+- [x] d62604d 기반 작업본 · Codex 자체 검토. 기존 기기의 읽기 전용 진단 센서 추가. HA 2026.10.4 전체 352건, 최소 지원 2026.8.0 관련 3건, 변경 Python 파일 Ruff 통과. 처음 사용한 2026.6.4 환경은 지원 범위 밖이며 기존 via_device_id 등록에서 실패했다.
+- [ ] 두 프로젝트를 업데이트한 실제 기기에서 재생 중 doctor와 센서의 현재 지연을 비교한다.

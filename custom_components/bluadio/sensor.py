@@ -28,12 +28,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def add_speaker(sid):
         speaker = entry.data["speakers"].get(sid)
         if speaker and not speaker.get("deleting") and (sub := group(entry, SPEAKER)):
+            kind = speaker.get("output_type")
+            entities = [
+                LastError(sessions, sid),
+                OutputAudio(sessions, sid, kind),
+                OutputComparison(sessions, sid, kind),
+            ]
+            if not kind:
+                entities.extend(
+                    [DelayReporting(sessions, sid), BluetoothDelay(sessions, sid)]
+                )
             async_add_entities(
-                [
-                    LastError(sessions, sid),
-                    OutputAudio(sessions, sid, speaker.get("output_type")),
-                    OutputComparison(sessions, sid, speaker.get("output_type")),
-                ],
+                entities,
                 config_subentry_id=sub.subentry_id,
             )
 
@@ -328,3 +334,68 @@ class OutputComparison(OutputAudio):
         if audio.get("fallback") and verdict != "mismatch":
             return "fallback"
         return None if verdict == "unknown" else verdict
+
+
+class DelaySensor(SensorEntity):
+    """Only expose the current transport of one unambiguous speaker route."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(self, sessions, sid):
+        self.sessions = sessions
+        self.sid = sid
+        self._attr_unique_id = f"{sid}-{self._attr_translation_key}"
+        self._attr_device_info = speaker_device(sessions, sid)
+
+    async def async_added_to_hass(self):
+        for bridge in self.sessions.bridges.values():
+            self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+
+    def report(self):
+        speaker = self.sessions.entry.data["speakers"].get(self.sid, {})
+        owner = self.sessions.owners.get(speaker.get("device_key"))
+        rows = [
+            row
+            for bid, rid in speaker.get("routes", {}).items()
+            if (not owner or owner["bridge_id"] == bid)
+            and (bridge := self.sessions.bridges.get(bid))
+            and bridge.last_update_success
+            for row in bridge.data["speakers"]
+            if row.get("speaker_id") == self.sid
+            and row.get("route_id") == rid
+            and row.get("device_key") == speaker.get("device_key")
+            and row.get("connection") == "connected"
+        ]
+        playing = [r for r in rows if r.get("playback") in ("playing", "paused")]
+        rows = playing or rows
+        report = rows[0].get("a2dp_delay") if len(rows) == 1 else None
+        return (
+            report
+            if isinstance(report, dict) and report.get("reporting") == "available"
+            else {}
+        )
+
+
+class DelayReporting(DelaySensor):
+    _attr_translation_key = "delay_reporting"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, sessions, sid):
+        super().__init__(sessions, sid)
+        self._attr_options = ["confirmed", "unconfirmed"]
+
+    @property
+    def native_value(self):
+        return "confirmed" if self.report() else "unconfirmed"
+
+
+class BluetoothDelay(DelaySensor):
+    _attr_translation_key = "bluetooth_delay"
+    _attr_native_unit_of_measurement = "ms"
+
+    @property
+    def native_value(self):
+        value = self.report().get("current_ms")
+        return value if type(value) in (int, float) and 0 <= value <= 6553.5 else None

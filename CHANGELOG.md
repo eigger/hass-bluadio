@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 · 2026-12-31
+
+- Add USB DAC, AUX and HDMI speakers, per-speaker audio preferences and diagnostics comparing requested and actual output.
+- Add six actions to scan, pair, list speakers, diagnose, test and remove.
+- With Bluadio 0.8.0, Bluetooth speaker diagnostics show whether delay reporting was observed and the current reported delay in ms. Older services show unconfirmed reporting and an unknown delay.
+
+- USB DAC, AUX, HDMI 스피커를 추가하고 스피커별 음질 설정과 실제 출력을 비교할 수 있습니다.
+- 검색, 페어링, 스피커 목록 조회, 진단, 테스트, 제거 액션을 추가했습니다.
+- Bluadio 0.8.0과 함께 사용하면 Bluetooth 스피커별 진단에서 지연 보고 지원 여부와 현재 보고값(ms)을 확인할 수 있습니다. 이전 서비스에서는 지원 여부가 미확인으로 표시됩니다.
+
 ## 0.6.0 · 2026-12-31
 
 - Show a speaker as connected through its proxy on the device page when only one proxy can play it. Speakers on two or more proxies get a **Proxy** select under **Configuration** to choose Automatic or one proxy. It matches Speaker settings and cannot be changed during playback or pairing.

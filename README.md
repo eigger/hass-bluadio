@@ -91,6 +91,8 @@ Bluadio changes packing only on a suspended output without linked streams. For `
 
 **Output setting comparison** compares the current track request with the observed output. For example, a 96 kHz request with a 48 kHz reading shows **Mismatch**. Automatic and Prefer quality have separate states because neither specifies an exact value. Attributes include the saved choice (`configured`), current track request (`requested`) and their respective comparisons (`configured_comparison` and `comparison`). Edits apply on next playback. A `fallback` of `not_advertised` means the playback route did not report support. `profile_failed` means the Bluetooth profile command failed. Playback then uses the same device with its existing settings.
 
+Start playback and open **Settings → Devices & services → Bluadio → your Bluetooth speaker → Diagnostics**. **Bluetooth delay reporting** shows **Confirmed** once BlueZ exposes a value on this connection. **Reported Bluetooth delay** shows the current value in ms. It may differ from total acoustic latency. A disconnected speaker or missing value gives an unknown delay. If reporting is unconfirmed, update both the service and integration and check again during playback. Unconfirmed does not rule out support.
+
 During playback, check the device diagnostic sensor for the Bluetooth codec or wired rate. Attributes show the PipeWire output rate in Hz, channel count and PCM format when available. Transmission bitrate is not measured. Missing or idle readings show as unknown. If playback fails, choose Automatic, disconnect and play again.
 
 ## Bluadio actions
