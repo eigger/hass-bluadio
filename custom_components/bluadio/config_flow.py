@@ -76,8 +76,15 @@ class Enrollment:
                     errors["base"] = "invalid"
                 except BridgeError:
                     errors["base"] = "cannot_connect"
+        readme = "README.ko.md" if self.hass.config.language == "ko" else "README.md"
         return self.async_show_form(
             step_id="user",
+            description_placeholders={
+                "readme_url": (
+                    f"https://github.com/eigger/hass-bluadio/blob/main/{readme}"
+                    "#proxy-registration"
+                )
+            },
             data_schema=vol.Schema(
                 {
                     vol.Required("address", default=self.address): str,
