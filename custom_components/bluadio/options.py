@@ -100,12 +100,14 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_scan(self, user_input=None):
         if user_input:
+            b = self.runtime.bridges[user_input["bridge"]]
             try:
-                await self.runtime.bridges[user_input["bridge"]].client.request(
-                    "POST", "scans", {}
-                )
+                await b.client.request("POST", "scans", {})
             except BridgeError:
-                return self.async_abort(reason="failed")
+                await b.async_refresh()
+                return self.async_abort(
+                    reason="adapter_off" if self.radio_off([b]) else "failed"
+                )
             return self.async_abort(reason="scanning")
         return self.async_show_form(
             step_id="scan",
@@ -133,6 +135,23 @@ class Options(config_entries.OptionsFlow):
             ),
         )
 
+    def radio_off(self, bridges):
+        """Tell whether the responding proxies have no usable adapter."""
+        bridges = [b for b in bridges if b.last_update_success]
+        return bool(bridges) and not any(
+            a.get("available", a.get("powered"))
+            for b in bridges
+            for a in b.data["adapters"]
+        )
+
+    def label(self, c):
+        name = f"{c['name']} ({c['address_suffix']})"
+        if c["capability"] == "a2dp_sink":
+            return name
+        if self.hass.config.language == "ko":
+            return f"{name} [스피커인지 미확인]"
+        return f"{name} [not confirmed as a speaker]"
+
     def candidates(self):
         return {
             k: (bid, c)
@@ -142,7 +161,7 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_ignore(self, user_input=None):
         options = {
-            c["device_key"]: f"{c['name']} · {c['address_suffix']}"
+            c["device_key"]: self.label(c)
             for _, c in self.candidates().values()
             if not any(
                 s["device_key"] == c["device_key"] for s in self.speakers.values()
@@ -185,10 +204,11 @@ class Options(config_entries.OptionsFlow):
             )
             return await self.async_step_pairing()
         if not candidates:
-            return self.async_abort(reason="expired")
+            off = self.radio_off(self.runtime.bridges.values())
+            return self.async_abort(reason="adapter_off" if off else "expired")
         self.prior = {s["device_key"]: sid for sid, s in self.speakers.items()}
         labels = {
-            k: f"{c['name']} ({c['address_suffix']}) — {self.proxies()[bid]} / {c['adapter_id']}"
+            k: f"{self.label(c)} — {self.proxies()[bid]} / {c['adapter_id']}"
             for k, (bid, c) in candidates.items()
         }
         return self.async_show_form(
@@ -206,9 +226,10 @@ class Options(config_entries.OptionsFlow):
         async def attempt():
             try:
                 await self.pair(bid, c, name, job)
-            except BridgeError:
-                unresolved = rt.data["pending"].get(c["device_key"]) is job
-                return "confirming" if unresolved else "failed"
+            except BridgeError as err:
+                if rt.data["pending"].get(c["device_key"]) is job:
+                    return "confirming"
+                return getattr(err, "reason", "failed")
             return None
 
         self.pair_runtime = rt
@@ -321,6 +342,8 @@ class Options(config_entries.OptionsFlow):
                             break
                         check()
                         await asyncio.sleep(1)
+                if result.get("error_code") == "unsupported_profile":
+                    failure.reason = "unsupported"
             except TimeoutError:
                 pending["cancelled"] = True
             except BridgeError as err:

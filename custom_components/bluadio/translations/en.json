@@ -113,14 +113,16 @@
     },
     "abort": {
       "failed": "Check the bridge and pairing state before trying again.",
-      "expired": "No valid candidate. Scan again.",
+      "expired": "No valid candidate. Put the speaker in pairing mode and scan again.",
       "scanning": "Scan started. Return to Approve pairing.",
       "busy": "Run the media_player.media_stop action and check pending operations. Select automatic before removing a pinned route.",
       "reauth": "Open the reauthentication card in Devices & services.",
       "in_use": "Remove routes first. For the last proxy remove the integration.",
       "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
       "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
-      "not_loaded": "Bluadio is loading. Open this menu again shortly."
+      "not_loaded": "Bluadio is loading. Open this menu again shortly.",
+      "adapter_off": "The Bluetooth adapter on the proxy is off or missing. Run `bluetoothctl power on` on the proxy. If it stays off, run `sudo rfkill unblock bluetooth`, then scan again.",
+      "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device."
     },
     "progress": {
       "pair": "Pairing the speaker. Close this dialog to cancel."

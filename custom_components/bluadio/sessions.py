@@ -72,15 +72,30 @@ class Sessions:
         self.expiration = None
 
     def candidates(self):
+        """Return one entry per device and adapter, taken from the latest scan.
+
+        The keys stay the same across scans, so a choice made in an open form
+        survives the next one. Devices that do not announce their profile
+        before pairing are "unknown". The service checks them while pairing.
+        """
         now = self.hass.loop.time()
-        return {
-            f"{bid}/{c['scan_id']}/{c['candidate_id']}": (bid, c)
-            for bid, b in self.bridges.items()
-            if b.last_update_success
-            for c in b.data["candidates"]
-            if c["capability"] == "a2dp_sink"
-            and b.observed_at + c["expires_in_s"] > now
-        }
+        found = {}
+        for bid, b in self.bridges.items():
+            if not b.last_update_success:
+                continue
+            for c in b.data["candidates"]:
+                if (
+                    c["capability"] not in ("a2dp_sink", "unknown")
+                    or b.observed_at + c["expires_in_s"] <= now
+                ):
+                    continue
+                key = f"{bid}/{c['adapter_id']}/{c['device_key']}"
+                old = found.get(key, (bid, c))[1]
+                latest = max(c, old, key=lambda i: i["expires_in_s"])
+                if "a2dp_sink" in (c["capability"], old["capability"]):
+                    latest = dict(latest, capability="a2dp_sink")
+                found[key] = bid, latest
+        return found
 
     def stop_notifications(self):
         if self.expiration:
@@ -91,7 +106,13 @@ class Sessions:
         registered = {s["device_key"] for s in self.entry.data["speakers"].values()}
         if self.expiration:
             self.expiration.cancel()
-        candidates = self.candidates().values()
+        # Announce confirmed speakers only. Other audio devices nearby, such as
+        # televisions and headsets, are listed when approving a pairing.
+        candidates = [
+            (bid, c)
+            for bid, c in self.candidates().values()
+            if c["capability"] == "a2dp_sink"
+        ]
         if candidates:
             deadline = min(
                 self.bridges[bid].observed_at + c["expires_in_s"]
