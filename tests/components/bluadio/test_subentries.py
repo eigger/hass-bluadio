@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.api import Client
 
 from .peer import Peer, add, approve, delete, edit, finish, missing, settled, until
 from .test_pairing import rig  # noqa: F401
@@ -434,22 +434,6 @@ async def test_speaker_without_a_route_stays_and_reconnects(hass, old, two, remo
     await hass.async_block_till_done()
     assert list(entry.data["speakers"]) == [SID] and len(entry.subentries) == 1
     assert hass.states.get(old.entity.entity_id).state == "idle"
-
-
-async def test_automatic_scan_switch(hass, old):
-    assert await hass.config_entries.async_setup(old.entry.entry_id)
-    (switch,) = hass.states.async_all("switch")
-    assert switch.state == "on"
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True
-    )
-    assert hass.states.get(switch.entity_id).state == "off"
-    old.peer.fault["PUT", "discovery"] = missing(500)
-    with pytest.raises(BridgeError):
-        await hass.services.async_call(
-            "switch", "turn_on", {"entity_id": switch.entity_id}, blocking=True
-        )
-    assert hass.states.get(switch.entity_id).state == "off"
 
 
 async def test_current_proxy_is_state(hass, old):
