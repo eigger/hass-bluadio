@@ -4,7 +4,7 @@
 
 - Speakers that do not announce their audio profile before pairing now appear when approving a pairing, marked as not confirmed. Earlier versions hid them. Devices that turn out not to play audio are reported as such.
 - A device found by several scans is listed once per adapter, and a choice stays valid when a new scan finishes.
-- Scanning and approving now say when the proxy's Bluetooth adapter is off.
+- Scanning and approving now say when the proxy has no usable Bluetooth adapter, for example because it is off.
 
 ## 0.1.0 · 2026-12-30
 
@@ -25,7 +25,7 @@
 
 - 페어링 전에 오디오 기능을 알리지 않는 스피커도 승인 목록에 미확인 표시와 함께 나옵니다. 이전에는 숨겨졌습니다. 소리를 재생할 수 없는 기기로 판명되면 이유를 알립니다.
 - 여러 번 검색된 기기를 어댑터마다 한 번만 표시하고, 새 검색이 끝나도 선택을 유지합니다.
-- 프록시의 Bluetooth 어댑터가 꺼져 있으면 검색과 승인 화면에서 알립니다.
+- 프록시의 Bluetooth 어댑터를 사용할 수 없으면(꺼짐 등) 검색과 승인 화면에서 알립니다.
 
 ## 0.1.0 · 2026-12-30
 

@@ -43,6 +43,17 @@ async def test_unconfirmed_device_is_listed_and_marked(hass, rig, language):  # 
     assert mark not in label
 
 
+async def test_ignored_name_has_no_mark(hass, rig):  # noqa: F811
+    entry, peer = rig
+    peer.candidate["capability"] = "unknown"
+    fid, _ = await show(hass, entry, peer, "ignore")
+    key = peer.candidate["device_key"]
+    await hass.config_entries.options.async_configure(fid, {"speaker": key})
+    _, result = await show(hass, entry, peer, "restore")
+    (name,) = choices(result, "speaker").values()
+    assert name == f"{peer.candidate['name']} ({peer.candidate['address_suffix']})"
+
+
 async def test_other_capabilities_stay_hidden(hass, rig):  # noqa: F811
     entry, peer = rig
     peer.candidate["capability"] = "a2dp_source"
@@ -125,6 +136,7 @@ async def test_device_without_audio_output_is_explained(hass, rig, monkeypatch):
     [
         ([{"available": False, "powered": False}], "adapter_off"),
         ([], "adapter_off"),
+        ([{"available": False, "powered": True}], "adapter_off"),
         ([{"available": False}, {"available": True}], None),
     ],
 )

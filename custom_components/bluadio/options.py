@@ -186,7 +186,9 @@ class Options(config_entries.OptionsFlow):
         if step == "restore":
             self.runtime.ignored.pop(key, None)
         else:
-            self.runtime.ignored[key] = options[key]
+            # Keep the plain name. Whether it is confirmed may change later.
+            c = next(c for _, c in self.candidates().values() if c["device_key"] == key)
+            self.runtime.ignored[key] = f"{c['name']} ({c['address_suffix']})"
         await self.runtime.save()
         self.runtime.notify()
         return self.async_create_entry(data={})
