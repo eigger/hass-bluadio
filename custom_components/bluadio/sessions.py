@@ -14,7 +14,7 @@ from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import link
+from .registry import link, mark_deleted
 
 
 def newer_records():
@@ -67,6 +67,7 @@ class Sessions:
         self.renewals = {}
         self.uncertain = set()
         self.syncing = set()
+        self.removing = set()  # Proxies being removed. Nothing may start there.
         self.unchecked = set(bridges)
         self.seen = set()
         self.closed = False
@@ -84,7 +85,7 @@ class Sessions:
         now = self.hass.loop.time()
         found = {}
         for bid, b in self.bridges.items():
-            if not b.last_update_success:
+            if not b.last_update_success or bid in self.removing:
                 continue
             for c in b.data["candidates"]:
                 if (
@@ -107,7 +108,10 @@ class Sessions:
         if device and device.name_by_user:
             return device.name_by_user
         bridge = self.bridges.get(bid)
-        return URL(bridge.client.base).host if bridge else bid[:8]
+        if not bridge:
+            return bid[:8]
+        url = URL(bridge.client.base)
+        return url.host if url.port == 8787 else f"{url.host}:{url.port}"
 
     def stop_notifications(self):
         if self.expiration:
@@ -163,7 +167,8 @@ class Sessions:
         # Without records, a proxy that has not answered yet may still be playing.
         held = self.bridges if lost else self.data.get("held", [])
         self.data["held"] = sorted(set(held) & self.bridges.keys())
-        if self.adopt() or lost:
+        # Deleted while not running. Decide before a pairing could be confirmed.
+        if any((self.adopt(), mark_deleted(self), lost)):
             await self.save()
         # An unreachable bridge keeps its records until a refresh succeeds.
         await self.cleanup(k for k, o in self.owners.items() if self.online(o))
@@ -301,6 +306,7 @@ class Sessions:
                 pending["route_id"] = job["route_id"]
             elif job["status"] not in ("failed", "cancelled", "unknown"):
                 raise BridgeError("Pairing is unresolved.")
+        mark_deleted(self)
         if pending.get("cancelled") and pending.get("route_id"):
             await client.request("DELETE", "speakers/" + sid, route=pending["route_id"])
             self.check_open()
@@ -481,7 +487,7 @@ class Sessions:
                         pass
 
     async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
-        if self.closed or key in self.owners:
+        if self.closed or key in self.owners or bridge_id in self.removing:
             raise BridgeError.translated("stop_first")
         self.check_held(speaker_id)
         # Services reject any generation they have already seen. The clock keeps

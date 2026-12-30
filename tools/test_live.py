@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -118,12 +119,17 @@ async def prepare(tmp_path):
             Path(__file__).resolve().parents[1] / "custom_components",
             config / "custom_components",
         )
+    # The repository has a custom_components package too. It would hide the ZIP.
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != root]
     hass = core.HomeAssistant(str(config))
     loader.async_setup(hass)
     hass.config.skip_pip = True
     hass.config.internal_url = "http://ha.example:8123"
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     await loader.async_get_custom_components(hass)
+    integration = await loader.async_get_integration(hass, "bluadio")
+    assert integration.file_path.is_relative_to(config)
     await bootstrap.async_load_base_functionality(hass)
     from homeassistant.auth import auth_manager_from_config
     from homeassistant.components.network import async_get_network

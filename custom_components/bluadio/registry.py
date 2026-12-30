@@ -86,29 +86,43 @@ def link(runtime, sid):
             )
 
 
+def mark_deleted(runtime):
+    """Find speakers whose own subentry the user deleted. Return whether any.
+
+    A record without a subentry_id has never been shown, so it is not deleted.
+    This runs before anything that could link or confirm a route, because the
+    subentry may have been deleted while the integration was not running.
+    """
+    entry = runtime.entry
+    deleted = False
+    for sid, speaker in list(entry.data["speakers"].items()):
+        if (
+            speaker.get("deleting")
+            or not speaker.get("subentry_id")
+            or find_subentry(entry, sid)
+        ):
+            continue
+        save_speaker(runtime, sid, dict(speaker, deleting=True))
+        if pending := runtime.data["pending"].get(speaker["device_key"]):
+            pending["cancelled"] = True
+        deleted = True
+    return deleted
+
+
 def reconcile(runtime):
     """Apply what the user did to subentries on the integration page.
 
-    A record without a subentry_id has never been shown, so it is linked. Only a
-    record whose own subentry has disappeared was deleted by the user. A subentry
-    without a record is left alone.
+    A subentry without a record is left alone.
     """
     if runtime.closed:
         return
     entry = runtime.entry
-    deleted = False
+    deleted = mark_deleted(runtime)
     for sid, speaker in list(entry.data["speakers"].items()):
         if speaker.get("deleting"):
             continue
-        subentry = find_subentry(entry, sid)
-        if speaker.get("subentry_id") and not subentry:
-            save_speaker(runtime, sid, dict(speaker, deleting=True))
-            if pending := runtime.data["pending"].get(speaker["device_key"]):
-                pending["cancelled"] = True
-            deleted = True
-            continue
         link(runtime, sid)
-        if subentry and subentry.title != speaker["name"]:
+        if find_subentry(entry, sid).title != speaker["name"]:
             entry.async_create_background_task(
                 runtime.hass, rename(runtime, sid), "Bluadio rename"
             )
@@ -160,10 +174,18 @@ async def purge(runtime, sid):
     await synchronize(runtime, sid)
 
 
+async def discard(bridge, sid, route):
+    """Delete a route. One the service does not know is already gone."""
+    try:
+        await bridge.client.request("DELETE", "speakers/" + sid, route=route)
+    except BridgeError as err:
+        if err.status != 404:
+            raise
+
+
 async def remove_proxy(runtime, bid):
     """Forget one proxy and only its own routes. Speakers stay registered."""
-    hass, entry = runtime.hass, runtime.entry
-    bridge = runtime.bridges[bid]
+    entry = runtime.entry
     if runtime.owners or runtime.data["pending"]:
         raise BridgeError.translated("proxy_busy")
     if len(entry.data["bridges"]) == 1:
@@ -171,23 +193,39 @@ async def remove_proxy(runtime, bid):
     speakers = entry.data["speakers"]
     if any(s.get("fixed") == bid and len(s["routes"]) > 1 for s in speakers.values()):
         raise BridgeError.translated("proxy_pinned")
+    # From here on nothing may start on this proxy. Its records would be stuck.
+    runtime.removing.add(bid)
+    try:
+        await detach(runtime, bid)
+    except BridgeError as err:
+        runtime.removing.discard(bid)
+        raise BridgeError.translated(
+            "proxy_refused" if err.status else "proxy_offline"
+        ) from None
+    except BaseException:
+        runtime.removing.discard(bid)
+        raise
+    data = dict(entry.data)
+    for field in ("bridges", "scopes"):
+        data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
+    runtime.hass.config_entries.async_update_entry(entry, data=data)
+    runtime.hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    async def discard(path, route=None):
-        try:
-            await bridge.client.request("DELETE", path, route=route)
-        except BridgeError as err:
-            # The proxy was reset or revoked locally, or has no such route.
-            if err.status not in (401, 404):
-                raise BridgeError.translated("proxy_offline") from None
 
-    for sid in list(speakers):
+async def detach(runtime, bid):
+    """Remove the routes one by one, so that a retry continues where this ends."""
+    entry = runtime.entry
+    bridge = runtime.bridges[bid]
+    for sid in list(entry.data["speakers"]):
         speaker = entry.data["speakers"].get(sid)
         if not speaker or bid not in speaker["routes"]:
             continue
         async with runtime.locks[speaker["device_key"]]:
-            if speaker["device_key"] in runtime.owners:
-                raise BridgeError.translated("proxy_busy")
-            await discard("speakers/" + sid, speaker["routes"][bid])
+            try:
+                await discard(bridge, sid, speaker["routes"][bid])
+            except BridgeError as err:
+                if err.status != 401:  # The proxy was reset or revoked locally.
+                    raise
             if not (current := entry.data["speakers"].get(sid)):
                 continue
             fields = {
@@ -197,14 +235,11 @@ async def remove_proxy(runtime, bid):
             for k in ("fixed", "preferred"):
                 fields[k] = None if current.get(k) == bid else current.get(k)
             save_speaker(runtime, sid, {**current, **fields})
-    if any(o["bridge_id"] == bid for o in runtime.owners.values()):
-        raise BridgeError.translated("proxy_busy")
-    await discard("session")
-    data = dict(entry.data)
-    for field in ("bridges", "scopes"):
-        data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
-    hass.config_entries.async_update_entry(entry, data=data)
-    hass.config_entries.async_schedule_reload(entry.entry_id)
+    try:
+        await bridge.client.request("DELETE", "session")
+    except BridgeError as err:
+        if err.status not in (401, 404):
+            raise
 
 
 def find_device(runtime, identifier):
@@ -242,7 +277,7 @@ async def synchronize(runtime, sid):
             continue
         try:
             if deleting:
-                await bridge.client.request("DELETE", "speakers/" + sid, route=rid)
+                await discard(bridge, sid, rid)
                 del routes[bid]
             else:
                 revision = speaker["revision"]
@@ -308,10 +343,12 @@ def schedule_sync(runtime):
                 speaker = runtime.entry.data["speakers"].get(sid)
                 if runtime.closed or not speaker:
                     return
-                if speaker.get("deleting"):
-                    await purge(runtime, sid)
-                elif key not in runtime.data["pending"]:
+                if not speaker.get("deleting") and key not in runtime.data["pending"]:
                     await synchronize(runtime, sid)
+                    # The user may have deleted the speaker in the meantime.
+                    speaker = runtime.entry.data["speakers"].get(sid, {})
+                if speaker.get("deleting") and not runtime.closed:
+                    await purge(runtime, sid)
         finally:
             runtime.syncing.discard(sid)
 

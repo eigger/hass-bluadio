@@ -18,15 +18,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
 
     def add(key):
+        speaker = entry.data["speakers"][key]
+        if speaker.get("deleting") or speaker["subentry_id"] not in entry.subentries:
+            return  # Deleted while this platform was being set up.
         async_add_entities(
             [Player(key, sessions)],
-            config_subentry_id=entry.data["speakers"][key]["subentry_id"],
+            config_subentry_id=speaker["subentry_id"],
         )
 
     sessions.add = add
-    for key, speaker in entry.data["speakers"].items():
-        if not speaker.get("deleting"):
-            add(key)
+    for key in entry.data["speakers"]:
+        add(key)
 
 
 class Player(MediaPlayerEntity):
@@ -98,6 +100,7 @@ class Player(MediaPlayerEntity):
                 fixed
                 and fixed != bid
                 or not b
+                or bid in self.sessions.removing
                 or not b.last_update_success
                 or b.data.get("maintenance", True)
             ):

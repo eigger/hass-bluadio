@@ -8,7 +8,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 
 from .api import BridgeError
-from .registry import save_speaker, set_title, synchronize
+from .registry import discard, save_speaker, set_title, synchronize
 
 SCAN_AGAIN = "scan"
 
@@ -79,7 +79,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         options = {}
         for key, (bid, c) in rt.candidates().items():
             speaker = known.get(c["device_key"])
-            if speaker and bid in speaker["routes"]:
+            deleting = speaker and speaker.get("deleting")
+            if speaker and not deleting and bid in speaker["routes"]:
                 continue
             label = f"{c['name']} ({c['address_suffix']})"
             if c["capability"] != "a2dp_sink":
@@ -96,7 +97,12 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 ]
             if place:
                 label += " — " + " / ".join(place)
-            if speaker:
+            if deleting:
+                names = ", ".join(rt.proxy_name(b) for b in speaker["routes"])
+                label += self.text(
+                    f" · still being deleted on {names}", f" · {names}에서 삭제 정리 중"
+                )
+            elif speaker:
                 name = speaker["name"]
                 label += self.text(
                     f" · also connect {name} through this proxy",
@@ -106,12 +112,13 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         return options
 
     async def async_step_scan(self, user_input=None):
-        if not self.loaded:
-            return self.async_abort(reason="not_loaded")
         if self.scan_task is None:
+            if not self.loaded:
+                return self.async_abort(reason="not_loaded")
             self.scan_task = self.entry.async_create_background_task(
                 self.hass, self.scan(), "Bluadio scan"
             )
+        # A progress step may only end with async_show_progress_done.
         if not self.scan_task.done():
             return self.async_show_progress(
                 step_id="scan", progress_action="scan", progress_task=self.scan_task
@@ -137,7 +144,14 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         reason = None
         try:
             # The service may first switch on an adapter, which takes a while.
-            reply = await bridge.client.request("POST", "scans", {})
+            post = self.hass.async_create_background_task(
+                bridge.client.request("POST", "scans", {}), "Bluadio scan request"
+            )
+            try:
+                reply = await asyncio.shield(post)
+            except asyncio.CancelledError:
+                self.stop_scan(bridge, post)
+                raise
             path = "scans/" + reply["scan_id"]
             self.scans[path] = bridge
             async with asyncio.timeout(self.scan_timeout):
@@ -205,21 +219,26 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         return await asyncio.shield(self.pair_work)
 
     @callback
+    def stop_scan(self, bridge, post=None, path=None):
+        """End a scan nobody waits for, even if its request is still on the way."""
+
+        async def stop():
+            try:
+                target = path or "scans/" + (await post)["scan_id"]
+                await bridge.client.request("DELETE", target)
+            except (BridgeError, KeyError, TypeError):
+                pass  # The scan ends by itself.
+
+        self.hass.async_create_background_task(stop(), "Bluadio scan cancellation")
+
+    @callback
     def async_remove(self):
         """Cancel when the user closes the dialog, but not when HA stops."""
         if self.scan_task and not self.scan_task.done():
             self.scan_task.cancel()
 
-        async def stop(path, bridge):
-            try:
-                await bridge.client.request("DELETE", path)
-            except BridgeError:
-                pass  # The scan ends by itself.
-
         for path, bridge in self.scans.items():
-            self.hass.async_create_background_task(
-                stop(path, bridge), "Bluadio scan cancellation"
-            )
+            self.stop_scan(bridge, path=path)
         if self.pair_work is None or self.pair_work.done():
             return
         self.pair_job["cancelled"] = True
@@ -273,6 +292,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             speaker = speakers.get(
                 sid, {"name": name, "device_key": key, "routes": {}, "revision": 1}
             )
+            if bid in rt.removing:
+                raise BridgeError("The proxy is being removed.")
             if speaker.get("deleting"):
                 err = BridgeError("The previous registration is still being removed.")
                 err.reason = "cleaning"
@@ -357,7 +378,10 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
     async def async_step_reconfigure(self, user_input=None):
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
-        self.sid = self._get_reconfigure_subentry().unique_id
+        try:
+            self.sid = self._get_reconfigure_subentry().unique_id
+        except config_entries.UnknownSubEntry:
+            return self.async_abort(reason="gone")
         speaker = self.speakers.get(self.sid)
         if not speaker or speaker.get("deleting"):
             return self.async_abort(reason="gone")
@@ -424,9 +448,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             try:
                 if not bridge:
                     raise BridgeError("Unknown proxy.")
-                await bridge.client.request(
-                    "DELETE", "speakers/" + sid, route=routes[drop]
-                )
+                await discard(bridge, sid, routes[drop])
             except BridgeError:
                 return "failed", False
             if rt.closed or self.entry.runtime_data is not rt:

@@ -51,6 +51,7 @@ async def async_setup_entry(hass, entry):
     reconcile(entry.runtime_data)
     entry.async_on_unload(entry.add_update_listener(updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    reconcile(entry.runtime_data)  # Something may have been deleted meanwhile.
     schedule_sync(entry.runtime_data)
     for bridge in bridges.values():
         entry.async_on_unload(

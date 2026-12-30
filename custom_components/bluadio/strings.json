@@ -72,11 +72,24 @@
     "newer_records": {
       "message": "Saved records come from a newer Bluadio version. Update Bluadio or restore a matching backup."
     },
-    "proxy_busy": "Stop all speakers and finish pairing before removing a proxy.",
-    "last_proxy": "This is the only proxy. Add another one first, or delete the Bluadio integration.",
-    "proxy_pinned": "A speaker is set to play only through this proxy. Reconfigure that speaker first.",
-    "proxy_offline": "The proxy did not confirm the removal. Bring it online and try again.",
-    "not_loaded": "Bluadio is not loaded. Try again shortly."
+    "proxy_busy": {
+      "message": "Stop all speakers and finish pairing before removing a proxy."
+    },
+    "last_proxy": {
+      "message": "This is the only proxy. Add another one first, or delete the Bluadio integration."
+    },
+    "proxy_pinned": {
+      "message": "A speaker is set to play only through this proxy. Reconfigure that speaker first."
+    },
+    "proxy_offline": {
+      "message": "The proxy did not confirm the removal. Bring it online and try again."
+    },
+    "not_loaded": {
+      "message": "Bluadio is not loaded. Try again shortly."
+    },
+    "proxy_refused": {
+      "message": "The proxy cannot remove this now. Wait until playback and updates have finished, then try again."
+    }
   },
   "config_subentries": {
     "speaker": {

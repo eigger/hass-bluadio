@@ -250,3 +250,35 @@ async def test_unreachable_proxy_is_not_called_off(hass, rig):  # noqa: F811
     for _ in range(2):
         result = await submit(hass, fid, {})
         assert result["errors"]["base"] == "offline"
+
+
+async def test_closing_during_the_scan_request(hass, rig):  # noqa: F811
+    entry, peer = rig
+    peer.state["candidates"] = []
+    fid, _ = await show(hass, entry)
+    reached, resume = peer.pause("POST", "scans")
+    flow = hass.config_entries.subentries
+    await flow.async_configure(fid, {})
+    await asyncio.wait_for(reached.wait(), 2)
+    flow.async_abort(fid)
+    await asyncio.sleep(0.01)
+    resume.set()
+    await until(lambda: peer.count("DELETE", "scans/scan"))
+    assert not peer.count("GET", "scans/scan")
+
+
+async def test_reload_during_a_scan_ends_the_dialog(hass, rig):  # noqa: F811
+    entry, peer = rig
+    peer.state["candidates"] = []
+    fid, _ = await show(hass, entry)
+    events = []
+    hass.bus.async_listen("data_entry_flow_progressed", events.append)
+    flow = hass.config_entries.subentries
+    await flow.async_configure(fid, {})
+    await until(lambda: peer.count("GET", "scans/scan"))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # The window is told to look again, and then learns why it ended.
+    assert events
+    result = await flow.async_configure(fid)
+    assert result["reason"] == "not_loaded"
