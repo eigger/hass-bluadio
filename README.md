@@ -39,6 +39,7 @@ Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://gi
 3. To add another route, approve the same speaker through another proxy. Under **Manage speaker**, rename it or select a proxy. Automatic selection keeps the active route. A pinned proxy must be available.
 4. Use the media player volume control before playback. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. Physical TTS playback remains unverified.
 5. If the outcome is uncertain, restore connectivity to the original proxy and press Stop before trying again. Repeating a request can play audio twice.
+6. If Bluadio reports that session records were lost, for example after restoring a backup, reconnect every proxy registered for that speaker. Playback is available once each proxy has been checked. If a proxy cannot be recovered, restore a Home Assistant backup made before this error first appeared, while the speaker was not playing. There is no option yet to discard an unreachable proxy.
 
 ## Maintenance
 

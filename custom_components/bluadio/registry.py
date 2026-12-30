@@ -117,6 +117,10 @@ def schedule_sync(runtime):
         finally:
             runtime.syncing.discard(("session", key))
 
+    if not runtime.closed and runtime.adopt():
+        runtime.entry.async_create_background_task(
+            runtime.hass, runtime.save(), "Bluadio records"
+        )
     interrupted = {k: o for k, o in runtime.owners.items() if runtime.abandoned(k)}
     interrupted.update(runtime.data["pending"])
     for key, record in interrupted.items():

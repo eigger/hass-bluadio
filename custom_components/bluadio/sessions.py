@@ -1,18 +1,44 @@
 """Write ownership before network I/O. An unknown outcome never permits failover."""
 
 import asyncio
+import time
 from collections import defaultdict
 from copy import deepcopy
 from uuid import uuid4
 
 from homeassistant.components import persistent_notification
+from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
 from homeassistant.helpers.storage import Store
 
 from .api import BridgeError
 from .const import DOMAIN
 
 
+class Records(Store):
+    """Generations, ownership and pairing jobs. Losing them must stay safe."""
+
+    def __init__(self, hass, key):
+        super().__init__(
+            hass, 1, key, private=True, atomic_writes=True, minor_version=2
+        )
+
+    async def _async_migrate_func(self, major, minor, data):
+        if minor < 2:
+            for owner in data["owners"].values():
+                # The service may never have seen a lease saved before its request.
+                owner.setdefault("accepted", False)
+            for key, pending in data["pending"].items():
+                # Early builds did not record these. Assume the job was sent, so
+                # recovery asks the service instead of dropping a real route.
+                pending.setdefault("submitted", True)
+                owner = data["owners"].get(key, {})
+                if owner.get("purpose") == "pair":
+                    pending.setdefault("lease_id", owner["lease_id"])
+        return data
+
+
 class Sessions:
+    renew_interval = 5
     confirm_timeout = 10  # The service allows 8 seconds for a disconnect.
     close_timeout = 15
 
@@ -20,14 +46,14 @@ class Sessions:
         self.hass = hass
         self.entry = entry
         self.bridges = bridges
-        self.store = Store(
-            hass, 1, f"{DOMAIN}.{entry.entry_id}", private=True, atomic_writes=True
-        )
+        self.store = Records(hass, f"{DOMAIN}.{entry.entry_id}")
         self.locks = defaultdict(asyncio.Lock)
         self.writer = asyncio.Lock()
         self.renewals = {}
         self.uncertain = set()
         self.syncing = set()
+        self.unchecked = set(bridges)
+        self.seen = set()
         self.closed = False
         self.retired = False
         self.notified = None
@@ -79,23 +105,89 @@ class Sessions:
             persistent_notification.async_dismiss(self.hass, DOMAIN)
 
     async def load(self):
-        self.data = await self.store.async_load() or {
-            "generations": {},
-            "owners": {},
-            "pending": {},
-        }
+        try:
+            self.data = await self.store.async_load()
+        except UnsupportedStorageVersionError as err:
+            raise ConfigEntryError(
+                "Saved records come from a newer Bluadio version. "
+                "Update Bluadio or restore a matching backup."
+            ) from err
+        lost = self.data is None
+        if lost:
+            self.data = {"generations": {}, "owners": {}, "pending": {}}
         self.ignored = self.data.setdefault("ignored", {})
         self.levels = self.data.setdefault("levels", {})
         self.updates = self.data.setdefault("updates", {})
         self.owners = self.data["owners"]
-        for owner in self.owners.values():
-            owner.setdefault("accepted", True)
         self.uncertain.update(self.owners)
+        self.seen.update(o["lease_id"] for o in self.owners.values())
+        # Without records, a proxy that has not answered yet may still be playing.
+        held = self.bridges if lost else self.data.get("held", [])
+        self.data["held"] = sorted(set(held) & self.bridges.keys())
+        if self.adopt() or lost:
+            await self.save()
         # An unreachable bridge keeps its records until a refresh succeeds.
         await self.cleanup(k for k, o in self.owners.items() if self.online(o))
         for key, pending in list(self.data["pending"].items()):
             if self.online(pending):
                 await self.settle(key)
+
+    def adopt(self):
+        """Take over our leases that the records do not mention.
+
+        Each bridge is checked after its first successful refresh, and again only
+        while another session occupies the device. A lease handled once by this
+        runtime is never adopted again, because the snapshot may be outdated.
+        Return True if the records changed.
+        """
+        before = (len(self.owners), len(self.data["held"]))
+        text = (
+            "controller_id",
+            "bridge_id",
+            "adapter_id",
+            "device_key",
+            "speaker_id",
+            "lease_id",
+            "purpose",
+        )
+        for bid in list(self.unchecked):
+            bridge = self.bridges[bid]
+            if not bridge.last_update_success:
+                continue
+            blocked = False
+            for lease in bridge.data["leases"]:
+                if (
+                    not isinstance(lease, dict)
+                    or not all(isinstance(lease.get(k), str) for k in text)
+                    or type(lease.get("generation")) is not int
+                    or lease["controller_id"] != self.entry.data["controller_id"]
+                    or lease["bridge_id"] != bid
+                    or lease["lease_id"] in self.seen
+                ):
+                    continue
+                key = lease["device_key"]
+                if key in self.owners or key in self.data["pending"]:
+                    blocked = True  # Check again once that session has ended.
+                    continue
+                self.seen.add(lease["lease_id"])
+                self.owners[key] = {
+                    k: lease[k] for k in (*text, "generation", "route_id") if k in lease
+                }
+                self.owners[key]["accepted"] = True
+                self.uncertain.add(key)
+            if not blocked:
+                self.unchecked.discard(bid)
+                if bid in self.data["held"]:
+                    self.data["held"].remove(bid)
+        return before != (len(self.owners), len(self.data["held"]))
+
+    def check_held(self, speaker_id):
+        speaker = self.entry.data["speakers"].get(speaker_id, {})
+        if any(bid in self.data["held"] for bid in speaker.get("routes", {})):
+            raise BridgeError(
+                "Session records were lost. Reconnect every proxy registered for "
+                "this speaker, then try again."
+            )
 
     def online(self, record):
         bridge = self.bridges.get(record["bridge_id"])
@@ -331,7 +423,7 @@ class Sessions:
     async def renew(self, key, owner):
         try:
             while self.owners.get(key) is owner:
-                await asyncio.sleep(5)
+                await asyncio.sleep(self.renew_interval)
                 path = "leases/" + owner["lease_id"]
                 result = await self.client(owner).request(
                     "PUT",
@@ -358,7 +450,10 @@ class Sessions:
     async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
         if self.closed or key in self.owners:
             raise BridgeError("Stop the previous session first.")
-        generation = self.data["generations"].get(key, 0) + 1
+        self.check_held(speaker_id)
+        # Services reject any generation they have already seen. The clock keeps
+        # numbers rising even after records are lost or restored from a backup.
+        generation = max(self.data["generations"].get(key, 0) + 1, int(time.time()))
         self.data["generations"][key] = generation
         owner = {
             "controller_id": self.entry.data["controller_id"],
@@ -376,6 +471,7 @@ class Sessions:
         else:
             self.data["pending"][key]["lease_id"] = owner["lease_id"]
         self.owners[key] = owner
+        self.seen.add(owner["lease_id"])
         owner["accepted"] = False
         self.uncertain.add(key)
         await self.save()
@@ -415,6 +511,7 @@ class Sessions:
                 or target.get("deleting")
             ):
                 raise BridgeError("Output changed. Select the speakers again.")
+            self.check_held(target_id)
             bid = owner["bridge_id"]
             bridge = self.bridges[bid]
             await bridge.async_refresh()
