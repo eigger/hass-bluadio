@@ -17,7 +17,7 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 
 ## Installation
 
-**Playback is not yet tested on real hardware.** A physical speaker was registered through a Raspberry Pi, but its playback is unverified.
+**Tested on real hardware with one setup:** a Divoom DitooPro was paired and played audio through a Raspberry Pi. Other speakers, several proxies and long-running playback have only been tested with simulated devices or not at all.
 
 1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host and keep the address, fingerprint and code it shows.
 2. Add this repository to HACS with the button below and download the latest version.

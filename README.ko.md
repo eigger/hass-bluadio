@@ -19,7 +19,7 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 
 ## 설치
 
-**실제 기기에서 재생은 검증하지 않았습니다.** Raspberry Pi에서 실제 스피커 등록은 확인했지만 재생은 확인하지 못했습니다.
+**실제 기기는 한 가지 구성에서만 확인했습니다.** Raspberry Pi로 Divoom DitooPro를 페어링하고 소리를 재생했습니다. 다른 스피커, 여러 프록시, 장시간 재생은 모의 장치로만 시험했거나 아직 확인하지 못했습니다.
 
 1. 오디오 장치에 [Bluadio 서비스](https://github.com/eigger/bluadio/blob/main/README.ko.md)를 설치하고 화면에 나온 주소, 지문, 코드를 준비합니다.
 2. 아래 버튼으로 HACS에 이 저장소를 추가하고 최신 버전을 다운로드합니다.
