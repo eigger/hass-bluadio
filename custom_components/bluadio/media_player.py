@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import random
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from homeassistant.components import media_source
@@ -21,8 +22,25 @@ from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
+from .registry import SPEAKER, group
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class Playlist:
+    """Keep the current session when HA rebuilds a deleted group."""
+
+    items: list = field(default_factory=list, repr=False)
+    index: int = 0
+    next_items: int = 0
+    intent: int = 0
+    play: tuple | None = None
+    receipt: str | None = None
+    accepted_at: float = 0.0
+    repeat: str = "off"
+    shuffle: bool = False
+    sound_mode: str = "Flat"
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -30,11 +48,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def add(key):
         speaker = entry.data["speakers"][key]
-        if speaker.get("deleting") or speaker["subentry_id"] not in entry.subentries:
+        if speaker.get("deleting") or not (sub := group(entry, SPEAKER)):
             return  # Deleted while this platform was being set up.
         async_add_entities(
             [Player(key, sessions)],
-            config_subentry_id=speaker["subentry_id"],
+            config_subentry_id=sub.subentry_id,
         )
 
     sessions.add = add
@@ -61,9 +79,6 @@ class Player(MediaPlayerEntity):
         | Feature.CLEAR_PLAYLIST
     )
     _attr_volume_step = 0.05
-    _attr_repeat = "off"
-    _attr_shuffle = False
-    _attr_sound_mode = "Flat"
     _attr_volume_level = 0.25
     _attr_is_volume_muted = False
 
@@ -73,13 +88,10 @@ class Player(MediaPlayerEntity):
         self._attr_unique_id = key
         self.key = self.speaker["device_key"]
         self._held = None  # Shown while a play or stop request is under way.
-        self._play = None  # The play command that the proxy has yet to confirm.
-        self._queue = []
-        self._index = 0
-        self._next_items = 0
-        self._intent = 0
-        self._receipt = None
-        self._accepted_at = 0.0
+        self.playlist = sessions.playlists.setdefault(key, Playlist())
+        self._attr_repeat = self.playlist.repeat
+        self._attr_shuffle = self.playlist.shuffle
+        self._attr_sound_mode = self.playlist.sound_mode
         self._progress_from = None
         self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
             key, [0.25, False]
@@ -93,6 +105,9 @@ class Player(MediaPlayerEntity):
         return self.sessions.entry.data["speakers"].get(self.unique_id, {})
 
     async def async_added_to_hass(self):
+        if self.playlist.items and self.key in self.sessions.owners:
+            self._metadata(self.playlist.items[self.playlist.index])
+            self._update_progress()
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self._refresh_state))
 
@@ -101,13 +116,13 @@ class Player(MediaPlayerEntity):
         state = self.state
         speaker = self._reported()
         if (
-            self._receipt
+            self.playlist.receipt
             and speaker
             and state == MediaPlayerState.IDLE
-            and speaker.get("completed_request_id") == self._receipt
+            and speaker.get("completed_request_id") == self.playlist.receipt
         ):
-            receipt = self._receipt
-            self._receipt = None
+            receipt = self.playlist.receipt
+            self.playlist.receipt = None
             self.sessions.entry.async_create_background_task(
                 self.hass, self._continue_queue(receipt), "Bluadio next track"
             )
@@ -300,7 +315,7 @@ class Player(MediaPlayerEntity):
         bridge = self.sessions.bridges[owner["bridge_id"]]
         if (
             owner.get("accepted")
-            and bridge.observed_at > self._accepted_at
+            and bridge.observed_at > self.playlist.accepted_at
             and all(l["lease_id"] != owner["lease_id"] for l in bridge.data["leases"])
         ):
             return MediaPlayerState.IDLE  # The proxy has already ended it.
@@ -309,7 +324,7 @@ class Player(MediaPlayerEntity):
         sequence = owner.get("command_seq")
         state = self._reported()
         if not state or state["command_seq"] != sequence:
-            if self._play == (owner["lease_id"], sequence):
+            if self.playlist.play == (owner["lease_id"], sequence):
                 return MediaPlayerState.BUFFERING
             if state and (state["command_seq"] or 0) < (sequence or 0):
                 # Until the proxy confirms a command, its last report holds.
@@ -341,12 +356,12 @@ class Player(MediaPlayerEntity):
     def _metadata(self, item):
         kind, _, extra = item or (None, None, {})
         self._attr_media_content_type = kind
-        for field in ("title", "artist", "album_name", "playlist"):
-            value = extra.get(field)
+        for attr in ("title", "artist", "album_name", "playlist"):
+            value = extra.get(attr)
             setattr(
-                self, "_attr_media_" + field, value if isinstance(value, str) else None
+                self, "_attr_media_" + attr, value if isinstance(value, str) else None
             )
-        self._attr_media_track = self._index + 1 if item else None
+        self._attr_media_track = self.playlist.index + 1 if item else None
         art = extra.get("thumb")
         self._attr_media_image_url = None
         if (
@@ -386,7 +401,7 @@ class Player(MediaPlayerEntity):
         item = (media_type, media_id, extra)
         mode = kwargs.get("enqueue") or "replace"
         if mode not in ("add", "next") and not kwargs.get("announce"):
-            self._intent += 1
+            self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             active = self.key in self.sessions.owners
@@ -399,22 +414,26 @@ class Player(MediaPlayerEntity):
                 return
             if mode in ("add", "next") and not self._extended():
                 raise BridgeError.translated("player_extension")
-            if active and self._queue and mode in ("add", "next"):
-                at = len(self._queue) if mode == "add" else self._index + 1
-                self._queue.insert(at, item)
+            if active and self.playlist.items and mode in ("add", "next"):
+                at = (
+                    len(self.playlist.items)
+                    if mode == "add"
+                    else self.playlist.index + 1
+                )
+                self.playlist.items.insert(at, item)
                 if mode == "next":
-                    self._next_items += 1
+                    self.playlist.next_items += 1
                 return
-            keep = active and self._queue and mode == "play"
-            queue = list(self._queue) if keep else []
-            index = self._index + 1 if keep else 0
+            keep = active and self.playlist.items and mode == "play"
+            queue = list(self.playlist.items) if keep else []
+            index = self.playlist.index + 1 if keep else 0
             queue.insert(index, item)
             await self._start(queue, index, single=bool(kwargs.get("announce")))
             if not keep:
-                self._next_items = 0
+                self.playlist.next_items = 0
 
     async def _start(self, queue, index, *, single=False, completed=None):
-        intent = self._intent
+        intent = self.playlist.intent
         if completed:
             async with asyncio.timeout(10):
                 url = await self._resolve(queue[index][1])
@@ -424,12 +443,12 @@ class Player(MediaPlayerEntity):
                 or speaker.get("completed_request_id") != completed
                 or self.sessions.closed
                 or self.key in self.sessions.uncertain
-                or intent != self._intent
+                or intent != self.playlist.intent
             ):
                 return
         else:
             url = await self._resolve(queue[index][1])
-            if intent != self._intent:
+            if intent != self.playlist.intent:
                 return
         if not (route := self.route()):
             raise BridgeError.translated("route")
@@ -444,7 +463,7 @@ class Player(MediaPlayerEntity):
                     state["adapter_id"],
                     state["route_id"],
                 )
-                self._accepted_at = self.hass.loop.time()
+                self.playlist.accepted_at = self.hass.loop.time()
             args = {
                 "url": url,
                 "volume": self.volume_level,
@@ -455,9 +474,9 @@ class Player(MediaPlayerEntity):
             await self.sessions.command(self.key, "play_url", args)
             owner = self.sessions.owners.get(self.key)
             if owner:
-                self._play = owner["lease_id"], owner["command_seq"]
-                self._receipt = owner.get("command_id")
-                self._queue, self._index = queue, index
+                self.playlist.play = owner["lease_id"], owner["command_seq"]
+                self.playlist.receipt = owner.get("command_id")
+                self.playlist.items, self.playlist.index = queue, index
                 self._metadata(queue[index])
         finally:
             self._held = None
@@ -475,23 +494,23 @@ class Player(MediaPlayerEntity):
 
     async def _advance(self, step, completed=None):
         async with self.sessions.locks[self.key]:
-            if not self._queue:
+            if not self.playlist.items:
                 return
             if completed:
                 speaker = self._reported()
                 if (
                     not speaker
                     or speaker.get("completed_request_id") != completed
-                    or self._receipt
+                    or self.playlist.receipt
                     or self.state != MediaPlayerState.IDLE
                     or self.key in self.sessions.uncertain
                     or self.sessions.closed
                 ):
                     return
-            queue = list(self._queue)
-            index = self._index + step
+            queue = list(self.playlist.items)
+            index = self.playlist.index + step
             if completed and self.repeat == "one":
-                index = self._index
+                index = self.playlist.index
             elif not 0 <= index < len(queue):
                 if self.repeat == "all":
                     index %= len(queue)
@@ -501,15 +520,24 @@ class Player(MediaPlayerEntity):
                         self._metadata(None)
                         self.async_write_ha_state()
                     return
-            pinned = step > 0 and index != self._index and self._next_items > 0
-            if self.shuffle and step > 0 and index != self._index and not pinned:
+            pinned = (
+                step > 0
+                and index != self.playlist.index
+                and self.playlist.next_items > 0
+            )
+            if (
+                self.shuffle
+                and step > 0
+                and index != self.playlist.index
+                and not pinned
+            ):
                 pick = random.randrange(index, len(queue))
                 queue[index], queue[pick] = queue[pick], queue[index]
             await self._start(queue, index, completed=completed)
             if pinned:
-                self._next_items -= 1
+                self.playlist.next_items -= 1
             elif step < 0:
-                self._next_items = 0
+                self.playlist.next_items = 0
 
     async def async_media_previous_track(self):
         await self._advance(-1)
@@ -519,20 +547,22 @@ class Player(MediaPlayerEntity):
 
     async def async_clear_playlist(self):
         async with self.sessions.locks[self.key]:
-            self._queue = self._queue[self._index : self._index + 1]
-            self._index = 0
-            self._next_items = 0
-            self._attr_repeat = "off"
-            if self._queue and self.media_track:
+            self.playlist.items = self.playlist.items[
+                self.playlist.index : self.playlist.index + 1
+            ]
+            self.playlist.index = 0
+            self.playlist.next_items = 0
+            self._attr_repeat = self.playlist.repeat = "off"
+            if self.playlist.items and self.media_track:
                 self._attr_media_track = 1
             self.async_write_ha_state()
 
     async def async_set_repeat(self, repeat):
-        self._attr_repeat = repeat
+        self._attr_repeat = self.playlist.repeat = repeat
         self.async_write_ha_state()
 
     async def async_set_shuffle(self, shuffle):
-        self._attr_shuffle = shuffle
+        self._attr_shuffle = self.playlist.shuffle = shuffle
         self.async_write_ha_state()
 
     async def async_select_sound_mode(self, sound_mode):
@@ -543,7 +573,7 @@ class Player(MediaPlayerEntity):
                 await self.sessions.command(
                     self.key, "sound_mode", {"sound_mode": sound_mode}
                 )
-            self._attr_sound_mode = sound_mode
+            self._attr_sound_mode = self.playlist.sound_mode = sound_mode
             self.async_write_ha_state()
 
     async def control(self, command, **args):
@@ -581,13 +611,13 @@ class Player(MediaPlayerEntity):
         owner = sessions.owners.get(self.key)
         if not owner:
             raise BridgeError.translated("seek_changed")
-        lease, track = owner["lease_id"], self._play
+        lease, track = owner["lease_id"], self.playlist.play
 
         def check_track():
             if (
                 sessions.owners.get(self.key) is not owner
                 or owner["lease_id"] != lease
-                or self._play != track
+                or self.playlist.play != track
             ):
                 raise BridgeError.translated("seek_changed")
 
@@ -610,11 +640,11 @@ class Player(MediaPlayerEntity):
         await sessions.seek_result(client, lease, request_id)
 
     async def async_media_stop(self):
-        self._intent += 1
+        self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
-            self._receipt = None
-            self._next_items = 0
-            self._queue.clear()
+            self.playlist.receipt = None
+            self.playlist.next_items = 0
+            self.playlist.items.clear()
             self._metadata(None)
             self._held = self.state
             try:

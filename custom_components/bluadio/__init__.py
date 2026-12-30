@@ -6,13 +6,21 @@ import logging
 import aiohttp
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import BridgeError, Client
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
-from .registry import find_subentry, reconcile, remove_proxy, schedule_sync
+from .registry import (
+    PROXY,
+    SPEAKER,
+    delete_speaker,
+    group,
+    reconcile,
+    remove_proxy,
+    schedule_sync,
+    setup_proxies,
+)
 from .sessions import Sessions
 
 
@@ -35,18 +43,12 @@ async def async_setup_entry(hass, entry):
         for key, client in clients(hass, entry).items()
     }
     await asyncio.gather(*(bridge.async_refresh() for bridge in bridges.values()))
-    for bridge in bridges.values():
-        dr.async_get(hass).async_get_or_create(
-            config_entry_id=entry.entry_id,
-            identifiers={(DOMAIN, bridge.bridge_id)},
-            name="Bluadio " + bridge.bridge_id[:8],
-        )
-
     entry.runtime_data = Sessions(hass, entry, bridges)
+    setup_proxies(entry.runtime_data)
     await entry.runtime_data.load()
     # Remove the single speaker prompt left by older versions.
     persistent_notification.async_dismiss(hass, DOMAIN)
-    # Speakers from 0.1.0 get their subentry before their entity is created.
+    # Move registry records before loading the platforms.
     reconcile(entry.runtime_data)
     entry.async_on_unload(entry.add_update_listener(updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -63,7 +65,20 @@ async def async_setup_entry(hass, entry):
 async def updated(hass, entry):
     """Subentries are deleted and renamed without calling the integration."""
     if entry.state is ConfigEntryState.LOADED:
-        reconcile(entry.runtime_data)
+        rt = entry.runtime_data
+        if rt.closed:
+            return
+        # HA clears all member registries synchronously on group deletion.
+        # Rebuild only the affected platforms, keeping live sessions intact.
+        if not group(entry, PROXY):
+            setup_proxies(rt)
+            rt.add_switches()
+            rt.add_updates()
+        missing = not group(entry, SPEAKER)
+        reconcile(rt)
+        if missing:
+            for sid in entry.data["speakers"]:
+                rt.add(sid)
 
 
 async def async_remove_config_entry_device(hass, entry, device):
@@ -75,8 +90,11 @@ async def async_remove_config_entry_device(hass, entry, device):
             if entry.state is not ConfigEntryState.LOADED:
                 raise BridgeError.translated("not_loaded")
             await remove_proxy(entry.runtime_data, ident)
-        elif subentry := find_subentry(entry, ident):
-            hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+        elif ident in entry.data["speakers"]:
+            if entry.state is not ConfigEntryState.LOADED:
+                raise BridgeError.translated("not_loaded")
+            delete_speaker(entry.runtime_data, ident)
+            schedule_sync(entry.runtime_data)
     return True
 
 

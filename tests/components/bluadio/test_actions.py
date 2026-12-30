@@ -9,7 +9,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.bluadio.api import BridgeError, Client
-from custom_components.bluadio.registry import set_title
 
 from .peer import delete, edit, finish, search, settled
 
@@ -114,12 +113,12 @@ async def test_play_and_lost_response(hass, rig):
 async def test_edit_and_delete(hass, rig):
     entry, calls, entity = rig
     (sid,) = entry.data["speakers"]
-    (subentry,) = entry.subentries.values()
+    groups = dict(entry.subentries)
     result = await edit(hass, entry, sid, name="Room")
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.data["speakers"][sid]["name"] == "Room"
-    assert entry.subentries[subentry.subentry_id].title == "Room"
+    assert entry.subentries == groups
     assert hass.states.get(entity)
     delete(hass, entry, sid)
     await settled(hass, entry)
@@ -414,7 +413,6 @@ async def test_reload_during_route_edit(hass, rig, monkeypatch):
     async def delayed(*args, **kwargs):
         rt.bridges.pop("second", None)
         await hass.config_entries.async_reload(entry.entry_id)
-        set_title(entry.runtime_data, sid, "Renamed")
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, "speakers": {sid: dict(updated, name="Renamed")}}
         )

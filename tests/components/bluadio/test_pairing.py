@@ -7,7 +7,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.bluadio.api import BridgeError, Client
-from custom_components.bluadio.registry import set_title, synchronize
+from custom_components.bluadio.registry import synchronize
 
 from .peer import Peer, approve, delete, edit, finish, missing, search, settled, until
 
@@ -469,7 +469,6 @@ async def test_stale_sync_never_overwrites_new_edit(hass, rig):
     await finish(hass, *await approve(hass, entry, peer))
     await hass.async_block_till_done()
     ((sid, speaker),) = entry.data["speakers"].items()
-    set_title(entry.runtime_data, sid, "Old")
     stale = dict(speaker, name="Old", revision=2, rename_pending=speaker["routes"])
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": {sid: stale}}
@@ -478,7 +477,6 @@ async def test_stale_sync_never_overwrites_new_edit(hass, rig):
     sync = hass.async_create_task(synchronize(entry.runtime_data, sid))
     await asyncio.wait_for(reached.wait(), 2)
     newer = dict(stale, name="New", revision=3)
-    set_title(entry.runtime_data, sid, "New")
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": {sid: newer}}
     )

@@ -1,4 +1,4 @@
-"""Keep speaker records, their subentries and the proxies in step.
+"""Keep device groups separate from speaker registration and removal.
 
 The records in entry.data are the only source of routes. Home Assistant drops a
 subentry and its data without asking the integration, so a subentry holds nothing
@@ -10,11 +10,13 @@ from types import MappingProxyType
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
 
 SPEAKER = "speaker"
+PROXY = "proxy"
 
 
 def save_speaker(runtime, sid, speaker):
@@ -29,7 +31,74 @@ def save_speaker(runtime, sid, speaker):
     )
 
 
-def find_subentry(entry, sid):
+def group(entry, kind):
+    return next(
+        (
+            sub
+            for sub in entry.subentries.values()
+            if sub.subentry_type == kind and sub.unique_id == "group:" + kind
+        ),
+        None,
+    )
+
+
+def ensure_group(runtime, kind):
+    entry = runtime.entry
+    if not (sub := group(entry, kind)):
+        korean = runtime.hass.config.language == "ko"
+        title = (
+            ("프록시" if korean else "Proxies")
+            if kind == PROXY
+            else ("스피커" if korean else "Speakers")
+        )
+        sub = ConfigSubentry(
+            data=MappingProxyType({}),
+            subentry_type=kind,
+            title=title,
+            unique_id="group:" + kind,
+        )
+        runtime.hass.config_entries.async_add_subentry(entry, sub)
+    return sub.subentry_id
+
+
+def move_members(runtime, ident, target, members):
+    # Move the entities before the device. HA clears any left on the old owner.
+    entities = er.async_get(runtime.hass)
+    for domain, uid in members:
+        entity_id = entities.async_get_entity_id(domain, DOMAIN, uid)
+        if (
+            entity_id
+            and (record := entities.async_get(entity_id))
+            and record.config_entry_id == runtime.entry.entry_id
+            and record.config_subentry_id != target
+        ):
+            entities.async_update_entity(entity_id, config_subentry_id=target)
+    if device := find_device(runtime, ident):
+        move_device(dr.async_get(runtime.hass), device, runtime.entry, target)
+
+
+def proxy_label(address):
+    """Display only the host and nonstandard port, including IPv6 brackets."""
+    url = URL(address)
+    host = f"[{url.host}]" if ":" in url.host else url.host
+    return host if url.port == 8787 else f"{host}:{url.port}"
+
+
+def setup_proxies(runtime):
+    target = ensure_group(runtime, PROXY)
+    for bid in runtime.bridges.keys() & runtime.entry.data["bridges"].keys():
+        move_members(
+            runtime, bid, target, [("switch", bid + "-automatic-scan"), ("update", bid)]
+        )
+        dr.async_get(runtime.hass).async_get_or_create(
+            config_entry_id=runtime.entry.entry_id,
+            config_subentry_id=target,
+            identifiers={(DOMAIN, bid)},
+            name=proxy_label(runtime.entry.data["bridges"][bid]["address"]),
+        )
+
+
+def legacy(entry, sid):
     return next(
         (
             s
@@ -40,37 +109,26 @@ def find_subentry(entry, sid):
     )
 
 
-def set_title(runtime, sid, name):
-    subentry = find_subentry(runtime.entry, sid)
-    if subentry and subentry.title != name:
-        runtime.hass.config_entries.async_update_subentry(
-            runtime.entry, subentry, title=name
-        )
-
-
 def link(runtime, sid):
-    """Show a recorded speaker as a subentry. Safe to repeat after any step."""
+    """Migrate an individual speaker without treating a group as its owner record."""
     entry = runtime.entry
     speaker = entry.data["speakers"][sid]
-    if not (subentry := find_subentry(entry, sid)):
-        subentry = ConfigSubentry(
-            data=MappingProxyType({}),
-            subentry_type=SPEAKER,
-            title=speaker["name"],
-            unique_id=sid,
-        )
-        runtime.hass.config_entries.async_add_subentry(entry, subentry)
-    target = subentry.subentry_id
-    if speaker.get("subentry_id") != target:
-        save_speaker(runtime, sid, dict(speaker, subentry_id=target))
-    # Move the entity first. Home Assistant deletes entities that still belong to
-    # a subentry their device has left.
-    entities = er.async_get(runtime.hass)
-    entity_id = entities.async_get_entity_id("media_player", DOMAIN, sid)
-    if entity_id and entities.async_get(entity_id).config_subentry_id != target:
-        entities.async_update_entity(entity_id, config_subentry_id=target)
-    if device := find_device(runtime, sid):
-        move_device(dr.async_get(runtime.hass), device, entry, target)
+    old = legacy(entry, sid)
+    target = ensure_group(runtime, SPEAKER)
+    move_members(runtime, sid, target, [("media_player", sid)])
+    if old or "subentry_id" in speaker:
+        updated = dict(speaker)
+        updated.pop("subentry_id", None)
+        if old and (name := old.title.strip()) and name != speaker["name"]:
+            updated.update(
+                name=name,
+                revision=speaker["revision"] + 1,
+                rename_pending=speaker["routes"],
+            )
+        if updated != speaker:
+            save_speaker(runtime, sid, updated)
+        if old:
+            runtime.hass.config_entries.async_remove_subentry(entry, old.subentry_id)
 
 
 def move_device(devices, device, entry, target):
@@ -95,71 +153,37 @@ def move_device(devices, device, entry, target):
         )
 
 
-def mark_deleted(runtime):
-    """Find speakers whose own subentry the user deleted. Return whether any.
-
-    A record without a subentry_id has never been shown, so it is not deleted.
-    This runs before anything that could link or confirm a route, because the
-    subentry may have been deleted while the integration was not running.
-    """
-    entry = runtime.entry
-    deleted = False
-    for sid, speaker in list(entry.data["speakers"].items()):
-        if (
-            speaker.get("deleting")
-            or not speaker.get("subentry_id")
-            or find_subentry(entry, sid)
-        ):
-            continue
+def delete_speaker(runtime, sid):
+    """Record exactly one removal before starting asynchronous cleanup."""
+    speaker = runtime.entry.data["speakers"][sid]
+    if not speaker.get("deleting"):
         save_speaker(runtime, sid, dict(speaker, deleting=True))
-        if pending := runtime.data["pending"].get(speaker["device_key"]):
-            pending["cancelled"] = True
-        deleted = True
+    if pending := runtime.data["pending"].get(speaker["device_key"]):
+        pending["cancelled"] = True
+
+
+def mark_deleted(runtime):
+    """Only pre-group versions used a missing personal subentry as deletion."""
+    deleted = False
+    for sid, speaker in list(runtime.entry.data["speakers"].items()):
+        if (
+            speaker.get("subentry_id")
+            and not speaker.get("deleting")
+            and not legacy(runtime.entry, sid)
+        ):
+            delete_speaker(runtime, sid)
+            deleted = True
     return deleted
 
 
 def reconcile(runtime):
-    """Apply what the user did to subentries on the integration page.
-
-    A subentry without a record is left alone.
-    """
     if runtime.closed:
         return
     entry = runtime.entry
-    deleted = mark_deleted(runtime)
+    ensure_group(runtime, SPEAKER)
     for sid, speaker in list(entry.data["speakers"].items()):
-        if speaker.get("deleting"):
-            continue
-        link(runtime, sid)
-        if find_subentry(entry, sid).title != speaker["name"]:
-            entry.async_create_background_task(
-                runtime.hass, rename(runtime, sid), "Bluadio rename"
-            )
-    if deleted:
-        schedule_sync(runtime)
-
-
-async def rename(runtime, sid):
-    """Take over a title changed on the integration page."""
-    entry = runtime.entry
-    async with runtime.locks[entry.data["speakers"][sid]["device_key"]]:
-        speaker = entry.data["speakers"].get(sid)
-        subentry = find_subentry(entry, sid)
-        if runtime.closed or not speaker or speaker.get("deleting") or not subentry:
-            return
-        name = subentry.title.strip()
-        if not name:
-            set_title(runtime, sid, speaker["name"])
-        elif name != speaker["name"]:
-            speaker = dict(
-                speaker,
-                name=name,
-                revision=speaker["revision"] + 1,
-                rename_pending=speaker["routes"],
-            )
-            save_speaker(runtime, sid, speaker)
-            set_title(runtime, sid, name)
-            await synchronize(runtime, sid)
+        if not speaker.get("deleting"):
+            link(runtime, sid)
 
 
 async def purge(runtime, sid):
@@ -317,8 +341,9 @@ async def synchronize(runtime, sid):
     if deleting and not routes:
         runtime.ignored[key] = speaker["name"]
         await runtime.save()
+        runtime.playlists.pop(sid, None)
         save_speaker(runtime, sid, None)
-        if subentry := find_subentry(runtime.entry, sid):
+        if subentry := legacy(runtime.entry, sid):
             runtime.hass.config_entries.async_remove_subentry(
                 runtime.entry, subentry.subentry_id
             )

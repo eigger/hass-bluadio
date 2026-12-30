@@ -3,7 +3,14 @@
 import asyncio
 from copy import deepcopy
 
+from homeassistant.helpers import device_registry as dr
+
 from custom_components.bluadio.api import BridgeError
+from custom_components.bluadio.registry import (
+    delete_speaker,
+    find_device,
+    schedule_sync,
+)
 
 
 def missing(status):
@@ -137,19 +144,25 @@ async def finish(hass, fid, result):
 
 async def edit(hass, entry, sid, **values):
     """Reconfigure a speaker. Unset fields keep the form's defaults."""
-    (subentry,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+    (subentry,) = [
+        s for s in entry.subentries.values() if s.unique_id == "group:speaker"
+    ]
     flow = hass.config_entries.subentries
     form = await flow.async_init(
         (entry.entry_id, "speaker"),
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
+    form = await flow.async_configure(form["flow_id"], {"speaker": sid})
     return await flow.async_configure(form["flow_id"], values)
 
 
 def delete(hass, entry, sid):
-    """What Home Assistant does when the user deletes a speaker."""
-    (subentry,) = [s for s in entry.subentries.values() if s.unique_id == sid]
-    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+    """Request cleanup for a single speaker, including interrupted removal tests."""
+    delete_speaker(entry.runtime_data, sid)
+    if device := find_device(entry.runtime_data, sid):
+        dr.async_get(hass).async_remove_device(device.id)
+    if not entry.runtime_data.closed:
+        schedule_sync(entry.runtime_data)
 
 
 async def until(check):

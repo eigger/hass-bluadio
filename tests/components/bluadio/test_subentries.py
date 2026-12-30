@@ -13,6 +13,7 @@ from homeassistant.helpers.translation import (
 )
 
 from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.registry import group
 
 from .peer import Peer, approve, delete, edit, finish, missing, search, settled, until
 from .test_pairing import rig  # noqa: F401
@@ -63,11 +64,10 @@ async def old(hass, contract, mock_config_entry, monkeypatch):
 
 def check_linked(hass, old):
     entry = old.entry
-    (subentry,) = entry.subentries.values()
-    assert (subentry.unique_id, subentry.title) == (SID, "Room")
-    assert entry.data["speakers"] == {
-        SID: {**old.record, "subentry_id": subentry.subentry_id}
-    }
+    subentry = group(entry, "speaker")
+    assert len(entry.subentries) == 2
+    assert subentry.title == "Speakers"
+    assert entry.data["speakers"] == {SID: old.record}
     entity = er.async_get(hass).async_get(old.entity.entity_id)
     assert entity.id == old.entity.id and entity.unique_id == SID
     assert entity.config_subentry_id == subentry.subentry_id
@@ -126,7 +126,7 @@ async def test_interrupted_upgrade_resumes(hass, old, step):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
     check_linked(hass, old)
-    assert list(entry.subentries) == [target]
+    assert target not in entry.subentries
 
 
 async def test_speaker_added_after_a_downgrade(hass, old):
@@ -142,17 +142,10 @@ async def test_speaker_added_after_a_downgrade(hass, old):
     await settled(hass, entry)
     assert list(entry.data["speakers"]) == ["new"]
     assert not entry.data["speakers"]["new"].get("deleting")
-    # The one 0.1.0 removed stays until the user deletes it. Nothing is guessed.
-    assert {s.unique_id for s in entry.subentries.values()} == {SID, "new"}
-    (stale,) = [s for s in entry.subentries.values() if s.unique_id == SID]
-    result = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, "speaker"),
-        context={"source": "reconfigure", "subentry_id": stale.subentry_id},
-    )
-    assert result["reason"] == "gone"
-    delete(hass, entry, SID)
-    await settled(hass, entry)
-    assert list(entry.data["speakers"]) == ["new"]
+    assert {s.unique_id for s in entry.subentries.values()} == {
+        "group:proxy",
+        "group:speaker",
+    }
     assert not old.peer.count("DELETE", "")
 
 
@@ -185,7 +178,7 @@ async def test_deletion_begun_by_an_older_version(hass, old):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
-    assert not entry.data["speakers"] and not entry.subentries
+    assert not entry.data["speakers"] and len(entry.subentries) == 2
     assert not old.peer.state["speakers"]
     assert not er.async_get(hass).async_get(old.entity.entity_id)
 
@@ -287,7 +280,7 @@ async def test_deleting_while_another_route_is_pairing(hass, old):
     await until(lambda: not entry.data["speakers"])
     await settled(hass, entry)
     assert not any(left(hass, entry, peer))
-    assert not entry.subentries
+    assert len(entry.subentries) == 2
 
 
 async def test_deleting_from_the_device_page(hass, old, remove):
@@ -295,18 +288,19 @@ async def test_deleting_from_the_device_page(hass, old, remove):
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert (await remove(hass, entry, SID))["success"]
     await settled(hass, entry)
-    assert not any(left(hass, entry, peer)) and not entry.subentries
+    assert not any(left(hass, entry, peer)) and len(entry.subentries) == 2
 
 
 async def test_renaming_on_the_integration_page(hass, old):
     entry, peer = old.entry, old.peer
     assert await hass.config_entries.async_setup(entry.entry_id)
-    (subentry,) = entry.subentries.values()
-    for title, name in (("  Studio ", "Studio"), (" ", "Studio")):
-        hass.config_entries.async_update_subentry(entry, subentry, title=title)
-        await until(lambda n=name: subentry.title == n)
-        await settled(hass, entry)
-        assert entry.data["speakers"][SID]["name"] == name
+    subentry = group(entry, "speaker")
+    hass.config_entries.async_update_subentry(entry, subentry, title="Rooms")
+    await settled(hass, entry)
+    assert entry.data["speakers"][SID]["name"] == "Room"
+    assert peer.count("PATCH", "speakers/") == 0
+    await edit(hass, entry, SID, name="Studio")
+    assert subentry.title == "Rooms"
     assert entry.data["speakers"][SID]["revision"] == 2
     assert peer.count("PATCH", "speakers/") == 1
     assert hass.states.get(old.entity.entity_id)
@@ -326,8 +320,8 @@ async def test_pairing_confirmed_after_closing_adds_one_subentry(hass, rig):  # 
     assert await reload
     await settled(hass, entry)
     (sid,) = entry.data["speakers"]
-    (subentry,) = entry.subentries.values()
-    assert subentry.unique_id == sid
+    subentry = group(entry, "speaker")
+    assert subentry.unique_id == "group:speaker" and sid in entry.data["speakers"]
     assert len(hass.states.async_all("media_player")) == 1
 
 
@@ -444,7 +438,7 @@ async def test_speaker_without_a_route_stays_and_reconnects(hass, old, two, remo
     result = await finish(hass, *await approve(hass, entry, peer))
     assert result["reason"] == "added"
     await hass.async_block_till_done()
-    assert list(entry.data["speakers"]) == [SID] and len(entry.subentries) == 1
+    assert list(entry.data["speakers"]) == [SID] and len(entry.subentries) == 2
     assert hass.states.get(old.entity.entity_id).state == "idle"
 
 
@@ -531,10 +525,17 @@ async def test_deleted_while_not_loaded_with_an_open_pairing(hass, old):
     peer.succeed()
     await rt.save()
     assert await hass.config_entries.async_unload(entry.entry_id)
-    delete(hass, entry, SID)
+    # Legacy HA deleted this speaker's personal subentry while unloaded.
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "speakers": {SID: {**old.record, "subentry_id": "missing-legacy"}},
+        },
+    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
-    assert not entry.subentries
+    assert len(entry.subentries) == 2
     assert not any(left(hass, entry, peer))
 
 
@@ -584,12 +585,13 @@ async def test_deleting_during_a_retried_rename(hass, old):
 async def test_settings_open_while_the_speaker_is_deleted(hass, old):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)
-    (subentry,) = entry.subentries.values()
+    subentry = group(entry, "speaker")
     flow = hass.config_entries.subentries
     form = await flow.async_init(
         (entry.entry_id, "speaker"),
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
+    form = await flow.async_configure(form["flow_id"], {"speaker": SID})
     delete(hass, entry, SID)
     await settled(hass, entry)
     result = await flow.async_configure(form["flow_id"], {"name": "Late"})
@@ -609,3 +611,119 @@ async def test_registry_entries_moved_back_by_a_downgrade(hass, old):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
     check_linked(hass, old)
+
+
+@pytest.mark.parametrize("kind", ["proxy", "speaker"])
+async def test_group_removal_keeps_registration(hass, old, kind):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    cfg = entry.data
+    old.peer.calls.clear()
+    hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
+    await hass.async_block_till_done()
+    assert entry.data == cfg
+    assert not old.peer.count("DELETE", "")
+    assert len(entry.subentries) == 2
+    assert len(hass.states.async_all("media_player")) == 1
+    assert len(hass.states.async_all("switch")) == 1
+    assert hass.states.get(old.entity.entity_id)
+    assert dr.async_get(hass).async_get(old.device.id).name_by_user == "My room"
+    assert er.async_get(hass).async_get(old.entity.entity_id).id == old.entity.id
+
+
+async def test_two_groups_and_individual_removal(hass, old, remove):
+    entry = old.entry
+    second = dict(old.record, name="Second", device_key="bc" * 32, routes={})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": {SID: old.record, "other": second}}
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    ids = {kind: group(entry, kind).subentry_id for kind in ("proxy", "speaker")}
+    assert len(entry.subentries) == 2
+    members = er.async_entries_for_config_entry(entities, entry.entry_id)
+    assert {x.domain for x in members} == {"media_player", "switch", "update"}
+    for record in members:
+        target = ids["speaker" if record.domain == "media_player" else "proxy"]
+        assert record.config_subentry_id == target
+        assert devices.async_get(record.device_id).config_subentry_id == target
+    assert (await remove(hass, entry, SID))["success"]
+    await settled(hass, entry)
+    assert list(entry.data["speakers"]) == ["other"]
+    assert len(hass.states.async_all("media_player")) == 1
+    assert all(group(entry, kind).subentry_id == value for kind, value in ids.items())
+    assert old.peer.count("DELETE", "speakers/") == 1
+
+
+async def test_proxy_group_flow(hass, old):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    flow = hass.config_entries.subentries
+    for source in ("user", "reconfigure"):
+        form = await flow.async_init(
+            (entry.entry_id, "proxy"),
+            context={
+                "source": source,
+                "subentry_id": group(entry, "proxy").subentry_id,
+            },
+        )
+        assert form["step_id"] == "user"
+        flow.async_abort(form["flow_id"])
+
+
+@pytest.mark.parametrize("kind", ["speaker", "proxy"])
+async def test_group_recovery_preserves_active_lease(hass, old, kind):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    rt = await play(old)
+    key = old.record["device_key"]
+    lease = rt.owners[key]["lease_id"]
+    old.peer.calls.clear()
+    hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
+    await settled(hass, entry)
+    assert len(entry.subentries) == 2 and entry.runtime_data is rt
+    assert rt.owners[key]["lease_id"] == lease
+    assert not old.peer.count("DELETE", "")
+    assert hass.states.get(old.entity.entity_id)
+    assert len(hass.states.async_all("update")) == 1
+    assert len(hass.states.async_all("switch")) == 1
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": old.entity.entity_id}, blocking=True
+    )
+    assert not rt.owners
+
+
+async def test_migrate_ungrouped_proxy(hass, old):
+    entry = old.entry
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("bluadio", old.bid)}
+    )
+    devices.async_update_device(device.id, name_by_user="Kitchen")
+    before = [
+        entities.async_get_or_create(
+            domain,
+            "bluadio",
+            uid,
+            config_entry=entry,
+            device_id=device.id,
+            suggested_object_id="kitchen",
+        )
+        for domain, uid in (
+            ("switch", old.bid + "-automatic-scan"),
+            ("update", old.bid),
+        )
+    ]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    target = group(entry, "proxy").subentry_id
+    assert devices.async_get(device.id).name_by_user == "Kitchen"
+    assert devices.async_get(device.id).config_subentry_id == target
+    for prev in before:
+        current = entities.async_get(prev.entity_id)
+        assert current.id == prev.id and current.device_id == device.id
+        assert current.config_subentry_id == target

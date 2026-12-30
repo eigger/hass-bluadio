@@ -9,11 +9,10 @@ from uuid import uuid4
 from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
-from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import link, mark_deleted
+from .registry import link, mark_deleted, proxy_label
 
 
 def newer_records():
@@ -67,6 +66,7 @@ class Sessions:
         self.locks = defaultdict(asyncio.Lock)
         self.writer = asyncio.Lock()
         self.renewals = {}
+        self.playlists = {}  # Runtime only. Never persist media URLs.
         self.uncertain = set()
         self.syncing = set()
         self.removing = set()  # Proxies being removed. Nothing may start there.
@@ -112,8 +112,7 @@ class Sessions:
         bridge = self.bridges.get(bid)
         if not bridge:
             return bid[:8]
-        url = URL(bridge.client.base)
-        return url.host if url.port == 8787 else f"{url.host}:{url.port}"
+        return proxy_label(bridge.client.base)
 
     async def load(self):
         try:
@@ -272,6 +271,8 @@ class Sessions:
             elif job["status"] not in ("failed", "cancelled", "unknown"):
                 raise BridgeError("Pairing is unresolved.")
         mark_deleted(self)
+        if self.entry.data["speakers"].get(sid, {}).get("deleting"):
+            pending["cancelled"] = True
         if pending.get("cancelled") and pending.get("route_id"):
             await client.request("DELETE", "speakers/" + sid, route=pending["route_id"])
             self.check_open()

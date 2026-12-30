@@ -16,7 +16,7 @@ from yarl import URL
 from . import revoke
 from .api import BridgeError, Client
 from .const import DOMAIN
-from .registry import SPEAKER
+from .registry import PROXY, SPEAKER, proxy_label
 from .speaker_flow import SpeakerFlow
 
 
@@ -35,45 +35,22 @@ def origin(value):
     return str(url.origin() if url.explicit_port else url.origin().with_port(8787))
 
 
-class Flow(config_entries.ConfigFlow, domain=DOMAIN):
-    VERSION = 1
-
-    @classmethod
-    @callback
-    def async_get_supported_subentry_types(cls, config_entry):
-        return {SPEAKER: SpeakerFlow}
+class Enrollment:
+    """Use the same trust and enrollment checks from either HA entry point."""
 
     address = ""
     expected = None
     replacing = False
 
-    async def async_step_zeroconf(self, discovery_info):
-        self.expected = discovery_info.properties.get("bridge_id")
-        if not self.expected or str(discovery_info.properties.get("api_major")) != "1":
-            return self.async_abort(reason="unsupported")
-        if any(
-            self.expected in e.data["bridges"] for e in self._async_current_entries()
-        ):
-            return self.async_abort(reason="already_configured")
-        await self.async_set_unique_id("bridge-" + self.expected)
-        # Discovery cards are otherwise identical when several proxies are found.
-        self.context["title_placeholders"] = {"name": discovery_info.host}
-        self.address = str(
-            URL.build(
-                scheme="https", host=discovery_info.host, port=discovery_info.port
-            )
-        )
-        return await self.async_step_user()
-
     async def async_step_reconfigure(self, user_input=None):
         """Register one of the proxies again, for example after a new address."""
-        entry = self._get_reconfigure_entry()
+        entry = self.reconfigure_entry()
         bridges = entry.data["bridges"]
         if user_input is None and len(bridges) > 1:
             devices = dr.async_get(self.hass)
             names = {}
             for bid, config in bridges.items():
-                names[bid] = URL(config["address"]).host
+                names[bid] = proxy_label(config["address"])
                 device = devices.async_get_device_by_identifier(
                     (DOMAIN, bid), entry.entry_id
                 )
@@ -112,8 +89,7 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def enroll(self, values):
-        entries = self._async_current_entries(include_ignore=False)
-        entry = entries[0] if entries else None
+        entry = self.enrollment_entry()
         data = (
             dict(entry.data)
             if entry
@@ -191,3 +167,45 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         finally:
             if not committed:
                 await revoke(client)
+
+
+class ProxyFlow(Enrollment, config_entries.ConfigSubentryFlow):
+    def reconfigure_entry(self):
+        return self._get_entry()
+
+    def enrollment_entry(self):
+        return self._get_entry()
+
+
+class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    def reconfigure_entry(self):
+        return self._get_reconfigure_entry()
+
+    def enrollment_entry(self):
+        entries = self._async_current_entries(include_ignore=False)
+        return entries[0] if entries else None
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(cls, config_entry):
+        return {PROXY: ProxyFlow, SPEAKER: SpeakerFlow}
+
+    async def async_step_zeroconf(self, discovery_info):
+        self.expected = discovery_info.properties.get("bridge_id")
+        if not self.expected or str(discovery_info.properties.get("api_major")) != "1":
+            return self.async_abort(reason="unsupported")
+        if any(
+            self.expected in e.data["bridges"] for e in self._async_current_entries()
+        ):
+            return self.async_abort(reason="already_configured")
+        await self.async_set_unique_id("bridge-" + self.expected)
+        # Discovery cards are otherwise identical when several proxies are found.
+        self.context["title_placeholders"] = {"name": discovery_info.host}
+        self.address = str(
+            URL.build(
+                scheme="https", host=discovery_info.host, port=discovery_info.port
+            )
+        )
+        return await self.async_step_user()

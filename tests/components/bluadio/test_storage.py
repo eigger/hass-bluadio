@@ -954,6 +954,16 @@ async def test_queue_controls(hass, proxies, extended):
         assert sent[-1]["command"] == "sound_mode"
         await call("play_media", announce=True, **second)
         assert sent[-1]["command"] == "announce"
+        group_id = next(
+            sub.subentry_id
+            for sub in entry.subentries.values()
+            if sub.subentry_type == "speaker"
+        )
+        hass.config_entries.async_remove_subentry(entry, group_id)
+        await hass.async_block_till_done()
+        assert entity(hass, one).attributes["shuffle"]
+        assert entity(hass, one).attributes["repeat"] == "all"
+        assert entity(hass, one).attributes["sound_mode"] == "Voice"
         one.speaker.update(playback="idle", completed_request_id=rid)
         await bridge.async_refresh()
         await until(lambda: len(sent) == 6)

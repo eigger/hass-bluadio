@@ -8,6 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import BridgeError
 from .const import DOMAIN
+from .registry import PROXY, group
 
 
 def eligible(bridge):
@@ -41,10 +42,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 entry.async_create_background_task(
                     hass, sessions.save(), "Bluadio update result"
                 )
-            if bid not in added:
+            if bid not in added and (sub := group(entry, PROXY)):
                 added.add(bid)
-                async_add_entities([Service(b, sessions)])
+                async_add_entities(
+                    [Service(b, sessions)], config_subentry_id=sub.subentry_id
+                )
 
+    def restore():
+        added.clear()
+        discover()
+
+    sessions.add_updates = restore
     for bridge in entry.runtime_data.bridges.values():
         entry.async_on_unload(bridge.async_add_listener(discover))
     discover()

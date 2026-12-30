@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.0 · 2026-12-30
+
+- Group proxies and speakers separately. Existing devices migrate automatically. To delete one device, open its device page. Back up Home Assistant before updating.
+- Add queue controls, local audio search, track details and volume steps. Remove speaker discovery prompts. Manual pairing remains available.
+- Update the proxy to 0.5.0 for automatic advance, repeat, shuffle, announcements that restore music and sound modes.
 - Keep seeks on their original track and check the proxy’s command result without resending a lost request.
 
 ## 0.2.0 · 2026-12-30

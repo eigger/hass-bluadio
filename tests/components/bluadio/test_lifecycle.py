@@ -161,7 +161,10 @@ async def test_cancel_race_compensates_only_new_route(
     assert not entry.data["speakers"]
 
 
-async def test_reconfigure_and_remove_proxy(hass, contract, monkeypatch, remove):
+@pytest.mark.parametrize("via_group", [True, False])
+async def test_reconfigure_and_remove_proxy(
+    hass, contract, monkeypatch, remove, via_group
+):
     hass.config.internal_url = "https://ha.example"
     originals = contract["http"]
 
@@ -178,15 +181,26 @@ async def test_reconfigure_and_remove_proxy(hass, contract, monkeypatch, remove)
     entry = first["result"]
     await hass.async_block_till_done()
     controller = entry.data["controller_id"]
+    handler = "bluadio"
+    context = {"source": "reconfigure", "entry_id": entry.entry_id}
+    if via_group:
+        flow = hass.config_entries.subentries
+        handler = (entry.entry_id, "proxy")
+        context = {
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "proxy"
+            ),
+        }
     await flow.async_init(
-        "bluadio",
+        handler,
         context={"source": "user"},
         data=dict(values, address="two.local", fingerprint="cd" * 32),
     )
     await hass.async_block_till_done()
-    form = await flow.async_init(
-        "bluadio", context={"source": "reconfigure", "entry_id": entry.entry_id}
-    )
+    form = await flow.async_init(handler, context=context)
     form = await flow.async_configure(form["flow_id"], {"bridge": "one.local"})
     result = await flow.async_configure(
         form["flow_id"], dict(values, fingerprint="ef" * 32)
