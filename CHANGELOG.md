@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 · 2026-12-30
 
 - Speakers that do not announce their audio profile before pairing now appear when approving a pairing, marked as not confirmed. Earlier versions hid them. Devices that turn out not to play audio are reported as such.
 - A device found by several scans is listed once per adapter, and a choice stays valid when a new scan finishes.
@@ -21,7 +21,7 @@
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 - Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
 
-## 미출시
+## 0.1.1 · 2026-12-30
 
 - 페어링 전에 오디오 기능을 알리지 않는 스피커도 승인 목록에 미확인 표시와 함께 나옵니다. 이전에는 숨겨졌습니다. 소리를 재생할 수 없는 기기로 판명되면 이유를 알립니다.
 - 여러 번 검색된 기기를 어댑터마다 한 번만 표시하고, 새 검색이 끝나도 선택을 유지합니다.
