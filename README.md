@@ -76,6 +76,23 @@ Lower the volume first. On the **Media** page, select the speaker at the bottom 
 - **Service 0.5.0 or later:** `add`, `next`, repeat, shuffle, automatic advance, sound modes (Flat, Voice, Bass) and announcements (up to 120 seconds) that pause music and then restore it. Paused music stays paused. Volume, mute, pause or resume interrupts an announcement; stop or a new track cancels the restore.
 - **Switching speakers on one adapter:** stop the first, then play on the other.
 
+### Output quality
+
+In Home Assistant, go to **Settings → Devices & services → Bluadio → Change speaker settings**. Select an output. Preferences apply on the next playback. Update both the integration and proxy. Older proxies keep their previous behavior.
+
+- For Bluetooth, **Prefer quality** requests the PipeWire quality profile or its default A2DP profile. You can also choose a codec. Automatic and unsupported selections leave the current profile unchanged. A profile change can affect other apps using that device.
+- For USB DAC, AUX and HDMI, choose the MPV sample rate. Keep **Automatic** to avoid forcing conversion when the source rate differs. Higher rates do not guarantee better sound.
+
+The selector lists options reported through PipeWire for connected outputs. For wired devices, choose a rate alone or a supported combination with 16-, 24- or 32-bit integer PCM or 32-bit floating-point PCM. If only Automatic appears, play through that device, wait briefly and reopen settings. Leave the field blank to retain a hidden saved preference or choose Automatic to reset it.
+
+For **24-bit wired playback**, 3 B means three bytes per sample (`S24LE`), and 4 B means 24 valid bits in four bytes (`S24_32LE`). MPV delivers 32-bit integer samples to PipeWire. Bluadio temporarily requests the selected packing on the ALSA sink. Devices reporting only 32-bit formats do not offer a 24-bit choice.
+
+Bluadio changes packing only on a suspended output without linked streams. For `output_busy`, stop other playback and wait a few seconds before playing again. For `format_failed`, choose Automatic. Bluadio restores the temporary setting once playback starts. If restoration fails or a forced shutdown leaves the format fixed, stop all playback before reconnecting the device or restarting PipeWire.
+
+**Output setting comparison** compares the current track request with the observed output. For example, a 96 kHz request with a 48 kHz reading shows **Mismatch**. Automatic and Prefer quality have separate states because neither specifies an exact value. Attributes include the saved choice (`configured`), current track request (`requested`) and their respective comparisons (`configured_comparison` and `comparison`). Edits apply on next playback. A `fallback` of `not_advertised` means the playback route did not report support. `profile_failed` means the Bluetooth profile command failed. Playback then uses the same device with its existing settings.
+
+During playback, check the device diagnostic sensor for the Bluetooth codec or wired rate. Attributes show the PipeWire output rate in Hz, channel count and PCM format when available. Transmission bitrate is not measured. Missing or idle readings show as unknown. If playback fails, choose Automatic, disconnect and play again.
+
 ## Bluadio actions
 
 Admins can search for Bluadio in **Developer tools → Actions** and select one device. Use the HA device ID in scripts. Scan, list and diagnosis require a response variable.

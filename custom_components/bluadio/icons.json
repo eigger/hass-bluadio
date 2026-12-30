@@ -41,6 +41,15 @@
         "state": {
           "none": "mdi:check-circle-outline"
         }
+      },
+      "bt_codec": {
+        "default": "mdi:bluetooth-audio"
+      },
+      "wired_rate": {
+        "default": "mdi:waveform"
+      },
+      "output_comparison": {
+        "default": "mdi:compare-horizontal"
       }
     },
     "switch": {

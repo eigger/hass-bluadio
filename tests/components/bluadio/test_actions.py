@@ -1233,3 +1233,34 @@ async def test_action_access_and_selectors(hass, rig, hass_read_only_user, hass_
     response = await client.get("/api/bluadio/test.wav")
     assert response.status == 200
     assert (await response.read()).startswith(b"RIFF")
+
+
+@pytest.mark.parametrize("supported", [True, False])
+async def test_preference_only_on_capable_proxy(hass, rig, supported):
+    entry, calls, entity = rig
+    (sid,) = entry.data["speakers"]
+    (bridge,) = entry.runtime_data.bridges.values()
+    bridge.data["speakers"][0].update(output_preferences=1, output_options=["ldac"])
+    await edit(hass, entry, sid, bt_codec="ldac")
+    await settled(hass, entry)
+    (bridge,) = entry.runtime_data.bridges.values()
+    bridge.data["speakers"][0]["output_preferences"] = int(supported)
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    args = next(
+        body["args"]
+        for _, path, body in calls
+        if path.endswith("/commands") and body["command"] == "play_url"
+    )
+    assert args.get("output_preference") == ("ldac" if supported else None)
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )

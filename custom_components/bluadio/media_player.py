@@ -477,6 +477,13 @@ class Player(MediaPlayerEntity):
                 "volume": self.volume_level,
                 "muted": self.is_volume_muted,
             }
+            preference = self.speaker.get("output_preference", "auto")
+            if (
+                state.get("output_preferences") == 1
+                and preference != "auto"
+                and ("/" not in preference or "output_options" in state)
+            ):
+                args["output_preference"] = preference
             if state.get("player_extensions") == 1:
                 args.update(hold_at_end=not single, sound_mode=self.sound_mode)
             await self.sessions.command(self.key, "play_url", args)

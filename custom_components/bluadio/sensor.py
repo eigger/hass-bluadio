@@ -29,7 +29,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
         speaker = entry.data["speakers"].get(sid)
         if speaker and not speaker.get("deleting") and (sub := group(entry, SPEAKER)):
             async_add_entities(
-                [LastError(sessions, sid)], config_subentry_id=sub.subentry_id
+                [
+                    LastError(sessions, sid),
+                    OutputAudio(sessions, sid, speaker.get("output_type")),
+                    OutputComparison(sessions, sid, speaker.get("output_type")),
+                ],
+                config_subentry_id=sub.subentry_id,
             )
 
     def add_proxy(bid):
@@ -195,3 +200,131 @@ class LastError(SensorEntity):
     async def async_added_to_hass(self):
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+
+
+class OutputAudio(SensorEntity):
+    """Only the active route can report a negotiated output format."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(self, sessions, sid, kind):
+        self.sessions = sessions
+        self.sid = sid
+        self.kind = kind
+        self._attr_translation_key = "wired_rate" if kind else "bt_codec"
+        self._attr_native_unit_of_measurement = "Hz" if kind else None
+        self._attr_unique_id = sid + "-output-audio"
+        self._attr_device_info = speaker_device(sessions, sid)
+
+    def output(self):
+        speaker = self.sessions.entry.data["speakers"].get(self.sid, {})
+        reports = [
+            state.get("output_audio") or {}
+            for bid, rid in speaker.get("routes", {}).items()
+            if (bridge := self.sessions.bridges.get(bid)) and bridge.last_update_success
+            for state in bridge.data["speakers"]
+            if state["speaker_id"] == self.sid
+            and state["route_id"] == rid
+            and state.get("playback") in ("playing", "paused")
+        ]
+        return reports[0] if len(reports) == 1 and isinstance(reports[0], dict) else {}
+
+    @property
+    def native_value(self):
+        return self.output().get("rate" if self.kind else "codec")
+
+    @property
+    def extra_state_attributes(self):
+        audio = self.output()
+        speaker = self.sessions.entry.data["speakers"].get(self.sid, {})
+        configured = speaker.get("output_preference", "auto")
+        requested = audio.get("requested")
+        return {
+            "output_type": self.kind or "Bluetooth",
+            "configured": configured,
+            "requested": requested,
+            "comparison": compare_output(audio, self.kind),
+            "configured_comparison": compare_output(
+                {**audio, "requested": configured}, self.kind
+            )
+            if audio
+            else "unknown",
+            "fallback": audio.get("fallback"),
+            **{
+                k: audio[k]
+                for k in ("rate", "channels", "format", "codec")
+                if k in audio and not (self.kind and k == "codec")
+            },
+        }
+
+    async def _settings_updated(self, hass, entry):
+        if self.sid in entry.data["speakers"]:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(
+            self.sessions.entry.add_update_listener(self._settings_updated)
+        )
+        for bridge in self.sessions.bridges.values():
+            self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+
+
+def compare_output(audio, kind):
+    """Compare the request for this playback, even after a settings edit."""
+    wanted = audio.get("requested")
+    if not isinstance(wanted, str) or not wanted:
+        return "unknown"
+    if wanted == "auto":
+        return "automatic"
+    if wanted == "quality":
+        return "policy"
+    if kind:
+        rate, _, fmt = wanted.partition("/")
+        comparisons = [(rate, str(audio["rate"]) if audio.get("rate") else None)]
+        if fmt:
+            comparisons.append((fmt, audio.get("format")))
+    else:
+        codec = audio.get("codec")
+        comparisons = [
+            (
+                wanted,
+                codec.lower().replace("-", "_").replace(" ", "_")
+                if isinstance(codec, str)
+                else None,
+            )
+        ]
+    if any(actual and expected != actual for expected, actual in comparisons):
+        return "mismatch"
+    return "match" if all(actual for _, actual in comparisons) else "unknown"
+
+
+class OutputComparison(OutputAudio):
+    """Show the comparison directly on the device page."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, sessions, sid, kind):
+        super().__init__(sessions, sid, kind)
+        self._attr_options = [
+            "automatic",
+            "policy",
+            "match",
+            "mismatch",
+            "fallback",
+            "restore_failed",
+        ]
+        self._attr_translation_key = "output_comparison"
+        self._attr_unique_id = sid + "-output-comparison"
+        self._attr_native_unit_of_measurement = None
+
+    @property
+    def native_value(self):
+        audio = self.output()
+        verdict = compare_output(audio, self.kind)
+        if audio.get("fallback") == "restore_failed":
+            return "restore_failed"
+        if audio.get("fallback") and verdict != "mismatch":
+            return "fallback"
+        return None if verdict == "unknown" else verdict
