@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 import aiohttp
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -43,10 +44,8 @@ async def async_setup_entry(hass, entry):
 
     entry.runtime_data = Sessions(hass, entry, bridges)
     await entry.runtime_data.load()
-    for bridge in bridges.values():
-        entry.async_on_unload(bridge.async_add_listener(entry.runtime_data.notify))
-    entry.async_on_unload(entry.runtime_data.stop_notifications)
-    entry.runtime_data.notify()
+    # Remove the single speaker prompt left by older versions.
+    persistent_notification.async_dismiss(hass, DOMAIN)
     # Speakers from 0.1.0 get their subentry before their entity is created.
     reconcile(entry.runtime_data)
     entry.async_on_unload(entry.add_update_listener(updated))

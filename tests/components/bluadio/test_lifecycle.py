@@ -3,9 +3,10 @@
 import asyncio
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from homeassistant.components import persistent_notification
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.bluadio.api import BridgeError, Client
@@ -75,7 +76,13 @@ async def test_failed_identity_revokes_new_session(hass, contract, monkeypatch):
     assert not hass.config_entries.async_entries("bluadio")
 
 
-async def test_visibility_expiry_and_restart(hass, contract, mock_config_entry):
+async def test_visibility_expiry_and_restart(
+    hass, contract, mock_config_entry, monkeypatch
+):
+    create = Mock()
+    dismiss = Mock()
+    monkeypatch.setattr(persistent_notification, "async_create", create)
+    monkeypatch.setattr(persistent_notification, "async_dismiss", dismiss)
     entry = mock_config_entry
     state = contract["http"]["GET /v1/state"]["response"]
     candidate = contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
@@ -97,15 +104,14 @@ async def test_visibility_expiry_and_restart(hass, contract, mock_config_entry):
         await rt.save()
         await hass.config_entries.async_reload(entry.entry_id)
         rt = entry.runtime_data
-        assert (key in rt.notified) != ignored
+        dismiss.assert_any_call(hass, "bluadio")
         _, result = await search(hass, entry)
         assert result["step_id"] == "pick"
     rt = entry.runtime_data
-    assert rt.notified == {key}
+    create.assert_not_called()
     b = next(iter(rt.bridges.values()))
     b.observed_at -= candidate["expires_in_s"] + 1
-    rt.notify()
-    assert not rt.notified and not rt.candidates()
+    assert not rt.candidates()
 
 
 async def test_partial_release_and_drain(

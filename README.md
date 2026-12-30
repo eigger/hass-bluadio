@@ -49,6 +49,16 @@ Use Home Assistant 2026.8.0 or newer and a separate [Bluadio service](https://gi
 
 With service 0.4.0 or later, use the progress bar to seek. If the proxy no longer holds that part of the track, choose a point closer to the current position. Changing tracks cancels pending seeks for the previous track. If the outcome is unclear, check the current track and position first. Service 0.4.0 can report a rejected seek as successful, so update both the proxy and the integration.
 
+## Queue and announcements
+
+Speaker discovery no longer sends pairing prompts. Open **Settings → Devices & services → Bluadio → Add speaker** to search and approve a speaker.
+
+- Volume steps are 5%. Search defaults to playable audio in local HA media.
+- For `media_player.play_media`, use `enqueue: replace` to start a list or `play` to play immediately and keep the list for previous/next navigation. Optional `extra` fields include `title`, `artist`, `album_name`, `playlist` and `thumb` (a /local/ image path).
+- Update both components for `add` (append), `next` (insert after current), repeat, shuffle and automatic advance on normal completion. Clear playlist keeps the current track and disables repeat. Stop and reload discard the in-memory list.
+- During playback, `tts.speak` or `announce: true` temporarily pauses music for up to 120 seconds. Paused music stays paused. Volume, mute, pause or resume interrupts speech. Stop or a new track cancels restoration.
+- Choose Flat (default), Voice or Bass. If features are missing, update the active proxy. If playback stalls, check the proxy and next file, stop and select the desired track again.
+
 ## Maintenance
 
 Before restoring a backup, shut down the original Home Assistant instance. Verify that all outputs have stopped. Power off any proxy you cannot check. Never run two instances from the same backup at once.

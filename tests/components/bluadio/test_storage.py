@@ -895,3 +895,115 @@ async def test_seek_rechecks_owner_after_refresh(hass, proxies, monkeypatch):
         )
     assert err.value.translation_key == "seek_changed"
     assert one.count("POST", "speakers/") == 1
+
+
+@pytest.mark.parametrize("extended", [True, False])
+async def test_queue_controls(hass, proxies, extended):
+    entry, one, _ = proxies
+    if extended:
+        one.speaker["player_extensions"] = 1
+    sent = []
+    respond = one.respond
+
+    def capture(method, path, body, route):
+        if path.endswith("/commands"):
+            sent.append(body)
+        return respond(method, path, body, route)
+
+    one.respond = capture
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    bridge = entry.runtime_data.bridges[one.id]
+
+    async def call(name, **data):
+        await hass.services.async_call(
+            "media_player",
+            name,
+            {"entity_id": entity(hass, one).entity_id, **data},
+            blocking=True,
+        )
+        await bridge.async_refresh()
+
+    await call("volume_up")
+    assert not sent
+    await play(hass, one)
+    await bridge.async_refresh()
+    second = {
+        "media_content_type": "music",
+        "media_content_id": "https://ha.example/b.wav",
+        "extra": {"title": "Track B", "artist": "Band"},
+    }
+    assert sent[0]["args"]["volume"] == 0.30
+    if extended:
+        await call("play_media", enqueue="add", **second)
+        assert len(sent) == 1
+        await call("media_next_track")
+    else:
+        with pytest.raises(BridgeError):
+            await call("play_media", enqueue="add", **second)
+        await call("play_media", enqueue="play", **second)
+    assert sent[-1]["args"]["url"].endswith("b.wav")
+    assert entity(hass, one).attributes["media_title"] == "Track B"
+    await call("media_previous_track")
+    assert sent[-1]["args"]["url"].endswith("a.wav")
+    if extended:
+        await call("repeat_set", repeat="all")
+        await call("shuffle_set", shuffle=True)
+        rid = sent[-1]["request_id"]
+        await call("select_sound_mode", sound_mode="Voice")
+        assert sent[-1]["command"] == "sound_mode"
+        await call("play_media", announce=True, **second)
+        assert sent[-1]["command"] == "announce"
+        one.speaker.update(playback="idle", completed_request_id=rid)
+        await bridge.async_refresh()
+        await until(lambda: len(sent) == 6)
+        assert sent[-1]["args"]["url"].endswith("b.wav")
+        await bridge.async_refresh()
+        assert len(sent) == 6
+    else:
+        assert "hold_at_end" not in sent[0]["args"]
+        with pytest.raises(BridgeError):
+            await call("play_media", announce=True, **second)
+    await call("clear_playlist")
+    await call("media_next_track")
+    assert len(sent) == (6 if extended else 3)
+    await call("media_stop")
+
+
+async def test_audio_search(hass, proxies, monkeypatch):
+    from homeassistant.components import media_source
+    from homeassistant.components.media_player.browse_media import (
+        BrowseMedia,
+        SearchMedia,
+    )
+
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def search(hass, source, query):
+        assert source == "media-source://media_source" and query.search_query == "test"
+        return SearchMedia(
+            result=[
+                BrowseMedia(
+                    title=kind,
+                    media_class="music",
+                    media_content_id=kind,
+                    media_content_type=kind,
+                    can_play=True,
+                    can_expand=False,
+                )
+                for kind in ("audio/mpeg", "video/mp4")
+            ]
+        )
+
+    monkeypatch.setattr(media_source, "async_search_media", search)
+    eid = entity(hass, one).entity_id
+    result = await hass.services.async_call(
+        "media_player",
+        "search_media",
+        {"entity_id": eid, "search_query": "test"},
+        blocking=True,
+        return_response=True,
+    )
+    assert [item.title for item in result[eid].result] == ["audio/mpeg"]

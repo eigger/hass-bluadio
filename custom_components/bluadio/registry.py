@@ -328,7 +328,6 @@ async def synchronize(runtime, sid):
             entities.async_remove(entity_id)
         if device:
             registry.async_remove_device(device.id)
-        runtime.notify()
     else:
         updated = dict(
             speaker, routes=routes, rename_pending={} if deleting else pending
@@ -364,7 +363,6 @@ def schedule_sync(runtime):
     async def settle(key, bid):
         try:
             if await runtime.settle(key) and not runtime.closed:
-                runtime.notify()
                 runtime.bridges[bid].async_update_listeners()
         finally:
             runtime.syncing.discard(("session", key))
