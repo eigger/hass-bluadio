@@ -1,6 +1,6 @@
 {
   "name": "Bluadio",
-  "homeassistant": "2026.6.4",
+  "homeassistant": "2026.7.0",
   "zip_release": true,
   "filename": "bluadio.zip"
 }
