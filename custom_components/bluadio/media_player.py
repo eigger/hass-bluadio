@@ -358,13 +358,37 @@ class Player(MediaPlayerEntity):
         await self.control("resume")
 
     async def async_media_seek(self, position):
-        # The proxy keeps receiving, so the last report may be too narrow.
-        if owner := self.sessions.owners.get(self.key):
-            await self.sessions.bridges[owner["bridge_id"]].async_refresh()
-        span = self._seekable()
-        if not span or not span[0] <= position <= span[1]:
-            raise BridgeError.translated("seek_range")
-        await self.control("seek", position=position)
+        sessions = self.sessions
+        owner = sessions.owners.get(self.key)
+        if not owner:
+            raise BridgeError.translated("seek_changed")
+        lease, track = owner["lease_id"], self._play
+
+        def check_track():
+            if (
+                sessions.owners.get(self.key) is not owner
+                or owner["lease_id"] != lease
+                or self._play != track
+            ):
+                raise BridgeError.translated("seek_changed")
+
+        async with sessions.locks[self.key]:
+            check_track()
+            await sessions.bridges[owner["bridge_id"]].async_refresh()
+            check_track()
+            speaker = self._reported()
+            if not speaker or (
+                track and track[0] == lease and (speaker["command_seq"] or 0) < track[1]
+            ):
+                raise BridgeError.translated("seek_changed")
+            span = self._seekable()
+            if not span or not span[0] <= position <= span[1]:
+                raise BridgeError.translated("seek_range")
+            await sessions.command(self.key, "seek", {"position": position})
+            client, request_id = sessions.client(owner), owner["command_id"]
+            self.async_write_ha_state()
+        # A slow decoder must not prevent Stop or a replacement track.
+        await sessions.seek_result(client, lease, request_id)
 
     async def async_media_stop(self):
         async with self.sessions.locks[self.key]:

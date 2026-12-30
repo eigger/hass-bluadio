@@ -576,6 +576,9 @@ class Sessions:
             self.uncertain.add(key)
             raise
         except BridgeError:
+            if command == "seek":
+                # The caller checks the original request even after a lost receipt.
+                return
             self.uncertain.add(key)
             try:
                 result = await client.lookup(owner["command_id"])
@@ -589,3 +592,40 @@ class Sessions:
             ):
                 raise BridgeError.translated("unknown_command") from None
             self.uncertain.discard(key)
+
+    @staticmethod
+    async def seek_result(client, lease, request_id):
+        """Poll only the original receipt. Never replay an unconfirmed seek."""
+        try:
+            async with asyncio.timeout(8):
+                delay = 0.1
+                while True:
+                    try:
+                        result = await client.lookup(request_id)
+                    except BridgeError:
+                        break
+                    if (
+                        not result
+                        or result.get("kind") != "command"
+                        or result.get("lease_id") != lease
+                    ):
+                        break
+                    status = result.get("status")
+                    if status == "succeeded":
+                        return
+                    if status == "cancelled":
+                        raise BridgeError.translated("seek_changed")
+                    if status == "failed":
+                        key = (
+                            "seek_range"
+                            if result.get("error_code") == "seek_range"
+                            else "seek_failed"
+                        )
+                        raise BridgeError.translated(key)
+                    if status != "pending":
+                        break
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 1)
+        except TimeoutError:
+            pass
+        raise BridgeError.translated("seek_failed")

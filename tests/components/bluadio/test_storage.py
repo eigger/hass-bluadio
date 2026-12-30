@@ -727,10 +727,25 @@ async def test_seek(hass, proxies):
     bridge = entry.runtime_data.bridges[one.id]
     sent = []
     respond = one.respond
+    outcomes = ["pending", "succeeded", "failed", "failed"]
+    receipts = []
 
     def record(method, path, body, route):
+        if path.startswith("requests/"):
+            assert path == "requests/" + receipts[-1]
+            if len(sent) == 5:
+                return BridgeError("Disconnected")
+            return {
+                "kind": "command",
+                "lease_id": one.lease["lease_id"],
+                "status": outcomes.pop(0),
+                "error_code": "seek_range" if outcomes else "seek_failed",
+            }
         if path.endswith("/commands"):
             sent.append((body["command"], body["args"]))
+            receipts.append(body["request_id"])
+            if len(sent) in (4, 5):
+                return BridgeError("Lost receipt")
         return respond(method, path, body, route)
 
     one.respond = record
@@ -762,6 +777,121 @@ async def test_seek(hass, proxies):
     with pytest.raises(BridgeError) as err:
         await call("media_seek", seek_position=150)
     assert err.value.translation_key == "seek_range" and len(sent) == 2
+    for key in ("seek_range", "seek_failed", "seek_failed"):
+        with pytest.raises(BridgeError) as err:
+            await call("media_seek", seek_position=80)
+        assert err.value.translation_key == key
+    assert len(sent) == 5 and not outcomes
+    assert one.key not in entry.runtime_data.uncertain
     await bridge.async_refresh()
     await call("media_stop")
     assert entity(hass, one).state == "idle" and not supports(Feature.SEEK)
+
+
+async def test_seek_does_not_follow_a_replacement_track(hass, proxies, monkeypatch):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await play(hass, one)
+    rt = entry.runtime_data
+    bridge = rt.bridges[one.id]
+    one.speaker.update(position=10, duration=180, seekable=[0, 120])
+    await bridge.async_refresh()
+    reached, resume = one.pause("POST", "speakers/")
+    replacement = asyncio.create_task(play(hass, one))
+    await asyncio.wait_for(reached.wait(), 5)
+    waiting = asyncio.Event()
+    lock = rt.locks[one.key]
+    acquire = lock.acquire
+
+    async def enter():
+        waiting.set()
+        return await acquire()
+
+    monkeypatch.setattr(lock, "acquire", enter)
+    seek = asyncio.create_task(
+        hass.services.async_call(
+            "media_player",
+            "media_seek",
+            {"entity_id": entity(hass, one).entity_id, "seek_position": 50},
+            blocking=True,
+        )
+    )
+    try:
+        await asyncio.wait_for(waiting.wait(), 5)
+    finally:
+        resume.set()
+    await replacement
+    with pytest.raises(BridgeError) as err:
+        await seek
+    assert err.value.translation_key == "seek_changed"
+    assert one.count("POST", "speakers/") == 2
+
+
+async def test_track_change_while_waiting_for_seek_result(hass, proxies):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await play(hass, one)
+    one.speaker.update(position=10, duration=180, seekable=[0, 120])
+    await entry.runtime_data.bridges[one.id].async_refresh()
+    respond = one.respond
+    requests = []
+
+    def record(method, path, body, route):
+        if path.startswith("requests/"):
+            requests.append(path)
+            return {
+                "kind": "command",
+                "lease_id": one.lease["lease_id"],
+                "status": "pending" if len(requests) == 1 else "cancelled",
+            }
+        return respond(method, path, body, route)
+
+    one.respond = record
+    reached, resume = one.pause("GET", "requests/")
+    seek = asyncio.create_task(
+        hass.services.async_call(
+            "media_player",
+            "media_seek",
+            {"entity_id": entity(hass, one).entity_id, "seek_position": 50},
+            blocking=True,
+        )
+    )
+    try:
+        await asyncio.wait_for(reached.wait(), 5)
+        await asyncio.wait_for(play(hass, one), 5)
+    finally:
+        resume.set()
+    with pytest.raises(BridgeError) as err:
+        await seek
+    assert err.value.translation_key == "seek_changed"
+    assert len(requests) == 2 and requests[0] == requests[1]
+    assert one.count("POST", "speakers/") == 3
+
+
+async def test_seek_rechecks_owner_after_refresh(hass, proxies, monkeypatch):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await play(hass, one)
+    rt = entry.runtime_data
+    bridge = rt.bridges[one.id]
+    one.speaker.update(position=10, duration=180, seekable=[0, 120])
+    await bridge.async_refresh()
+    refresh = bridge.async_refresh
+
+    async def replace_owner():
+        await refresh()
+        rt.owners[one.key] = {**rt.owners[one.key], "lease_id": "replacement"}
+
+    monkeypatch.setattr(bridge, "async_refresh", replace_owner)
+    with pytest.raises(BridgeError) as err:
+        await hass.services.async_call(
+            "media_player",
+            "media_seek",
+            {"entity_id": entity(hass, one).entity_id, "seek_position": 50},
+            blocking=True,
+        )
+    assert err.value.translation_key == "seek_changed"
+    assert one.count("POST", "speakers/") == 1
