@@ -30,20 +30,26 @@ To remove, delete the integration entry. If offline, run `bluadio revoke` locall
 
 ## Before pairing
 
-Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. The public service repository had no downloadable source at verification time. Service build `8da100e` was tested for enrollment and settings only. Build `04a2968` was tested over HTTPS with simulated Bluetooth and audio.
+Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service build `0e08409`. Public installation and physical Bluetooth output remain unverified.
 
 ## Register and manage speakers
 
 1. Select **Configure** on the discovered bridge or enter its HTTPS address manually. Verify its fingerprint locally. Repeat for each proxy. All proxies share one integration entry.
 2. Put the speaker in pairing mode. Open **Configure → Scan now**, select a proxy and return to **Approve pairing**. Check the name, address suffix and adapter. Submitting the selection authorizes pairing. Scanning alone does not.
 3. To add another route, approve the same speaker through another proxy. Under **Manage speaker**, rename it or select a proxy. Automatic selection keeps the active route. For new sessions it tries your preferred proxy, the last confirmed playing route, then the strongest available scan signal, breaking ties by proxy ID. Set preference to `auto` to clear it. A pinned proxy must be available.
-4. Use the media player volume control before playback. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. Physical TTS playback remains unverified.
+4. Use the media player volume control before playback. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. To change speakers on the same adapter, select **Configure → Switch output**. Once playback stops, Bluadio connects the selected speaker. Choose media again to start playback.
 5. If the outcome is uncertain, restore connectivity to the original proxy and press Stop before trying again. Repeating a request can play audio twice.
 6. If Bluadio reports that session records were lost, for example after restoring a backup, reconnect every proxy registered for that speaker. Playback is available once each proxy has been checked. If a proxy cannot be recovered, restore a Home Assistant backup made before this error first appeared, while the speaker was not playing. There is no option yet to discard an unreachable proxy.
 
 ## Maintenance
 
-Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. After a future HACS installation, uninstall the files from HACS separately.
+Before restoring a backup, shut down the original Home Assistant instance. Verify that all outputs have stopped. Power off any proxy you cannot check. Never run two instances from the same backup at once.
+
+Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. For an incompatible release, update the Home Assistant integration first.
+
+Check the update entity’s `update_status` attribute. A result of `rolled_back` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and verify the installed version and the result on the host. When a previous request remains unresolved, the next install action only checks its result. Avoid repeated attempts until you confirm the outcome.
+
+Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. After a future HACS installation, uninstall the files from HACS separately.
 
 [Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 

@@ -8,7 +8,9 @@
 - Reloading waits at most about 15 seconds for running operations. Speakers can be renamed during playback.
 - Upgrades keep earlier session and pairing records. If those records are lost or restored from an old backup, playback works again after every proxy registered for the speaker has reconnected. Records from a newer version are left unchanged.
 - Added English and Korean setup flows, HACS packaging and Home Assistant tests.
-- Physical Bluetooth output, TTS playback and service upgrades still need acceptance testing.
+- Automatic routing now uses a preferred proxy, last confirmed route and fresh signal measurements. Active playback stays on its original route.
+- Update entities check installed versions and API compatibility, report rollback and preserve unresolved requests through restarts.
+- Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 
 ## 미출시
 

@@ -16,26 +16,21 @@ ruff format --check custom_components tests tools
 
 ## Local integration test · 로컬 연동 시험
 
-The test uses a local [service](https://github.com/eigger/bluadio) checkout at `8da100ea29ed50ea93f7d9db4b63f289f20d2d1e`. The public repository was empty at verification time. With that source available, install it separately and put its CLI on PATH. Use only a trusted local ZIP built by the central packaging script. Omit BLUADIO_ZIP to test the checkout. This test uses three temporary loopback servers. It starts its own HA instance, so only the asyncio plugin is loaded. The main suite still uses the HA fixture plugin.
+Use an isolated Linux environment without host Bluetooth or audio devices. The full H4 suite uses the service at [0e08409](https://github.com/eigger/bluadio/commit/0e084096b86de65b51b32463008ddff98a0e628d), including its test fixtures. Use trusted local sources and a development ZIP built by the central packaging script. The updater tests run temporary fixture programs on a simulated host. Keep the CLI in a separate environment on PATH. Run the command below in a Python 3.14 HA environment with pytest, pytest-asyncio and the TTS and FFmpeg dependencies pinned by that HA version. Install OpenSSL, eSpeak NG, FFmpeg and MPV in the container.
 
-검증 당시 서비스 공개 저장소는 비어 있었습니다. 위 로컬 커밋을 확보한 경우 서비스 CLI를 별도 환경에 설치하고 PATH에 넣습니다. 아래 시험은 로컬 임시 서버 세 대와 HA를 직접 실행합니다. 실제 Bluetooth 연결은 하지 않습니다. 직접 만든 ZIP만 지정하세요. BLUADIO_ZIP을 생략하면 소스 트리를 시험합니다.
-
-```sh
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 BLUADIO_ZIP=dist/bluadio.zip python -B -m pytest -p pytest_asyncio.plugin tools/test_live.py -k "not proxy"
-```
-
-## Proxy API · 프록시 API
-
-Use an isolated, reviewed service checkout at `04a29688cbe6270d8da8d8ee28de52099ecaf73d` for the simulated radio test. The test imports the checkout's Fake backend and starts a loopback TLS server. Never point BLUADIO_SOURCE at untrusted code. Keep its PYTHONPATH separate from the older CLI test.
-
-위 버전의 신뢰할 수 있는 서비스 소스 사본을 별도 경로에 준비합니다. 테스트에 포함된 모의 어댑터만 사용합니다. 기존 CLI 시험과 PYTHONPATH를 공유하지 않습니다.
+호스트의 Bluetooth·오디오 장치를 연결하지 않은 격리된 Linux에서 실행합니다. 서비스 `0e08409`의 시험 코드와 임시 프로그램을 사용하므로 신뢰할 수 있는 사본과 중앙 도구로 만든 개발 ZIP을 지정하세요. 별도 환경에 설치한 서비스 CLI를 PATH에 넣습니다. Python 3.14 HA 환경에는 pytest, pytest-asyncio와 해당 HA의 tts·ffmpeg 매니페스트가 지정한 패키지가 필요합니다. 컨테이너에 OpenSSL, eSpeak NG, FFmpeg, MPV를 설치하세요.
 
 ```sh
 export BLUADIO_SOURCE=/path/to/isolated/service-copy
 target=$(mktemp -d)
 python -m pip install --no-deps --target "$target" "$BLUADIO_SOURCE"
-PYTHONPATH="$target" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 BLUADIO_ZIP=dist/bluadio.zip python -B -m pytest -p pytest_asyncio.plugin tools/test_live.py -k proxy
+PYTHONPATH="$target" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 BLUADIO_H4=1 \
+  BLUADIO_ZIP=dist/bluadio.zip python -B -m pytest -p pytest_asyncio.plugin tools/test_live.py
 ```
+
+Omit BLUADIO_ZIP to test the checkout. Omit BLUADIO_H4 for the basic CLI and simulated radio tests. The extended suite uses local TLS proxies, the HA speech endpoint and MPV’s null output. To measure virtual outputs separately, follow the service’s audio smoke test instructions.
+
+BLUADIO_ZIP을 생략하면 현재 소스에서 시험합니다. BLUADIO_H4를 생략하면 기본 CLI·모의 무선 시험만 실행합니다. 확장 시험은 로컬 TLS 프록시, HA 음성 엔드포인트와 MPV의 무음 출력을 사용합니다. 가상 출력 측정은 서비스 저장소의 오디오 시험 안내를 따릅니다.
 
 ## Pull requests · 변경 제안
 
