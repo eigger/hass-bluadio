@@ -141,7 +141,12 @@
         "cleaning": "This speaker was deleted, but a proxy has not confirmed the removal yet. Bring all proxies online and try again shortly.",
         "changed": "The speaker changed in the meantime. Check the values and submit again.",
         "name": "Enter a name.",
-        "pinned": "Pick another proxy to play through before removing this one."
+        "pinned": "Pick another proxy to play through before removing this one.",
+        "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
+        "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
+        "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
+        "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
+        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again."
       },
       "abort": {
         "added": "Speaker added.",

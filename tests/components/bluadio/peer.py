@@ -26,6 +26,7 @@ class Peer:
         self.lease = {}
         self.job = None
         self.finish = True
+        self.scan_starts = "completed"
         self.fault = {}
         self.drains = 0
         self.gates = {}
@@ -76,7 +77,7 @@ class Peer:
                 self.job["status"] = "cancelled"
             return self.job
         if path == "scans":
-            self.scan = "running"
+            self.scan = self.scan_starts
             return {"scan_id": "scan"}
         if path == "scans/scan":
             return {"status": self.scan}
@@ -101,15 +102,24 @@ class Peer:
 
 
 async def add(hass, entry):
-    """Open "Add speaker". Known candidates are listed at once."""
+    """Open "Add speaker". The first screen explains and asks to scan."""
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "speaker"), context={"source": "user"}
     )
     return result.get("flow_id"), result
 
 
+async def search(hass, entry):
+    """Open "Add speaker" and let the scan finish."""
+    fid, result = await add(hass, entry)
+    if fid is None or result["type"] != "form":
+        return fid, result
+    flow = hass.config_entries.subentries
+    return fid, await finish(hass, fid, await flow.async_configure(fid, {}))
+
+
 async def approve(hass, entry, peer):
-    fid, _ = await add(hass, entry)
+    fid, _ = await search(hass, entry)
     c = peer.candidate
     pick = "/".join((peer.state["bridge_id"], c["adapter_id"], c["device_key"]))
     flow = hass.config_entries.subentries

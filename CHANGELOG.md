@@ -1,13 +1,19 @@
 # Changelog
 
-## 0.1.1 · 2026-12-30
+## 0.1.2 · 2026-12-30
 
 - **Add speaker** on the integration page replaces the Configure menu. Guidance, scan, choice and pairing now happen in one dialog, on all proxies at once. If nothing is found, it says why and scans again.
 - Speakers are listed on the integration page next to the proxies, not below them. Existing speakers keep their names, entity IDs and settings.
 - The Configure menu is gone. Rename, pin a proxy or drop a proxy with **Reconfigure** on the speaker, and remove it with **Delete**. Register a proxy again with **Reconfigure** on the integration. Remove a proxy on its device page; its speakers stay. Automatic scanning is a switch on the proxy.
 - Removed without a replacement: ignoring devices, cancelling an old pairing and switching output. Found speakers are only announced until the first one is added, unfinished pairings are cleaned up automatically, and output changes by stopping one speaker and playing on another. Devices you ignored earlier stay silent and can still be added.
 - Deleting a speaker stops its playback and removes it from every proxy, including proxies that are offline at the time.
-- Before returning to 0.1.x, back up Home Assistant. Speakers keep working there, but renaming or deleting them on the integration page has no effect until you update again.
+- Before returning to 0.1.1 or earlier, back up Home Assistant. Speakers keep working there, but renaming or deleting them on the integration page has no effect until you update again.
+- **Add speaker** always scans first, so an old find cannot be chosen after the proxy has forgotten it.
+- A failed pairing now says why: the speaker refused or did not answer, ran out of time or disappeared. Other failures show the error code, which is also written to the Home Assistant log.
+- One late or lost reply from the proxy no longer stops playback or cancels a pairing. Home Assistant tries again until the 15-second lease ends.
+
+## 0.1.1 · 2026-12-30
+
 - Speakers that do not announce their audio profile before pairing now appear when approving a pairing, marked as not confirmed. Earlier versions hid them. Devices that turn out not to play audio are reported as such.
 - A device found by several scans is listed once per adapter, and a choice stays valid when a new scan finishes.
 - Scanning and approving now say when the proxy has no usable Bluetooth adapter, for example because it is off.
@@ -27,14 +33,20 @@
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 - Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
 
-## 0.1.1 · 2026-12-30
+## 0.1.2 · 2026-12-30
 
 - 구성 메뉴 대신 통합 화면의 **스피커 추가**를 사용합니다. 안내와 검색, 선택, 페어링을 한 창에서 진행하며 모든 프록시에서 한꺼번에 검색합니다. 찾지 못하면 이유를 알리고 다시 검색할 수 있습니다.
 - 스피커를 프록시 아래가 아니라 통합 화면에 나란히 표시합니다. 기존 스피커의 이름, 엔티티 ID, 설정은 유지됩니다.
 - 구성 메뉴를 없앴습니다. 스피커의 **재구성**에서 이름을 바꾸거나 프록시를 고정하거나 일부 연결을 제거하고, **삭제**로 스피커를 제거합니다. 프록시는 통합의 **재구성**에서 다시 등록하고 기기 화면에서 삭제합니다. 프록시를 삭제해도 스피커는 남습니다. 자동 검색은 프록시의 스위치로 바뀌었습니다.
 - 대체 기능 없이 없앤 항목은 기기 무시, 이전 페어링 취소, 출력 전환입니다. 발견 알림은 첫 스피커를 추가할 때까지만 표시합니다. 끝나지 않은 페어링은 자동으로 정리합니다. 출력은 한 스피커를 정지하고 다른 스피커에서 재생해 바꿉니다. 전에 무시한 기기는 계속 알리지 않으며 언제든 추가할 수 있습니다.
 - 스피커를 삭제하면 재생을 멈추고 모든 프록시에서 등록을 지웁니다. 꺼져 있던 프록시는 다시 연결될 때 정리합니다.
-- 0.1.x로 되돌리기 전에 HA를 백업하세요. 스피커는 계속 동작하지만 통합 화면에서 이름을 바꾸거나 삭제한 내용은 다시 업데이트할 때까지 적용되지 않습니다.
+- 0.1.1 이하로 되돌리기 전에 HA를 백업하세요. 스피커는 계속 동작하지만 통합 화면에서 이름을 바꾸거나 삭제한 내용은 다시 업데이트할 때까지 적용되지 않습니다.
+- **스피커 추가**는 항상 새로 검색한 뒤 고르게 합니다. 프록시가 이미 잊은 예전 결과를 골라 실패하는 일을 막습니다.
+- 페어링에 실패하면 이유를 알려 줍니다. 스피커가 거절했거나 응답하지 않은 경우, 시간이 초과된 경우, 스피커가 사라진 경우를 구분합니다. 그 밖의 실패는 오류 코드를 표시하고 Home Assistant 로그에도 남깁니다.
+- 프록시의 응답이 한 번 늦거나 끊겨도 재생이 멈추거나 페어링이 취소되지 않습니다. Home Assistant가 15초 임대가 끝날 때까지 다시 시도합니다.
+
+## 0.1.1 · 2026-12-30
+
 - 페어링 전에 오디오 기능을 알리지 않는 스피커도 승인 목록에 미확인 표시와 함께 나옵니다. 이전에는 숨겨졌습니다. 소리를 재생할 수 없는 기기로 판명되면 이유를 알립니다.
 - 여러 번 검색된 기기를 어댑터마다 한 번만 표시하고, 새 검색이 끝나도 선택을 유지합니다.
 - 프록시의 Bluetooth 어댑터를 사용할 수 없으면(꺼짐 등) 검색과 승인 화면에서 알립니다.

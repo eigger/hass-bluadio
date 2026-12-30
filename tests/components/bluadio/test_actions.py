@@ -11,7 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.registry import set_title
 
-from .peer import add, delete, edit, finish, settled
+from .peer import delete, edit, finish, search, settled
 
 
 @pytest.fixture
@@ -55,6 +55,10 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
         if path.startswith("speakers/"):
             assert kw["route"] == speaker["route_id"]
             return {}
+        if path == "scans":
+            return {"scan_id": "scan"}
+        if path == "scans/scan":
+            return {"status": "completed"}
         raise AssertionError(path)
 
     monkeypatch.setattr(Client, "request", request)
@@ -65,7 +69,7 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert all(method == "GET" for method, _, _ in calls)
-    fid, _ = await add(hass, entry)
+    fid, _ = await search(hass, entry)
     pick = "/".join(
         (state["bridge_id"], candidate["adapter_id"], candidate["device_key"])
     )
@@ -349,7 +353,6 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
         contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0],
         device_key="another",
     )
-    rt.bridges[bid].data["candidates"] = [candidate]
     original = Client.request
     polled = asyncio.Event()
 
@@ -362,12 +365,17 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
             polled.set()
             ended = any(m == "DELETE" and p.startswith("leases/") for m, p, _ in calls)
             return {"status": "cancelled" if ended else "pending", "speaker_id": None}
+        if path == "state":
+            return {
+                **await original(self, method, path, body, **kw),
+                "candidates": [candidate],
+            }
         return await original(self, method, path, body, **kw)
 
     monkeypatch.setattr(Client, "request", request)
     calls.clear()
     flow = hass.config_entries.subentries
-    fid, _ = await add(hass, entry)
+    fid, _ = await search(hass, entry)
     pick = "/".join((bid, candidate["adapter_id"], candidate["device_key"]))
     result = await flow.async_configure(fid, {"candidate": pick})
     assert result["type"] == "progress"

@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.registry import set_title, synchronize
 
-from .peer import Peer, add, approve, delete, edit, finish, missing, settled, until
+from .peer import Peer, approve, delete, edit, finish, missing, search, settled, until
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ async def test_close_dialog_at_every_step(hass, rig, point):
     resume.set()
     rt = entry.runtime_data
     await until(lambda: not rt.data["pending"])
-    await add(hass, entry)
+    await search(hass, entry)
     await hass.async_block_till_done()
     assert not entry.data["speakers"] and not rt.owners
     assert not peer.state["speakers"]
@@ -322,7 +322,7 @@ async def test_menu_recovery_and_reload(hass, rig):
     peer.job = {"speaker_id": "other"}
     peer.succeed()
     reached, resume = peer.pause("GET", "pairings/")
-    menu = hass.async_create_task(add(hass, entry))
+    menu = hass.async_create_task(search(hass, entry))
     await asyncio.wait_for(reached.wait(), 2)
     reload = hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
     await asyncio.sleep(0.05)
@@ -351,7 +351,7 @@ async def test_menu_during_load(hass, rig):
     reached, resume = peer.pause("GET", "pairings/")
     setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
     await asyncio.wait_for(reached.wait(), 2)
-    _, result = await add(hass, entry)
+    _, result = await search(hass, entry)
     assert result["reason"] == "not_loaded"
     resume.set()
     assert await setup
@@ -366,11 +366,11 @@ async def test_two_menus_recover_once(hass, rig):
         pending(rt, key)
     peer.job = {"status": "cancelled", "speaker_id": "one"}
     reached, resume = peer.pause("GET", "pairings/")
-    first = hass.async_create_task(add(hass, entry))
+    first = hass.async_create_task(search(hass, entry))
     await asyncio.wait_for(reached.wait(), 2)
     peer.gates.clear()
     # The second menu resolves the job that the first one has yet to reach.
-    assert (await add(hass, entry))[1]["type"] == "form"
+    assert (await search(hass, entry))[1]["type"] == "form"
     assert list(rt.data["pending"]) == ["one"]
     resume.set()
     assert (await first)[1]["type"] == "form"

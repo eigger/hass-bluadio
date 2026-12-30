@@ -14,7 +14,7 @@ from homeassistant.helpers.translation import (
 
 from custom_components.bluadio.api import BridgeError, Client
 
-from .peer import Peer, add, approve, delete, edit, finish, missing, settled, until
+from .peer import Peer, approve, delete, edit, finish, missing, search, settled, until
 from .test_pairing import rig  # noqa: F401
 
 SID = "speaker-one"
@@ -250,7 +250,7 @@ async def test_deleted_speaker_is_refused_until_cleaned(hass, old):
     peer.fault["DELETE", "speakers/"] = missing(None)
     delete(hass, entry, SID)
     await settled(hass, entry)
-    _, form = await add(hass, entry)
+    _, form = await search(hass, entry)
     label = next(iter(form["data_schema"].schema["candidate"].container.values()))
     assert label.endswith("still being deleted on bridge:443")
     result = await finish(hass, *await approve(hass, entry, peer))
@@ -428,7 +428,7 @@ async def test_speaker_without_a_route_stays_and_reconnects(hass, old, two, remo
     record = entry.data["speakers"][SID]
     assert record["routes"] == {} and record["fixed"] is None
     assert hass.states.get(old.entity.entity_id).state == "unavailable"
-    _, form = await add(hass, entry)
+    _, form = await search(hass, entry)
     label = next(iter(form["data_schema"].schema["candidate"].container.values()))
     assert label.endswith("also connect Room through this proxy")
     result = await finish(hass, *await approve(hass, entry, peer))

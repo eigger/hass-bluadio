@@ -1,6 +1,7 @@
 """Add speakers and change their settings from the integration page."""
 
 import asyncio
+import logging
 from uuid import uuid4
 
 import voluptuous as vol
@@ -10,7 +11,22 @@ from homeassistant.core import callback
 from .api import BridgeError
 from .registry import discard, save_speaker, set_title, synchronize
 
+_LOGGER = logging.getLogger(__name__)
+
 SCAN_AGAIN = "scan"
+
+# The service's error codes that tell the user what to do next.
+PAIRING_REASONS = {
+    "unsupported_profile": "unsupported",
+    "pairing_rejected": "rejected",
+    "timeout": "timeout",
+    "bond_missing": "lost",
+    "adapter_unavailable": "adapter_off",
+    "candidate_expired": "expired",
+    "busy": "busy_proxy",
+}
+# The proxy no longer knows the speaker after these. Only a new scan helps.
+GONE = ("rejected", "timeout", "lost", "expired")
 
 
 class SpeakerFlow(config_entries.ConfigSubentryFlow):
@@ -19,6 +35,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
     scan_task = None
     pair_task = None
     pair_work = None
+    pair_code = None
 
     def __init__(self):
         self.scans = {}
@@ -54,21 +71,30 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 await rt.settle(key)
         if rt.closed:
             return self.async_abort(reason="not_loaded")
-        return self.choose()
+        # Do not offer earlier finds. Proxies forget an unpaired speaker within
+        # about 30 seconds, and then approving it fails.
+        return self.async_show_form(step_id="user", data_schema=vol.Schema({}))
 
     def choose(self, reason=None):
         """List what was found, or explain how to find it and offer a scan."""
         errors = {"base": reason} if reason else {}
         if not (options := self.options()):
             return self.async_show_form(
-                step_id="user", data_schema=vol.Schema({}), errors=errors
+                step_id="user",
+                data_schema=vol.Schema({}),
+                errors=errors,
+                description_placeholders={"code": self.pair_code or ""},
             )
         self.prior = {s["device_key"]: sid for sid, s in self.speakers.items()}
         options[SCAN_AGAIN] = self.text("Scan again", "다시 검색")
+        default = SCAN_AGAIN if reason in GONE else vol.UNDEFINED
         return self.async_show_form(
             step_id="pick",
-            data_schema=vol.Schema({vol.Required("candidate"): vol.In(options)}),
+            data_schema=vol.Schema(
+                {vol.Required("candidate", default=default): vol.In(options)}
+            ),
             errors=errors,
+            description_placeholders={"code": self.pair_code or ""},
         )
 
     def options(self):
@@ -209,7 +235,14 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             except BridgeError as err:
                 if rt.data["pending"].get(c["device_key"]) is job:
                     return "confirming"
-                return getattr(err, "reason", "failed")
+                if reason := getattr(err, "reason", None):
+                    return reason
+                self.pair_code = err.code
+                if not err.code:
+                    return "failed"
+                # The code holds no address or name, so it is safe to log.
+                _LOGGER.warning("Pairing failed: %s", err.code)
+                return PAIRING_REASONS.get(err.code, "failed_code")
             return None
 
         self.pair_runtime = rt
@@ -344,17 +377,26 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 await rt.save()
                 async with asyncio.timeout(45):
                     while True:
-                        result = await client.request(
-                            "GET", "pairings/" + job["job_id"]
-                        )
-                        if result["status"] != "pending":
-                            break
+                        try:
+                            result = await client.request(
+                                "GET", "pairings/" + job["job_id"]
+                            )
+                        except BridgeError as err:
+                            # Asking again is safe. The job runs on the proxy.
+                            if err.status and err.status < 500:
+                                raise
+                        else:
+                            if result["status"] != "pending":
+                                break
                         check()
                         await asyncio.sleep(1)
-                if result.get("error_code") == "unsupported_profile":
-                    failure.reason = "unsupported"
+                # Services report a cancelled job as if the speaker had refused.
+                if result["status"] == "failed":
+                    code = result.get("error_code")
+                    failure.code = code if isinstance(code, str) else None
             except TimeoutError:
                 pending["cancelled"] = True
+                failure.code = "timeout"
             except BridgeError as err:
                 failure = err
             except (KeyError, TypeError):
