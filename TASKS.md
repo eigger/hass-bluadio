@@ -169,7 +169,7 @@ GitHub — hass-chirp·hass-catprinter 비교 후 PR 필수, 최신 main 기준 
 
 베타 0.1.0b1 준비 — 소유자가 H5 후 서명 없는 베타를 내고 실기기 미검증으로 표시하기로 결정했다. 실기기 항목이 남아 상위 체크와 정식 버전 조건은 유지한다. 실제 공개는 별도 승인 후 진행한다.
 
-- 지원 하한을 HA 2026.7.0(플러그인 0.13.344, habluetooth 6.25.1)으로 올렸다. HA 2026.7.0에서 치명적 XSS가 수정됐기 때문이며 2026.6.4의 비호환은 아니다.
+- 지원 하한을 HA 2026.7.0(플러그인 0.13.344, habluetooth 6.25.1)으로 올렸다. HA 2026.7.0에서 XSS [GHSA-wx4m-69m9-gx3m](https://github.com/advisories/GHSA-wx4m-69m9-gx3m)(GitHub critical, HA high)이 수정됐기 때문이며 2026.6.4의 비호환은 아니다.
 - HA 2026.7.0, CPython 3.14.11, Linux ARM64 컨테이너 — uv pip check, 단위 144 passed, 중앙 ZIP으로 BLUADIO_H4=1 BLUADIO_H5=1 연동 시험 4 passed. 서비스 492cec1(0.1.0b1)과 모의 Bluetooth·오디오를 사용했다.
 - 정식 버전이 없으면 HACS는 버전을 고르지 않은 설치에 기본 브랜치를 쓴다(HACS 소스 확인, 실제 화면 미확인). README에 버전 선택 단계를 적었다.
 
