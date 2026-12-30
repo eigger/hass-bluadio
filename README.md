@@ -28,6 +28,24 @@ To remove, delete the integration entry. If offline, run `bluadio revoke` locall
 <!-- hass-standards:installation:end -->
 
 
+## Before pairing
+
+Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. The public service repository had no downloadable source at verification time. Service build `8da100e` was tested for enrollment and settings only. Build `04a2968` was tested over HTTPS with simulated Bluetooth and audio.
+
+## Register and manage speakers
+
+1. Select **Configure** on the discovered bridge or enter its HTTPS address manually. Verify its fingerprint locally. Repeat for each proxy. All proxies share one integration entry.
+2. Put the speaker in pairing mode. Open **Configure → Scan now**, select a proxy and return to **Approve pairing**. Check the name, address suffix and adapter. Submitting the selection authorizes pairing. Scanning alone does not.
+3. To add another route, approve the same speaker through another proxy. Under **Manage speaker**, rename it or select a proxy. Automatic selection keeps the active route. A pinned proxy must be available.
+4. Use the media player volume control before playback. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. Physical TTS playback remains unverified.
+5. If the outcome is uncertain, restore connectivity to the original proxy and press Stop before trying again. Repeating a request can play audio twice.
+
+## Maintenance
+
+Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. After a future HACS installation, uninstall the files from HACS separately.
+
+[Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
+
 <!-- hass-standards:support:start -->
 ## Support
 

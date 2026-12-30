@@ -15,6 +15,8 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
+<a id="installation"></a>
+
 ## 설치
 
 **개발 중입니다.** 공개 릴리스가 없습니다. 아래 HACS 링크는 향후 Custom 저장소 설치용입니다.
@@ -27,7 +29,24 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=eigger&repository=hass-bluadio&category=integration)
 <!-- hass-standards:installation:end -->
 
-<!-- README 작성 형식에 따라 고유 본문을 정리하고 기존 정보·예제·고지를 보존합니다. 이 주석은 적용 위치 표시입니다. -->
+
+## 페어링 전 준비
+
+Home Assistant 2026.6.4 이상과 Classic Bluetooth A2DP 어댑터가 있는 별도 호스트의 [Bluadio 서비스](https://github.com/eigger/bluadio)가 필요합니다. BLE 프록시는 스피커 음성을 전송할 수 없습니다. MQTT, ESPHome, Music Assistant 설정은 필요 없습니다. 검증 당시 서비스 공개 저장소에는 설치할 소스가 없었습니다. 로컬 서비스 `8da100e`에서는 등록과 설정을 확인했습니다. `04a2968`에서는 실제 HTTPS API와 모의 Bluetooth·오디오를 연결해 재생을 시험했습니다.
+
+## 스피커 등록과 관리
+
+1. 자동 발견된 프록시에서 **구성**을 누르거나 HTTPS 주소를 직접 입력합니다. 현장 설치 화면에서 지문을 확인합니다. 프록시를 추가해도 통합 항목 하나에서 관리합니다.
+2. 스피커를 페어링 모드로 바꿉니다. **구성 → 즉시 검색**에서 프록시를 선택하고 **페어링 승인**을 다시 엽니다. 이름과 주소 끝자리, 어댑터를 확인한 뒤 제출하면 페어링을 승인합니다. 검색만으로는 연결하지 않습니다.
+3. 같은 스피커를 다른 프록시에서 승인하면 경로가 추가됩니다. **스피커 관리**에서 이름을 바꾸거나 프록시를 고정합니다. 자동 모드는 재생 중인 경로를 유지합니다. 고정 모드는 지정한 프록시가 필요합니다.
+4. 재생 전에 미디어 플레이어의 음량을 낮춥니다. 음성 안내는 자동화에서 `tts.speak` 동작을 선택하고 음성 엔진과 출력 플레이어를 지정합니다. 프록시에서 HA 내부 URL에 접근할 수 있어야 합니다. 실제 음성 출력은 아직 확인하지 않았습니다.
+5. 명령 결과가 불확실할 때는 기존 프록시와 연결을 복구하고 정지를 누릅니다. 같은 요청을 다시 보내면 중복 재생될 수 있습니다.
+
+## 유지 관리
+
+업데이트 전 HA를 백업합니다. 서비스 업데이트는 독립 설치와 관리 권한, 호환 버전이 필요합니다. 먼저 재생을 중지하세요. 개별 삭제는 **스피커 관리 → 스피커와 모든 경로 제거**를 사용합니다. 프록시는 연결된 경로를 정리한 뒤 제거합니다. 마지막 프록시는 통합을 삭제합니다. 향후 HACS 설치본에서는 HACS 파일도 따로 제거합니다.
+
+[개발 및 검증](CONTRIBUTING.md) · [보안](SECURITY.md) · [변경 기록](CHANGELOG.md)
 
 <!-- hass-standards:support:start -->
 ## 지원

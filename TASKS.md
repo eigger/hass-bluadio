@@ -75,11 +75,15 @@
 - [ ] Zeroconf와 수동 등록, 일회용 코드·지문 확인, 프록시 추가·제거·재인증을 구현한다. 동시 발견 시에도 entry 한 개와 bridge_id별 장치 한 개만 생성한다.
 - [ ] entry.runtime_data, 저장소 마이그레이션, unload/reload와 구독 취소를 구현한다. 한 프록시 장애가 다른 플레이어를 중단시키지 않아야 한다.
 
+진행 근거 — 서비스 248ed61의 예시를 8da100ea29ed50ea93f7d9db4b63f289f20d2d1e로 갱신했다. c13915d 재대조 시 fixture blob 6b151dca868c911d4a20bd72b62e1f40385dba4a 일치. 22개 조합의 전송 계층 모의 시험과 오류·snapshot·gap 시험을 분리했다. 실제 서비스 8da100e에는 enroll, state, events, session, discovery, media-origins만 등록됐다. 후속 04a2968에서 검색·임대·페어링·명령·스피커·요청 조회 경로가 추가됐다. 서비스 update GET/POST는 이 버전에 미등록이라 모의 검증만 가능하다. 계약 변경 없음. 실제 mDNS 동시 발견, 재인증, 누락 이벤트 재구독, 실패 시 권한 정리와 업그레이드 검증은 남아 있다.
+
 ## H3. 스피커 관리
 
 - [ ] 자동 발견 알림, 수동 검색, 후보 만료·무시·복원, 별칭과 경로 선택 UI를 구현한다. 승인 전 호출 기록에 임대·페어링·재생이 없어야 한다.
 - [ ] 등록 잠금과 pending 복구, 경로 추가, 등록 취소, 이름 변경, 개별 삭제·전체 경로 삭제를 구현한다. 재등록 뒤 과거 요청이 새 경로에 적용되지 않아야 한다.
 - [ ] 실제 HA 기기 및 엔티티 레지스트리에서 device_key당 플레이어 하나, 이름과 프록시 변경 후 unique ID·entity_id 유지, 삭제 후 다른 스피커 동작을 검증한다.
+
+진행 근거 — HA Options Flow에서 승인 전 GET 외 호출 없음, 승인 뒤 단일 플레이어 생성, 이름 변경 후 entity_id 유지 및 개별 삭제 시험. 다중 경로 승인 경합 방지, 취소된 pending 정리 검증. 무시·복원, 진행 화면 취소, 특정 경로만 제거, 오프라인 변경 재동기화, 복수 실제 스피커 시험은 남음.
 
 ## H4. 재생과 관리 엔티티
 
@@ -87,29 +91,50 @@
 - [ ] media_player에서 미디어 소스·TTS URL 해석, 볼륨·음소거, 일시정지·정지·출력 전환과 오류를 처리한다. 재생 전 볼륨 변경만으로 Bluetooth 연결이 발생하지 않아야 한다.
 - [ ] 권한과 기능이 있는 독립 서비스에만 update 엔티티를 노출한다. 유지보수·롤백·버전 비호환·업데이트 중 연결 단절을 확인한다. 영어·한국어 오류·복구 안내를 완성한다.
 
+진행 근거 — 임대와 명령 식별자를 Store에 먼저 저장한다. 응답 유실·호출 취소·미확인 임대 재로드·업데이트 재요청 차단 및 음량만 바꿀 때 통신 없음 검증. 수동·자동 선택, 미디어 소스 해석과 재생 상태 대조 구현. 실제 TTS, 출력 전환, 갱신 시각·장기 장애, 롤백과 영구 unknown 복구 절차 미검증. 새 요청 자동 재전송 금지 유지.
+
 ## H5. HA와 서비스 연동 시험
 
-- [ ] 최소/current 각각에서 python -m pip check와 python -m pytest tests/components/bluadio를 수행한다. 실제 HA fixture로 설정·플랫폼·상태·action·unload를 시험한다. 대체 모듈만으로 통과 처리하지 않는다.
+- [x] 최소/current 각각에서 python -m pip check와 python -m pytest tests/components/bluadio를 수행한다. 실제 HA fixture로 설정·플랫폼·상태·action·unload를 시험한다. 대체 모듈만으로 통과 처리하지 않는다.
 - [ ] S5와 양쪽 후보 SHA를 기록하고 B01~B08을 실행한다. 자동 발견부터 재생·삭제까지 HA UI에서 확인한다. TTS, 자동화와 프록시 세 대의 실제 요청 횟수를 기록한다.
 - [ ] 확인한 최소 HA와 의존성 조합을 hacs.json 및 중앙 입력에 반영한다. 민감값 제거, 번역 키, 엔티티 기능 표시를 검토한다.
 
+실행 근거 — 통합 a7ae684, 시험 도구 4eedce3, 서비스 8da100e. WSL Linux x86_64, CPython 3.14.7. H1의 두 환경에서 python -m pip check 성공, python -m pytest tests/components/bluadio 각 44 passed. HA 2026.12.4는 플러그인 상한을 넘어 독립 pytest 환경에서 pip check 및 아래 실연동 시험만 진행했다.
+
+- [실연동 시험](tools/test_live.py) — 중앙 ZIP을 매번 빈 임시 HA에 풀어 임시 HTTPS 서비스 3개를 등록했다. 2026.6.4, 2026.10.4, 2026.12.4 모두 1 passed, 외부 의존성 경고 6건씩. 잘못된 지문 거부, entry 1개·장치 3개, 무권한 update와 미승인 player 0개, 재로드 및 제거 후 토큰 3개 폐기 확인. 서비스 tools/ha_smoke.py도 각 환경에서 snapshot, discovery.settings, 재시작 epoch 변경과 권한 폐기 통과. 실제 장치 및 B01~B08 전체 PASS 아님.
+- GOV-05 — 구현 Codex, 독립 검토자 별도 Codex 에이전트 review. 인증·로딩·소유권과 CI 변경이라 독립 정적 검토. 4b50698의 등록 실패 토큰, 발견 중복, 장치 누락, gap 보완 후 38e705f 검토. pending 복구, 동시 승인, 명령 취소, 업데이트 중복 보완 후 3ac733e 재검토. 추가로 복구가 재생을 끊을 위험을 발견해 a7ae684에서 동일 페어링 임대만 해제하도록 수정, 회귀 시험 및 독립 재검토 완료. 4eedce3 중앙 갱신 도구 결과도 독립 검토. 전송 직전 중단으로 영구 unknown이 남는 경우 자동 복구는 보류.
+
+추가 교차 시험 — 통합 73a4a94 ZIP, 서비스 04a29688cbe6270d8da8d8ee28de52099ecaf73d (f0371a1 계약 재확인). 실제 Control HTTPS와 SQLite, 서비스 tests/test_proxy.py의 Fake Bluetooth·오디오를 연결했다. HA 3버전 모두 test_proxy에서 승인 전 임대·페어링·재생 0회, 승인 후 pair 1회, 플레이어 1개, play_url 1회와 playing, 6초 뒤 ttl_s ≥ 12, 정지 후 미종료 임대 0개 통과. fixture의 powered는 실제 어댑터에서 생략 가능하므로 계약의 available로 대체. 초기 테스트 환경의 HA 인증 관리자 미초기화 수정. 두 버전을 함께 실행할 때 CLI가 다른 PYTHONPATH의 dbus_fast를 찾지 못해 실패했고, 분리 후 8da100e test_live도 세 환경 모두 재통과. [재현 명령](CONTRIBUTING.md). 실제 BlueZ·MPV·스피커 미사용.
+
 ## H6. CI/CD와 표준 검증
 
-- [ ] 중앙 caller로 Validate, Standards, Tests, Release와 조건에 맞는 갱신 workflow를 구성한다. 중앙 기준 SHA와 실제 브랜치, ha 프로필, 최소/current requirements와 테스트 대상을 검토한다.
-- [ ] 중앙 checkout에서 python3 scripts/check_integration.py <대상 절대 경로>를 실제 경로로 실행한다. 템플릿 차이, actionlint, HACS와 Hassfest 결과를 확인한다. 실패나 생략은 구분해서 기록한다.
+- [x] 중앙 caller로 Validate, Standards, Tests, Release와 조건에 맞는 갱신 workflow를 구성한다. 중앙 기준 SHA와 실제 브랜치, ha 프로필, 최소/current requirements와 테스트 대상을 검토한다.
+- [x] 중앙 checkout에서 python3 scripts/check_integration.py <대상 절대 경로>를 실제 경로로 실행한다. 템플릿 차이, actionlint, HACS와 Hassfest 결과를 확인한다. 실패나 생략은 구분해서 기록한다.
 - [ ] 실제 PR과 기본 브랜치에서 필수 검사를 확인한다. HA 로딩·수명주기·동작 등 GOV-05 대상 변경은 독립 리뷰를 받고 근거를 남긴다.
+
+근거 — [초안 PR #1](https://github.com/eigger/hass-bluadio/pull/1), f01b6bb의 [Tests](https://github.com/eigger/hass-bluadio/actions/runs/52642475212) · [Validate](https://github.com/eigger/hass-bluadio/actions/runs/52642475210) · [Standards](https://github.com/eigger/hass-bluadio/actions/runs/52642474881) 성공. 초기 SIM117, manifest 정렬, HACS 설명·주제·MIT·브랜드 실패 후 수정. 사용자 승인으로 main에는 LICENSE만 추가(dfbae55). 중앙 install_standards_updater.py 적용 결과 검토, check_integration.py와 중앙 SHA로 검증한 actionlint 1.7.12 통과. 외부 런타임 의존성 없음. main에는 workflow 미병합.
+
+GitHub — hass-chirp·hass-catprinter 비교 후 PR 필수, 최신 main 기준 GitHub Actions 검사 7개, 선형 이력, 강제 push·삭제 차단. 기존 정책처럼 관리자 예외와 승인 수 0 유지. squash/rebase, 병합 후 브랜치 정리, 자동 병합 기능 허용. PR #1 자동 병합은 설정하지 않았다. Dependabot 알림·보안 수정과 비공개 신고 활성화. 중앙 저장소는 읽기 전용으로 GOV-04 현황 미수정.
 
 ## H7. 사용자·개발자 문서
 
-- [ ] 중앙 관리 영역을 렌더링해 영문과 한국어 README를 맞춘다. HACS Custom ZIP 배지, 설치 버튼, 최소 버전, 원격·기본 브랜치와 서비스 링크를 확인한다.
+- [x] 중앙 관리 영역을 렌더링해 영문과 한국어 README를 맞춘다. HACS Custom ZIP 배지, 설치 버튼, 최소 버전, 원격·기본 브랜치와 서비스 링크를 확인한다.
 - [ ] 사용자 승인과 경로 추가, 이름 변경, TTS·재생, 업데이트와 제거 절차를 실제 UI에서 따라간다. 예제의 엔티티 ID와 사용자가 바꿀 값을 구분한다.
-- [ ] 양언어 개발 안내, LICENSE, CHANGELOG, 기여·보안 안내와 이슈 양식을 검토한다. 중앙 검사와 README 링크 검사를 다시 실행한다.
+- [x] 양언어 개발 안내, LICENSE, CHANGELOG, 기여·보안 안내와 이슈 양식을 검토한다. 중앙 검사와 README 링크 검사를 다시 실행한다.
+
+근거 — 중앙 렌더링과 양언어 사용자 안내, CONTRIBUTING, CHANGELOG, SECURITY, 이슈 양식 및 LICENSE 검토. 서비스 GitHub URL은 공개 상태지만 확인 당시 비어 있어 설치 가능하다고 표시하지 않았다.
 
 ## H8. HACS 배포 후보
 
 - [ ] S8과 호환표와 후보 SHA를 고정한다. manifest.version, 예정 태그, hacs.json의 zip_release와 filename, 지원 하한을 대조한다. 중앙 패키징으로 생성한 후보 ZIP을 풀어 루트 파일과 누락·초과 파일을 확인한다.
 - [ ] 깨끗한 HA에 후보를 설치하고 최소/current에서 연동 시험을 확인한다. 설정 보존과 복구를 시험한다. 실제 기본 브랜치의 동일 SHA에서 Tests 전체 실행과 Validate·Standards 성공을 확인한다.
 - [ ] 채택 체크리스트의 필수 항목별 결과와 예외 근거를 검토한다. 중앙 현황은 GOV-04의 적용 조건과 별도 저장소 변경 권한을 확인해 처리한다. 배포 후 확인 항목은 미완료로 남긴다.
+
+사전 검증 — build_release_zip.py로 a7ae684 및 73a4a94 개발 ZIP 생성, 루트 manifest와 번역·아이콘 등 추적 파일 14개 전체 바이트 일치. H5 설치 시험 참조. 태그가 없는 시험 ZIP이며 최종 후보 아님.
+
+### 인수인계
+
+PR #1 개발 브랜치에서 작업한다. 구현 기준 73a4a94, 서비스 04a2968. H2~H4 일부와 H5~H8의 선행 가능한 검증을 진행했다. 다음 작업은 검색 후보 만료·무시·복원과 특정 경로 제거를 포함한 Options Flow 회귀 시험이다. 실기기 시험 및 서비스 공개 설치 확인 전에는 H9를 진행하지 않는다.
 
 ## H9. 릴리스와 HACS 설치
 

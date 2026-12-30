@@ -1,24 +1,24 @@
 # 공통 규칙 적용 체크리스트
 
-이 파일은 통합 리포로 복사해 사용하는 **미확인 템플릿**입니다. 기존 통합·공통 CI가 전환됐다는 의미가 아닙니다. [사용법과 판정 기준](https://github.com/eigger/hass-repo-standards/blob/main/docs/checklist.md)을 읽고, 아래 규칙은 `STANDARDS.md`에 기록한 standards release/commit에서 확인합니다. immutable release 채택은 exact tag와 resolved SHA를 함께 기록하고, 기존 full SHA 채택도 유지합니다.
+[판정 기준](https://github.com/eigger/hass-repo-standards/blob/v1.4.0/docs/checklist.md)에 따른 최초 채택 검토 중입니다. 미완료 항목은 TODO로 유지합니다.
 
 ## 검토 대상
 
 | 항목 | 값 |
 |---|---|
-| 통합 리포 / 실제 기본 브랜치 | 미확인 |
-| domain / 구현 경로 | 미확인 |
-| 검토 대상 통합 커밋 / 채택 PR | 미확인 |
-| 검토한 표준 release / resolved 전체 커밋 SHA | 미확인 — release면 remote immutable/peeled-tag 증거와 `STANDARDS.md`·`.hass-standards.json`을 일치시킬 것 |
-| 검토일 / 조율 담당 | 미확인 |
-| 구현 담당 / 자체·독립 리뷰 방식·선택 근거 | 미확인 |
+| 통합 리포 / 실제 기본 브랜치 | eigger/hass-bluadio / main |
+| domain / 구현 경로 | bluadio / custom_components/bluadio |
+| 검토 대상 통합 커밋 / 채택 PR | a7ae684 / [PR #1](https://github.com/eigger/hass-bluadio/pull/1) |
+| 검토한 표준 release / resolved 전체 커밋 SHA | v1.4.0 / fea0ccb1a8457672a21750ed84c27fb1875742f5 · verify-release |
+| 검토일 / 조율 담당 | 2026-12-30 UTC / Codex |
+| 구현 담당 / 자체·독립 리뷰 방식·선택 근거 | Codex / GOV-05 독립 리뷰 · TASKS.md |
 | 중앙 현황표 반영일 / 기록 | 미등록 — 공통 리포 docs/adoption-status.md에 갱신 |
-| 변경 전 지원 최소 HA / 근거 파일(hacs.json·manifest·README) | 미확인 — current 테스트 버전과 별도 기록 |
-| 유지·변경할 지원 최소 / 변경 시 실제 비호환 근거·명시적 승인 | 미확인 — 최신화 요청만으로 상향하지 않음 |
-| current 테스트 HA / 호환 Python·플러그인 | 미확인 |
-| 최소 테스트 HA / 호환 Python·플러그인 | 미확인 — 선언 최소가 current와 다르면 별도 환경 |
-| profile / 테스트 경로 | 미확인 — 통합 기준 `integration / ha`, `tests/components/<domain>/` |
-| 이전 검토 기록 | 미확인 — 최초 검토이면 그 사실 기재 |
+| 변경 전 지원 최소 HA / 근거 파일(hacs.json·manifest·README) | 신규 |
+| 유지·변경할 지원 최소 / 변경 시 실제 비호환 근거·명시적 승인 | 2026.6.4 |
+| current 테스트 HA / 호환 Python·플러그인 | 2026.10.4 / 3.14.7 / 0.13.375 |
+| 최소 테스트 HA / 호환 Python·플러그인 | 2026.6.4 / 3.14.7 / 0.13.340 |
+| profile / 테스트 경로 | integration / ha / tests/components/bluadio |
+| 이전 검토 기록 | 최초 검토 |
 | 채택 판정 | 이관 진행 중 — 아직 확인하지 않음 |
 
 상태: `TODO` = 미확인·미충족, `PASS` = 근거로 확인, `EXCEPTION` = 적용 대상의 기록된 예외, `N/A` = 적용 조건에 해당 없음. 모든 항목은 미확인으로 시작합니다. `TODO`를 해당 없음으로 처리하지 않습니다. 묶은 규칙의 결과가 다르면 행을 나눕니다. 권장 항목은 별도로 표시했으며 미채택 이유를 기록합니다.
@@ -27,12 +27,12 @@
 
 | 규칙 ID | 확인 항목 | 상태 | 근거 / 남은 작업 |
 |---|---|---|---|
-| GOV-01, GOV-02 | `STANDARDS.md`에 표준 release/SHA·profile·실제 기본 브랜치·예외 기록, workflow/action은 exact release 또는 legacy SHA로 고정 | TODO | 미확인 |
+| GOV-01, GOV-02 | `STANDARDS.md`에 표준 release/SHA·profile·실제 기본 브랜치·예외 기록, workflow/action은 exact release 또는 legacy SHA로 고정 | PASS | STANDARDS.md, v1.4.0 및 중앙 검사 |
 | GOV-03 | 새 표준 채택 변경의 영향·이관 방법과 명시적 채택 PR 확인. 규칙 자체를 변경하면 공통 CHANGELOG 기록 | TODO | 미확인 |
 | GOV-04 | 중앙 표에 작업 시작·종료·의미 있는 상태 변화 상태, 담당·적용 내용·검증/리뷰 근거 링크·남은 작업 갱신, 타 리포 기록 보존 | TODO | 미확인 |
-| GOV-05 | 자체/독립 리뷰 방식·선택 근거 기록, 큰 구조·HA 동작·공용 CI 실행 로직 변경의 독립 리뷰, 지적 수정·영향 검사 재실행 | TODO | 미확인 |
+| GOV-05 | 자체/독립 리뷰 방식·선택 근거 기록, 큰 구조·HA 동작·공용 CI 실행 로직 변경의 독립 리뷰, 지적 수정·영향 검사 재실행 | PASS | TASKS.md H5 독립 리뷰 및 재시험 |
 | HA-01, HA-13 | `custom_components/<domain>/`와 domain 일치, 필요한 모듈·공개 API·생명주기는 Core 대응 구조 | TODO | 미확인 |
-| HA-02 | manifest 필드·정렬·동작 선언, 실제 제품 categories 1–3개·주 분류 순서·공식 slug·선택 근거·categories_review 일치 또는 entity/system/virtual 키 생략 이유, 공식 품질 등급 자가 표기 없음 | TODO | 미확인 |
+| HA-02 | manifest 필드·정렬·동작 선언, 실제 제품 categories 1–3개·주 분류 순서·공식 slug·선택 근거·categories_review 일치 또는 entity/system/virtual 키 생략 이유, 공식 품질 등급 자가 표기 없음 | PASS | A2DP 출력 제품 media_entertainment.speakers_audio, Hassfest 통과 |
 | HA-03 (권장) | 공통 상수·설정·갱신·플랫폼 역할 및 프로토콜 경계에 맞게 모듈 구성 | TODO | 미확인 |
 | HA-04, HA-08 | UI 설정·중복·안정적 식별 및 기능별 options/reauth/reconfigure, entity 의미·registry 영향 확인 | TODO | 미확인 |
 | HA-01, HA-04, HA-08, REL-01, REL-03 | domain·unique ID·entry schema·상태/통계 계약 변경 시 migration 테스트와 사용자 조치 안내 | TODO | 미확인 — 변경 유무부터 확인 |
