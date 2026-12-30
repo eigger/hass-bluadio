@@ -452,6 +452,7 @@ async def test_reload_during_a_scan_ends_the_dialog(hass, rig):  # noqa: F811
     ("code", "reason"),
     [
         ("pairing_rejected", "rejected"),
+        ("disconnected", "connect_failed"),
         ("timeout", "timeout"),
         ("bond_missing", "lost"),
         ("adapter_unavailable", "adapter_off"),
@@ -486,7 +487,7 @@ async def test_pairing_failure_is_explained(
         code if isinstance(code, str) else ""
     )
     assert ("Pairing failed: " in caplog.text) == isinstance(code, str)
-    gone = reason in ("rejected", "timeout", "lost", "expired")
+    gone = reason in ("rejected", "connect_failed", "timeout", "lost", "expired")
     assert bool(choices(hass, result["flow_id"])) != gone
     rt = entry.runtime_data
     assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]
@@ -608,3 +609,24 @@ async def test_registration_changed_under_the_list(hass, rig, change):  # noqa: 
     result = await submit(hass, fid, {"candidate": pick_of(peer)})
     assert result["errors"]["base"] == "failed"
     assert not peer.count("POST", "pairings")
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+async def test_already_paired_device_is_labeled_and_merged(
+    hass,
+    rig,  # noqa: F811
+    language,
+):
+    entry, peer = rig
+    hass.config.language = language
+    mark = {"en": "already paired", "ko": "이미 페어링됨"}[language]
+    peer.state["candidates"] = [
+        seen(peer, "new", 600),
+        seen(peer, "old", 100, paired=True),
+    ]
+    fid, _ = await show(hass, entry)
+    ((_, c),) = entry.runtime_data.candidates().values()
+    assert c["candidate_id"] == "new" and c["paired"] is True
+    (label,) = choices(hass, fid).values()
+    assert mark in label
+    assert label.endswith(f" · {mark}")

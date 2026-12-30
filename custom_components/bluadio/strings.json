@@ -117,7 +117,7 @@
       "step": {
         "user": {
           "title": "Add speaker",
-          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first. Speakers appear below as they are found. Choose one and select **Create** to pair it, also while the scan is running. If no list appears, reload the page or restart the app.",
+          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first. Speakers appear below as they are found, along with speakers already paired on the proxy. Choose one and select **Create** to pair and verify audio connection, also while the scan is running. If no list appears, reload the page or restart the app.",
           "data": {
             "candidate": "Speaker"
           },
@@ -145,7 +145,7 @@
         }
       },
       "progress": {
-        "pair": "Pairing. Close this window to cancel."
+        "pair": "Pairing and checking audio connection. Close this window to cancel."
       },
       "error": {
         "nothing_found": "No new speaker found. Check that it is in pairing mode, near the proxy and disconnected from other devices, then try again. Speakers that are already added are not listed.",
@@ -162,6 +162,7 @@
         "name": "Enter a name.",
         "pinned": "Pick another proxy to play through before removing this one.",
         "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
+        "connect_failed": "The speaker could not connect to audio, so it was not added. Turn it on, disconnect it from your phone and TV, put it in pairing mode if needed, and scan again.",
         "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
         "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
         "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",

@@ -54,8 +54,8 @@ To add more proxies, use their discovery cards or **Add proxy** on the Bluadio i
 ## Add a speaker
 
 1. Put the speaker in **pairing mode** and disconnect it from your phone or TV.
-2. On the Bluadio integration page, select **Add speaker**. All responding proxies scan for up to 30 seconds and list speakers as they are found. If the list is missing, reload the page or restart the app.
-3. Choose your speaker and select **Create**, during or after the scan. **Create** authorizes pairing; scanning alone does not. **Stop** keeps the list, and **Scan again** searches once more. Do not wait long, because proxies soon forget unpaired devices.
+2. On the Bluadio integration page, select **Add speaker**. All responding proxies scan for up to 30 seconds and list speakers as they are found, including speakers already paired on a proxy (**already paired**). If the list is missing, reload the page or restart the app.
+3. Choose your speaker and select **Create**, during or after the scan. **Create** authorizes pairing and verifies an audio connection before adding the speaker; scanning alone does not. **Stop** keeps the list, and **Scan again** searches once more. Do not wait long, because proxies soon forget unpaired devices.
 
 A device marked **not confirmed as a speaker** is checked while pairing and is not added if it cannot play audio. Speakers that ask for a PIN are not supported.
 
@@ -93,7 +93,7 @@ To check for a new service at once (service 0.6.0 or later), run `homeassistant.
 
 ## Remove
 
-- **Speaker:** open its device page and select **Delete** from the device menu. It is removed from every proxy; offline proxies are cleaned when they respond again.
+- **Speaker:** open its device page and select **Delete** from the device menu. It is removed from every proxy and unpaired if Home Assistant created the pairing (pre-existing OS pairings are kept); offline proxies are cleaned when they respond again.
 - **Proxy:** unpin speakers from it first. Keep it on, stop playback, and select **Delete** on its device page. Speakers without another proxy stay unavailable until added again. For the last proxy, remove the integration.
 - **Integration:** delete the integration entry, then remove it in HACS and restart. If a proxy was offline, run `~/.local/bin/bluadio revoke` on it. The service stays installed.
 

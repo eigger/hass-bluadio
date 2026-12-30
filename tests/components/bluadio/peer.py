@@ -32,6 +32,7 @@ class Peer:
         self.state["candidates"] = [self.candidate]
         self.update = http["GET /v1/update"]["response"]
         self.calls = []
+        self.requests = []
         self.lease = {}
         self.job = None
         self.finish = True
@@ -50,6 +51,7 @@ class Peer:
 
     async def request(self, client, method, path, body=None, *, route=None, **kw):
         self.calls.append((method, path))
+        self.requests.append((method, path, kw.get("params")))
         result = self.respond(method, path, body, route)
         for (m, prefix), (reached, resume) in list(self.gates.items()):
             if m == method and path.startswith(prefix):

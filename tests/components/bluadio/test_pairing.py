@@ -433,7 +433,7 @@ async def test_failed_proxy_does_not_block_peer(hass, rig, monkeypatch, remove):
             base = "https://other/v1/"
 
             @staticmethod
-            async def request(method, path, body=None, *, route=None):
+            async def request(method, path, body=None, *, route=None, params=None):
                 sent.append((method, route))
                 raise BridgeError("offline")
 

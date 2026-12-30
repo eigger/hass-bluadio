@@ -25,6 +25,7 @@ BLUEZ_TTL = 30  # BlueZ forgets an unpaired device this long after a search.
 PAIRING_REASONS = {
     "unsupported_profile": "unsupported",
     "pairing_rejected": "rejected",
+    "disconnected": "connect_failed",
     "timeout": "timeout",
     "bond_missing": "lost",
     "adapter_unavailable": "adapter_off",
@@ -32,7 +33,7 @@ PAIRING_REASONS = {
     "busy": "busy_proxy",
 }
 # The proxy no longer knows the speaker after these. Only a new scan helps.
-GONE = ("rejected", "timeout", "lost", "expired")
+GONE = ("rejected", "connect_failed", "timeout", "lost", "expired")
 
 
 class SpeakerFlow(config_entries.ConfigSubentryFlow):
@@ -184,6 +185,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 label += self.text(
                     " [not confirmed as a speaker]", " [스피커인지 미확인]"
                 )
+            if c.get("paired"):
+                label += self.text(" · already paired", " · 이미 페어링됨")
             adapters = rt.bridges[bid].data["adapters"]
             place = [rt.proxy_name(bid)] if len(online) > 1 else []
             if len(adapters) > 1:
@@ -509,7 +512,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 )
                 pending["job_id"] = job["job_id"]
                 await rt.save()
-                async with asyncio.timeout(45):
+                async with asyncio.timeout(60):
                     while True:
                         try:
                             result = await client.request(

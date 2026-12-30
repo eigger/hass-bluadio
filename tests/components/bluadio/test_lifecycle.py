@@ -157,7 +157,9 @@ async def test_cancel_race_compensates_only_new_route(
         "speaker_id": "speaker",
     }
     await rt.recover_pair("test")
-    request.assert_awaited_once_with("DELETE", "speakers/speaker", route="new")
+    request.assert_awaited_once_with(
+        "DELETE", "speakers/speaker", route="new", params={"unpair": "true"}
+    )
     assert not entry.data["speakers"]
 
 
