@@ -299,3 +299,12 @@ M1–M5 검증 기록
 - [ ] 실제 네트워크의 자동 발견으로 두 번째 프록시를 추가한다.
 
 구현 Claude Sonnet 5.6, 독립 리뷰 Claude Opus 5.6. 코드 결함 없음. README의 재등록, 설치 버튼, 업데이트 확인 안내는 지적대로 고쳤다.
+
+## 페어링 해제 연동·기존 페어링 후보 표시·오디오 연결 확인
+
+- [x] `registry.discard()`와 `Sessions.recover_pair()`가 `DELETE /v1/speakers/{id}`에 `params={"unpair": "true"}`를 보내도록 변경했다(서비스의 `owned` 보호로 기존 OS 페어링은 유지).
+- [x] `Sessions.candidates()`에서 병합 시 `paired: True`를 유지하고 `SpeakerFlow.options()`에 ` · already paired` / ` · 이미 페어링됨` 표시를 추가했다.
+- [x] 서비스 페어링 중 오디오 연결 실패(`disconnected`)를 `connect_failed`(`GONE` 포함)로 안내하고, 페어링 작업 폴링 제한을 45초에서 60초로 올려 서비스 커밋 [`3472a9e`](https://github.com/eigger/bluadio/commit/3472a9edc37d6e2cd7ac1ce4fceebe488352b9d1)의 55초 `pair_task` 제한과 맞췄다. `strings.json`·영어·한국어 번역, `DESIGN.md`, 양언어 README(표준 관리 영역 밖)를 함께 갱신했다.
+- [x] Linux Docker(`python:3.14-slim`)에서 `pip check`, `pytest -q tests/components/bluadio` **290개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 확인 통과.
+- [x] 구현에 참여하지 않은 별도 검토자가 독립 리뷰 후 차단 지적 1건(`test_pairing.py:436` `Other.client.request`의 `params` 인자 누락)을 수정했고 한국어 문구·`DESIGN.md`를 보완해 재검토에서 `APPROVE`를 받았다.
+- [ ] 실기기에서 스피커 삭제 시 자동 재접속 해제, 기존 페어링 스피커의 목록 표시·재등록, 오디오 연결 실패 안내를 확인한다.

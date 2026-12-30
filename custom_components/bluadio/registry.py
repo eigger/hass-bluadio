@@ -210,7 +210,9 @@ async def purge(runtime, sid):
 async def discard(bridge, sid, route):
     """Delete a route. One the service does not know is already gone."""
     try:
-        await bridge.client.request("DELETE", "speakers/" + sid, route=route)
+        await bridge.client.request(
+            "DELETE", "speakers/" + sid, route=route, params={"unpair": "true"}
+        )
     except BridgeError as err:
         if err.status != 404:
             raise

@@ -98,6 +98,8 @@ class Sessions:
                 latest = max(c, old, key=lambda i: i["expires_in_s"])
                 if "a2dp_sink" in (c["capability"], old["capability"]):
                     latest = dict(latest, capability="a2dp_sink")
+                if c.get("paired") or old.get("paired"):
+                    latest = dict(latest, paired=True)
                 found[key] = bid, latest
         return found
 
@@ -274,7 +276,12 @@ class Sessions:
         if self.entry.data["speakers"].get(sid, {}).get("deleting"):
             pending["cancelled"] = True
         if pending.get("cancelled") and pending.get("route_id"):
-            await client.request("DELETE", "speakers/" + sid, route=pending["route_id"])
+            await client.request(
+                "DELETE",
+                "speakers/" + sid,
+                route=pending["route_id"],
+                params={"unpair": "true"},
+            )
             self.check_open()
         elif pending.get("route_id"):
             speakers = dict(self.entry.data["speakers"])

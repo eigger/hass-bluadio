@@ -350,8 +350,8 @@ class Second:
             base="https://second.local:8787/v1/", request=self.request
         )
 
-    async def request(self, method, path, body=None, *, route=None):
-        self.sent.append((method, path, route))
+    async def request(self, method, path, body=None, *, route=None, params=None):
+        self.sent.append((method, path, route, params))
         if self.error:
             raise self.error
 
@@ -400,7 +400,7 @@ async def test_routes_in_the_speaker_settings(hass, old, two):
     assert result["reason"] == "reconfigure_successful"
     record = entry.data["speakers"][SID]
     assert list(record["routes"]) == [old.bid] and record["preferred"] is None
-    assert two.sent[-1] == ("DELETE", "speakers/" + SID, "route2")
+    assert two.sent[-1] == ("DELETE", "speakers/" + SID, "route2", {"unpair": "true"})
 
 
 async def test_removing_a_proxy_keeps_the_speaker(hass, old, two, remove):
@@ -420,7 +420,8 @@ async def test_removing_a_proxy_keeps_the_speaker(hass, old, two, remove):
     two.error = None
     assert (await remove(hass, entry, "second"))["success"]
     await hass.async_block_till_done()
-    assert [p for _, p, _ in two.sent] == ["speakers/" + SID] * 2 + ["session"]
+    assert [p for _, p, _, _ in two.sent] == ["speakers/" + SID] * 2 + ["session"]
+    assert two.sent[-2][3] == {"unpair": "true"}
     assert list(entry.data["bridges"]) == [old.bid]
     assert list(entry.data["speakers"][SID]["routes"]) == [old.bid]
     assert hass.states.get(old.entity.entity_id).state == "idle"
@@ -488,8 +489,8 @@ async def test_nothing_starts_on_a_proxy_being_removed(hass, old, two, remove):
     reached, resume = asyncio.Event(), asyncio.Event()
     request = two.request
 
-    async def slow(method, path, body=None, *, route=None):
-        result = await request(method, path, body, route=route)
+    async def slow(method, path, body=None, *, route=None, params=None):
+        result = await request(method, path, body, route=route, params=params)
         if path == "session":
             reached.set()
             await resume.wait()
@@ -667,6 +668,10 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     assert len(hass.states.async_all("media_player")) == 1
     assert all(group(entry, kind).subentry_id == value for kind, value in ids.items())
     assert old.peer.count("DELETE", "speakers/") == 1
+    assert any(
+        m == "DELETE" and p == "speakers/" + SID and q == {"unpair": "true"}
+        for m, p, q in old.peer.requests
+    )
 
 
 async def test_proxy_group_flow(hass, old):
