@@ -882,3 +882,106 @@ async def test_keep_connected_skips_newer_remote_revision(hass, old, monkeypatch
     await settled(hass, entry)
     assert not patches
     assert peer.state["speakers"][0]["display_name"] == "Newer"
+
+
+@pytest.mark.parametrize(
+    "kind,field,choice,expected",
+    [(None, "bt_codec", "ldac", "sbc"), ("USB DAC", "wired_rate", "96000", "48000")],
+)
+async def test_output_preference_and_report(hass, old, kind, field, choice, expected):
+    entry = old.entry
+    if kind:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, "speakers": {SID: {**old.record, "output_type": kind}}},
+        )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    state = old.peer.state["speakers"][0]
+    state.update(output_preferences=1, output_options=[choice])
+    await entry.runtime_data.bridges[old.bid].async_refresh()
+    result = await edit(hass, entry, SID, **{field: choice})
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["speakers"][SID]["output_preference"] == choice
+    entity = er.async_get(hass).async_get_entity_id(
+        "sensor", "bluadio", SID + "-output-audio"
+    )
+    state = old.peer.state["speakers"][0]
+    state.update(
+        playback="playing",
+        output_audio={
+            "requested": choice,
+            "rate": 48000,
+            "channels": 2,
+            "codec": "sbc",
+        },
+    )
+    await entry.runtime_data.bridges[old.bid].async_refresh()
+    assert hass.states.get(entity).state == expected
+    assert hass.states.get(entity).attributes["channels"] == 2
+    comparison = er.async_get(hass).async_get_entity_id(
+        "sensor", "bluadio", SID + "-output-comparison"
+    )
+    assert hass.states.get(comparison).state == "mismatch"
+    assert hass.states.get(entity).attributes["comparison"] == "mismatch"
+    assert hass.states.get(entity).attributes["configured"] == choice
+    state["output_audio"].update(rate=96000, codec="ldac")
+    await entry.runtime_data.bridges[old.bid].async_refresh()
+    assert hass.states.get(comparison).state == "match"
+    assert hass.states.get(entity).attributes["comparison"] == "match"
+    await edit(hass, entry, SID, **{field: "auto"})
+    await settled(hass, entry)
+    attrs = hass.states.get(entity).attributes
+    assert attrs["configured"] == "auto" and attrs["requested"] == choice
+    assert (
+        attrs["configured_comparison"] == "automatic" and attrs["comparison"] == "match"
+    )
+    state.update(playback="idle")
+    await entry.runtime_data.bridges[old.bid].async_refresh()
+    assert hass.states.get(entity).state == "unknown"
+
+
+async def test_options_follow_route_and_keep_disconnected_setting(hass, old):
+    entry = old.entry
+    state = old.peer.state["speakers"][0]
+    state.update(
+        output_preferences=1,
+        output_options=["sbc", "48000", "48000/S24LE", "48000/S24_32LE", "unknown"],
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    from custom_components.bluadio.speaker_flow import SpeakerFlow
+
+    flow = SpeakerFlow()
+    flow.hass = hass
+    flow.sid = SID
+    context = SimpleNamespace(runtime=entry.runtime_data, sid=SID, text=flow.text)
+    speaker = entry.data["speakers"][SID]
+    assert list(SpeakerFlow.output_choices(context, speaker)) == ["auto", "sbc"]
+    assert list(
+        SpeakerFlow.output_choices(context, {**speaker, "output_type": "HDMI"})
+    ) == ["auto", "48000", "48000/S24LE", "48000/S24_32LE"]
+    await edit(hass, entry, SID, bt_codec="sbc")
+    state["output_options"] = []
+    await entry.runtime_data.bridges[old.bid].async_refresh()
+    assert list(SpeakerFlow.output_choices(context, speaker)) == ["auto"]
+    await edit(hass, entry, SID, name="New room")
+    assert entry.data["speakers"][SID]["output_preference"] == "sbc"
+
+
+def test_compare_pcm():
+    from custom_components.bluadio.sensor import compare_output
+
+    audio = {"requested": "96000/S32LE", "rate": 96000}
+    assert compare_output(audio, "HDMI") == "unknown"
+    assert compare_output({**audio, "format": "S16LE"}, "HDMI") == "mismatch"
+    assert compare_output({**audio, "format": "S32LE"}, "HDMI") == "match"
+
+
+@pytest.mark.parametrize("fmt", ["S24LE", "S24_32LE"])
+def test_compare_24bit_packing(fmt):
+    from custom_components.bluadio.sensor import compare_output
+
+    audio = {"requested": "48000/" + fmt, "rate": 48000}
+    assert compare_output({**audio, "format": fmt}, "USB DAC") == "match"
+    assert compare_output({**audio, "format": "S32LE"}, "USB DAC") == "mismatch"
