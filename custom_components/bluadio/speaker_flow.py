@@ -15,6 +15,9 @@ _LOGGER = logging.getLogger(__name__)
 
 SCAN_AGAIN = "scan"
 
+CANDIDATE_TTL = 600  # Services keep a find this long after last seeing it.
+BLUEZ_TTL = 30  # BlueZ forgets an unpaired device this long after a search.
+
 # The service's error codes that tell the user what to do next.
 PAIRING_REASONS = {
     "unsupported_profile": "unsupported",
@@ -39,7 +42,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
 
     def __init__(self):
         self.scans = {}
-        self.found = set()  # What the last scan of this dialog saw.
+        self.found = set()  # Seen around the last scan of this dialog.
         self.prior = {}
 
     @property
@@ -174,6 +177,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
 
     async def scan_one(self, bridge):
         reason = None
+        finished = False
+        start = self.hass.loop.time()
         try:
             # The service may first switch on an adapter, which takes a while.
             post = self.hass.async_create_background_task(
@@ -193,12 +198,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                         break
                     await asyncio.sleep(self.scan_interval)
             del self.scans[path]
-            bid = bridge.bridge_id
-            self.found.update(
-                f"{bid}/{c['adapter_id']}/{c['device_key']}"
-                for c in result["candidates"]
-            )
-            if result["status"] != "completed":
+            finished = result["status"] == "completed"
+            if not finished:
                 reason = "scan_failed"
         except BridgeError as err:
             reason = "scan_failed"
@@ -211,6 +212,15 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         await bridge.async_refresh()
         if not bridge.last_update_success:
             return "offline"
+        if finished:
+            # A scan that joins an automatic one is not told what that one has
+            # already seen. Go by when each device was last seen instead.
+            age = self.hass.loop.time() - start + BLUEZ_TTL
+            self.found.update(
+                f"{bridge.bridge_id}/{c['adapter_id']}/{c['device_key']}"
+                for c in bridge.data["candidates"]
+                if CANDIDATE_TTL - c["expires_in_s"] <= age
+            )
         # Service 0.1.0 reports a disabled adapter as busy.
         if reason and not any(
             a.get("available", a.get("powered")) for a in bridge.data["adapters"]

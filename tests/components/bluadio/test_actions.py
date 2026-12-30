@@ -58,7 +58,7 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
         if path == "scans":
             return {"scan_id": "scan"}
         if path == "scans/scan":
-            return {"status": "completed", "candidates": [candidate]}
+            return {"status": "completed"}
         raise AssertionError(path)
 
     monkeypatch.setattr(Client, "request", request)
@@ -352,6 +352,7 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
     candidate = dict(
         contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0],
         device_key="another",
+        expires_in_s=600,
     )
     original = Client.request
     polled = asyncio.Event()
@@ -365,8 +366,6 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
             polled.set()
             ended = any(m == "DELETE" and p.startswith("leases/") for m, p, _ in calls)
             return {"status": "cancelled" if ended else "pending", "speaker_id": None}
-        if path == "scans/scan":
-            return {"status": "completed", "candidates": [candidate]}
         if path == "state":
             return {
                 **await original(self, method, path, body, **kw),

@@ -126,7 +126,7 @@ async def test_other_capabilities_stay_hidden(hass, rig):  # noqa: F811
 @pytest.mark.parametrize("newest_first", [True, False])
 async def test_scans_of_one_device_share_an_entry(hass, rig, newest_first):  # noqa: F811
     entry, peer = rig
-    found = [seen(peer, "new", 500, capability="unknown"), seen(peer, "old", 100)]
+    found = [seen(peer, "new", 600, capability="unknown"), seen(peer, "old", 100)]
     peer.state["candidates"] = found if newest_first else found[::-1]
     _, result = await show(hass, entry)
     ((_, c),) = entry.runtime_data.candidates().values()
@@ -143,9 +143,9 @@ async def test_adapters_are_named_only_when_there_are_several(hass, rig):  # noq
         dict(adapter, adapter_id="second", name="USB adapter"),
     ]
     peer.state["candidates"] = [
-        seen(peer, "a", 100),
-        seen(peer, "b", 100, adapter_id="second"),
-        seen(peer, "c", 100, device_key="cd" * 32),
+        seen(peer, "a", 600),
+        seen(peer, "b", 600, adapter_id="second"),
+        seen(peer, "c", 600, device_key="cd" * 32),
     ]
     _, result = await show(hass, entry)
     labels = list(choices(result).values())
@@ -393,12 +393,12 @@ async def test_nothing_is_paired_without_a_choice(hass, rig):  # noqa: F811
     assert not peer.count("POST", "leases") and not peer.count("POST", "pairings")
 
 
-async def test_only_this_scan_is_listed(hass, rig):  # noqa: F811
+async def test_only_recent_finds_are_listed(hass, rig):  # noqa: F811
     """The proxy keeps finds for ten minutes, much longer than it can use them."""
     entry, peer = rig
-    fresh = seen(peer, "fresh", 600, device_key="cd" * 32)
-    peer.state["candidates"] = [peer.candidate, fresh]
-    peer.scan_sees = [fresh]
+    # An automatic scan saw this one shortly before the dialog joined it.
+    fresh = seen(peer, "fresh", 580, device_key="cd" * 32)
+    peer.state["candidates"] = [seen(peer, "old", 560), fresh]
     fid, result = await show(hass, entry)
     (pick,) = choices(result)
     assert pick.endswith("cd" * 32)

@@ -20,6 +20,7 @@ class Peer:
         self.state = http["GET /v1/state"]["response"]
         self.template = self.state["speakers"].pop()
         self.candidate = http["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
+        self.candidate["expires_in_s"] = 600  # Seen just now.
         self.state["candidates"] = [self.candidate]
         self.update = http["GET /v1/update"]["response"]
         self.calls = []
@@ -27,7 +28,6 @@ class Peer:
         self.job = None
         self.finish = True
         self.scan_starts = "completed"
-        self.scan_sees = None  # None means everything the state lists.
         self.fault = {}
         self.drains = 0
         self.gates = {}
@@ -81,7 +81,7 @@ class Peer:
             self.scan = self.scan_starts
             return {"scan_id": "scan"}
         if path == "scans/scan":
-            return {"status": self.scan, "candidates": self.seen()}
+            return {"status": self.scan}
         if path == "discovery":
             self.state["discovery_enabled"] = body["enabled"]
             return {}
@@ -95,9 +95,6 @@ class Peer:
         if path.startswith("speakers/") and method == "PATCH":
             return {}
         raise AssertionError((method, path))
-
-    def seen(self):
-        return self.state["candidates"] if self.scan_sees is None else self.scan_sees
 
     def succeed(self):
         sid = self.job["speaker_id"]
