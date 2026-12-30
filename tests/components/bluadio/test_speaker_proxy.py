@@ -40,11 +40,31 @@ def bluetooth(hass, sid=SID):
     return state_of(hass, "binary_sensor", sid + "-bluetooth")
 
 
-async def choose(hass, option):
+def selects(hass, suffix):
+    """States of the selects with this unique ID ending."""
+    entities = er.async_get(hass)
+    return [
+        state
+        for state in hass.states.async_all("select")
+        if entities.async_get(state.entity_id).unique_id.endswith(suffix)
+    ]
+
+
+def source(hass):
+    (state,) = selects(hass, "-proxy")
+    return state
+
+
+def output(hass):
+    (state,) = selects(hass, "-output-preference")
+    return state
+
+
+async def choose(hass, option, find=source):
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": only(hass, "select").entity_id, "option": option},
+        {"entity_id": find(hass).entity_id, "option": option},
         blocking=True,
     )
 
@@ -54,7 +74,7 @@ async def test_single_proxy_is_shown_as_parent(hass, old):
         assert await hass.config_entries.async_setup(old.entry.entry_id)
         await settled(hass, old.entry)
         assert via(hass, old.entry) == old.bid
-        assert not hass.states.async_all("select")
+        assert not selects(hass, "-proxy")
         assert await hass.config_entries.async_unload(old.entry.entry_id)
 
 
@@ -65,7 +85,7 @@ async def test_new_speaker_is_linked(hass, rig):
     await settled(hass, entry)
     (sid,) = entry.data["speakers"]
     assert via(hass, entry, sid) == peer.state["bridge_id"]
-    assert bluetooth(hass, sid) and not hass.states.async_all("select")
+    assert bluetooth(hass, sid) and not selects(hass, "-proxy")
 
 
 @pytest.mark.parametrize("kind", ["proxy", "speaker"])
@@ -76,7 +96,7 @@ async def test_group_removal_restores_link_and_entities(hass, old, two, kind):
     hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
     await settled(hass, entry)
     assert via(hass, entry) == old.bid
-    assert only(hass, "select").state == entry.runtime_data.proxy_name(old.bid)
+    assert source(hass).state == entry.runtime_data.proxy_name(old.bid)
     assert bluetooth(hass)
     assert state_of(hass, "binary_sensor", old.bid + "-status").state == "on"
     assert state_of(hass, "sensor", old.bid + "-address").state == "bridge:443"

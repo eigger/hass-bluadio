@@ -78,12 +78,12 @@ Lower the volume first. On the **Media** page, select the speaker at the bottom 
 
 ### Output quality
 
-In Home Assistant, go to **Settings → Devices & services → Bluadio → Change speaker settings**. Select an output. Preferences apply on the next playback. Update both the integration and proxy. Older proxies keep their previous behavior.
+On the speaker's device page, under **Configuration**, choose **Preferred Bluetooth codec** or **Preferred wired format**. Preferences apply on the next playback. Update both the integration and proxy. Older proxies keep their previous behavior.
 
 - For Bluetooth, **Prefer quality** requests the PipeWire quality profile or its default A2DP profile. You can also choose a codec. Automatic and unsupported selections leave the current profile unchanged. A profile change can affect other apps using that device.
 - For USB DAC, AUX and HDMI, choose the MPV sample rate. Keep **Automatic** to avoid forcing conversion when the source rate differs. Higher rates do not guarantee better sound.
 
-The selector lists options reported through PipeWire for connected outputs. For wired devices, choose a rate alone or a supported combination with 16-, 24- or 32-bit integer PCM or 32-bit floating-point PCM. If only Automatic appears, play through that device, wait briefly and reopen settings. Leave the field blank to retain a hidden saved preference or choose Automatic to reset it.
+The selector lists options reported through PipeWire for connected outputs. For wired devices, choose a rate alone or a supported combination with 16-, 24- or 32-bit integer PCM or 32-bit floating-point PCM. If only Automatic appears, play through that device and wait briefly. The list stays after the speaker disconnects, but is forgotten until the next connection when Home Assistant restarts or the integration reloads. Your saved choice is always kept.
 
 For **24-bit wired playback**, 3 B means three bytes per sample (`S24LE`), and 4 B means 24 valid bits in four bytes (`S24_32LE`). MPV delivers 32-bit integer samples to PipeWire. Bluadio temporarily requests the selected packing on the ALSA sink. Devices reporting only 32-bit formats do not offer a 24-bit choice.
 
@@ -117,7 +117,8 @@ response_variable: scan_result
 
 ## Manage
 
-- **Rename, keep connected or pin:** toggle **Keep Bluetooth connected** under **Configuration** on the speaker's device page, or select the gear on **Speakers** and choose the speaker. **Keep Bluetooth connected** is on by default so idle speakers stay awake and respond faster; turn it off to disconnect and share the speaker with other devices. Multi-proxy speakers stay connected only when pinned to one proxy. A pinned speaker plays only when that proxy is available. The same form sets a preferred proxy or removes the connection through one proxy.
+- **Rename or pin:** select the gear on **Speakers** and choose the speaker. A pinned speaker plays only while that proxy responds. The same screen sets a preferred proxy or removes one proxy's connection.
+- **Keep Bluetooth connected:** a switch under **Configuration** on the speaker's device page. It is on by default so idle speakers stay awake and respond faster; turn it off to use the speaker with other devices. When off, Bluadio disconnects after playback. Service 0.9.0 or later also disconnects a speaker that connects by itself when switched on, after about 10 to 15 seconds without sound. It stays connected while another app plays. Speakers on several proxies stay connected only when pinned to one.
 - **See or change a speaker's proxy:** if only one proxy can play a speaker, its device page shows it as connected through that proxy. With two or more, choose **Automatic** or one proxy under **Configuration → Proxy**. It cannot be changed during playback.
 - **Check the state:** see **Diagnostic** on the device page. Speakers show **Bluetooth connection** (the `proxy` attribute names the proxy) and **Last error**. Proxies show **Status**, **Address**, **Bluetooth adapter** and **Speaker in use**. With service 0.7.0 or older, a speaker switched off while idle may still appear connected.
 - **Use another proxy too:** select **Add speaker** again and choose the entry that says it also connects the existing speaker. The `proxy` attribute shows the proxy in use.
@@ -129,7 +130,7 @@ response_variable: scan_result
 2. Update the integration in HACS and restart. Do this first if a release is incompatible.
 3. Install service updates from each proxy’s update entity (standalone installations). If a new version is shown without an **Install** button, the service is older than 0.3.1: run `~/.local/bin/bluadio update` on the proxy once.
 
-To check for a new service at once (service 0.6.0 or later), run `homeassistant.update_entity` on the update entity. If its `check_status` is `failed`, check the proxy’s internet connection.
+To check for a new service at once (service 0.6.0 or later), press **Check for updates** on the proxy's device page. Automations can also run `homeassistant.update_entity` on the update entity. If its `check_status` is `failed`, check the proxy’s internet connection.
 
 ## Troubleshooting
 

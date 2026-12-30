@@ -114,6 +114,12 @@
     },
     "proxy_changed": {
       "message": "스피커 등록이 바뀌었습니다. 페이지를 새로고침한 뒤 다시 선택하세요."
+    },
+    "check_failed": {
+      "message": "프록시가 새 버전을 확인하지 못했습니다. 프록시의 인터넷 연결을 확인하고 다시 시도하세요."
+    },
+    "output_pairing": {
+      "message": "페어링이 끝난 뒤 다시 선택하세요."
     }
   },
   "config_subentries": {
@@ -136,19 +142,13 @@
           "title": "스피커 설정",
           "data": {
             "name": "이름",
-            "keep_connected": "블루투스 연결 유지",
             "proxy": "재생할 프록시",
             "preferred": "자동일 때 선호하는 프록시",
-            "remove_route": "이 프록시로의 연결 제거",
-            "bt_codec": "Bluetooth 코덱 선호 설정",
-            "wired_rate": "유선 샘플레이트 및 PCM 형식"
+            "remove_route": "이 프록시로의 연결 제거"
           },
           "data_description": {
-            "keep_connected": "대기 중에도 블루투스 연결을 유지해 스피커가 자동으로 꺼지지 않고 바로 재생되게 합니다. 다른 기기에 연결하려면 끄세요. 다중 프록시 스피커는 프록시를 고정했을 때만 유지됩니다.",
             "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
-            "remove_route": "다른 프록시로의 연결은 유지합니다.",
-            "bt_codec": "연결된 기기가 보고한 항목만 표시합니다. 자동만 보이면 재생을 시작하고 잠시 뒤 설정을 다시 여세요. 비워 두면 기존 값을 유지합니다. 변경은 다음 재생에 적용됩니다.",
-            "wired_rate": "연결된 출력이 보고한 조합만 표시합니다. 자동만 보이면 연결을 확인하고 설정을 다시 여세요. 비워 두면 기존 값을 유지합니다. 다음 재생부터 적용되며 실제 출력은 다를 수 있습니다. 24비트는 출력이 사용 중이면 정지 후 잠시 기다렸다가 재생하세요."
+            "remove_route": "다른 프록시로의 연결은 유지합니다."
           }
         },
         "reconfigure": {
@@ -250,6 +250,25 @@
         "state": {
           "auto": "자동"
         }
+      },
+      "codec": {
+        "name": "Bluetooth 코덱 선호 설정",
+        "state": {
+          "auto": "자동",
+          "quality": "음질 우선",
+          "ldac": "LDAC",
+          "aptx_hd": "aptX HD",
+          "aptx": "aptX",
+          "aac": "AAC",
+          "sbc_xq": "SBC-XQ",
+          "sbc": "SBC"
+        }
+      },
+      "wired_format": {
+        "name": "유선 샘플레이트 및 PCM 형식",
+        "state": {
+          "auto": "자동"
+        }
       }
     },
     "sensor": {
@@ -332,6 +351,11 @@
     "switch": {
       "keep_connected": {
         "name": "블루투스 연결 유지"
+      }
+    },
+    "button": {
+      "check_update": {
+        "name": "업데이트 확인"
       }
     }
   },

@@ -24,11 +24,13 @@ MEMBERS = (
     ("media_player", ""),
     ("switch", "-keep-connected"),
     ("select", "-proxy"),
+    ("select", "-output-preference"),
     ("binary_sensor", "-bluetooth"),
     ("sensor", "-error"),
 )
 PROXY_MEMBERS = (
     ("update", ""),
+    ("button", "-check-update"),
     ("binary_sensor", "-status"),
     ("sensor", "-address"),
     ("sensor", "-adapter"),

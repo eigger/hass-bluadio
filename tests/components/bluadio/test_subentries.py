@@ -667,7 +667,9 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     members = er.async_entries_for_config_entry(entities, entry.entry_id)
     assert {x.domain for x in members} == {
         "binary_sensor",
+        "button",
         "media_player",
+        "select",
         "sensor",
         "switch",
         "update",
@@ -801,11 +803,13 @@ async def test_keep_connected_toggle_and_auto_sync(hass, old, monkeypatch):
     synced_rev = patches[-1]["name_revision"]
     assert entry.data["speakers"][SID]["revision"] == synced_rev
 
-    # Toggling keep_connected off in settings bumps revision and sends False.
+    # Toggling keep_connected off bumps revision and sends False.
     peer.state["speakers"][0]["keep_connected"] = True
     peer.state["speakers"][0]["name_revision"] = synced_rev
-    result = await edit(hass, entry, SID, keep_connected=False)
-    assert result["reason"] == "reconfigure_successful"
+    (switch,) = hass.states.async_all("switch")
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True
+    )
     assert entry.data["speakers"][SID]["keep_connected"] is False
     assert patches[-1]["keep_connected"] is False
     assert patches[-1]["name_revision"] == synced_rev + 1
@@ -885,10 +889,12 @@ async def test_keep_connected_skips_newer_remote_revision(hass, old, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "kind,field,choice,expected",
-    [(None, "bt_codec", "ldac", "sbc"), ("USB DAC", "wired_rate", "96000", "48000")],
+    "kind,label,choice,expected",
+    [(None, "ldac", "ldac", "sbc"), ("USB DAC", "96 kHz", "96000", "48000")],
 )
-async def test_output_preference_and_report(hass, old, kind, field, choice, expected):
+async def test_output_preference_and_report(hass, old, kind, label, choice, expected):
+    from .test_speaker_proxy import choose, output  # It imports this module.
+
     entry = old.entry
     if kind:
         hass.config_entries.async_update_entry(
@@ -908,8 +914,7 @@ async def test_output_preference_and_report(hass, old, kind, field, choice, expe
             )
     state.update(output_preferences=1, output_options=[choice])
     await entry.runtime_data.bridges[old.bid].async_refresh()
-    result = await edit(hass, entry, SID, **{field: choice})
-    assert result["reason"] == "reconfigure_successful"
+    await choose(hass, label, output)
     assert entry.data["speakers"][SID]["output_preference"] == choice
     entity = er.async_get(hass).async_get_entity_id(
         "sensor", "bluadio", SID + "-output-audio"
@@ -937,7 +942,7 @@ async def test_output_preference_and_report(hass, old, kind, field, choice, expe
     await entry.runtime_data.bridges[old.bid].async_refresh()
     assert hass.states.get(comparison).state == "match"
     assert hass.states.get(entity).attributes["comparison"] == "match"
-    await edit(hass, entry, SID, **{field: "auto"})
+    await choose(hass, "auto", output)
     await settled(hass, entry)
     attrs = hass.states.get(entity).attributes
     assert attrs["configured"] == "auto" and attrs["requested"] == choice
@@ -947,34 +952,6 @@ async def test_output_preference_and_report(hass, old, kind, field, choice, expe
     state.update(playback="idle")
     await entry.runtime_data.bridges[old.bid].async_refresh()
     assert hass.states.get(entity).state == "unknown"
-
-
-async def test_options_follow_route_and_keep_disconnected_setting(hass, old):
-    entry = old.entry
-    state = old.peer.state["speakers"][0]
-    state.update(
-        output_preferences=1,
-        output_options=["sbc", "48000", "48000/S24LE", "48000/S24_32LE", "unknown"],
-    )
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await settled(hass, entry)
-    from custom_components.bluadio.speaker_flow import SpeakerFlow
-
-    flow = SpeakerFlow()
-    flow.hass = hass
-    flow.sid = SID
-    context = SimpleNamespace(runtime=entry.runtime_data, sid=SID, text=flow.text)
-    speaker = entry.data["speakers"][SID]
-    assert list(SpeakerFlow.output_choices(context, speaker)) == ["auto", "sbc"]
-    assert list(
-        SpeakerFlow.output_choices(context, {**speaker, "output_type": "HDMI"})
-    ) == ["auto", "48000", "48000/S24LE", "48000/S24_32LE"]
-    await edit(hass, entry, SID, bt_codec="sbc")
-    state["output_options"] = []
-    await entry.runtime_data.bridges[old.bid].async_refresh()
-    assert list(SpeakerFlow.output_choices(context, speaker)) == ["auto"]
-    await edit(hass, entry, SID, name="New room")
-    assert entry.data["speakers"][SID]["output_preference"] == "sbc"
 
 
 def test_compare_pcm():

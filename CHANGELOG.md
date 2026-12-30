@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0 · 2026-12-31
+
+- Choose the Bluetooth codec or wired format with a select on the speaker's device page. Saved choices are kept. The list stays available after a speaker disconnects, until Home Assistant restarts or the integration reloads.
+- **Speaker settings** no longer repeats the codec, wired format and **Keep Bluetooth connected**. Use the entities under **Configuration**.
+- Add a **Check for updates** button to proxies with service 0.6.0 or later.
+- Show a proxy as up to date right after an update instead of **Unknown** until its first release check.
+- Show ongoing activity instead of a progress bar stuck at 95% while a proxy swaps versions and restarts.
+- Fix the missing icon of **Bluetooth delay reporting**.
+
+- Bluetooth 코덱과 유선 형식을 스피커 기기 페이지의 선택 엔티티로 바꿉니다. 저장한 값은 유지됩니다. 목록은 스피커 연결이 끊겨도 HA를 다시 시작하거나 통합을 다시 불러오기 전까지 남습니다.
+- **스피커 설정**에서 코덱, 유선 형식, **블루투스 연결 유지**를 뺐습니다. **구성**의 엔티티를 사용하세요.
+- 서비스 0.6.0 이상인 프록시에 **업데이트 확인** 버튼을 추가했습니다.
+- 프록시 업데이트 직후 첫 버전 확인 전까지 **알 수 없음**으로 표시되던 문제를 고쳤습니다. 바로 최신 버전으로 표시합니다.
+- 프록시가 버전을 교체하고 재시작하는 동안 95%에서 멈춰 보이던 진행률을 진행 중 표시로 바꿨습니다.
+- **Bluetooth 지연 보고 지원** 아이콘이 나오지 않던 문제를 고쳤습니다.
+
 ## 0.7.0 · 2026-12-31
 
 - Add USB DAC, AUX and HDMI speakers, per-speaker audio preferences and diagnostics comparing requested and actual output.

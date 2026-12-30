@@ -43,14 +43,14 @@ async def test_keep_connected_switch_on_speaker_and_sync(hass, old, monkeypatch)
     assert entry.data["speakers"][SID]["keep_connected"] is False
     assert patches and patches[-1]["keep_connected"] is False
 
-    # Turning on through speaker settings immediately updates the switch entity.
+    # Speaker settings no longer hold it, and saving them keeps the switch as it is.
     peer.state["speakers"][0]["keep_connected"] = False
     peer.state["speakers"][0]["name_revision"] = patches[-1]["name_revision"]
-    result = await edit(hass, entry, SID, keep_connected=True)
+    result = await edit(hass, entry, SID, name="New room")
     assert result["reason"] == "reconfigure_successful"
     await settled(hass, entry)
-    assert hass.states.get(switch.entity_id).state == "on"
-    assert patches[-1]["keep_connected"] is True
+    assert hass.states.get(switch.entity_id).state == "off"
+    assert patches[-1]["keep_connected"] is False
 
     # Turning off via switch and then back on via service call.
     await hass.services.async_call(

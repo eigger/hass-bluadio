@@ -11,6 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from custom_components.bluadio.api import BridgeError, Client
 
 from .peer import delete, edit, finish, search, settled
+from .test_speaker_proxy import choose, output
 
 
 @pytest.fixture
@@ -1238,10 +1239,10 @@ async def test_action_access_and_selectors(hass, rig, hass_read_only_user, hass_
 @pytest.mark.parametrize("supported", [True, False])
 async def test_preference_only_on_capable_proxy(hass, rig, supported):
     entry, calls, entity = rig
-    (sid,) = entry.data["speakers"]
     (bridge,) = entry.runtime_data.bridges.values()
     bridge.data["speakers"][0].update(output_preferences=1, output_options=["ldac"])
-    await edit(hass, entry, sid, bt_codec="ldac")
+    bridge.async_update_listeners()
+    await choose(hass, "ldac", output)
     await settled(hass, entry)
     (bridge,) = entry.runtime_data.bridges.values()
     bridge.data["speakers"][0]["output_preferences"] = int(supported)
