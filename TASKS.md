@@ -139,15 +139,15 @@ GitHub — hass-chirp·hass-catprinter 비교 후 PR 필수, 최신 main 기준 
 ### 인수인계
 
 - 단계와 목표 — H2~H4 모의 검증 보완과 독립 리뷰. PR #1 개발 브랜치에서 작업한다.
-- 기준 — f183f19(미push)와 미커밋 변경: custom_components/bluadio의 api, __init__, options, registry, sessions와 번역, tests, tools/test_live.py, 후원 링크(.github/FUNDING.yml, README). 서비스 3d8f784. 서비스 작업 폴더에는 별도 미커밋 변경이 있어 이 시험에 포함하지 않았다.
+- 기준 — 통합 5de14d1(PR #1에 push), 서비스 3d8f784. 서비스 작업 폴더에는 별도 미커밋 변경이 있어 이 시험에 포함하지 않았다. 커밋되면 연동 시험을 다시 실행한다.
 - 결정 — 페어링은 화면과 분리된 작업으로 실행하고 창을 닫을 때만 취소한다. HA 종료와 재로드는 취소로 보지 않고 저장한 job을 다음 로드에서 조회한다. 임대 해제가 확인된 뒤의 요청 404와 job unknown은 등록되지 않은 것으로 확정한다. 갱신이 끊긴 세션은 프록시 복귀 시 자동 해제하고, 결과가 불확실하지만 갱신 중인 재생은 사용자의 정지를 기다린다. 이전 runtime은 종료 후 저장할 수 없다.
-- 검사 — HA 2026.6.4 / 2026.10.4 단위 시험 각 88 passed. 두 버전과 2026.12.4에서 test_live, test_proxy 각 1 passed. ruff와 check_integration.py 통과. 이번 변경분의 원격 CI와 ZIP 설치 시험은 미실행.
+- 검사 — HA 2026.6.4 / 2026.10.4 단위 시험 각 88 passed. 두 버전과 2026.12.4에서 test_live, test_proxy 각 1 passed. ruff와 check_integration.py 통과. 5de14d1의 원격 [Tests](https://github.com/eigger/hass-bluadio/actions/runs/52652314658) · [Validate](https://github.com/eigger/hass-bluadio/actions/runs/52652314755) · [Standards](https://github.com/eigger/hass-bluadio/actions/runs/52652314320) 필수 검사 7개 성공. 같은 커밋의 개발 ZIP은 파일 15개가 소스와 일치하고, 세 버전에서 ZIP 설치 후 test_live, test_proxy 통과. 최종 후보 ZIP은 아니다.
 - 남은 위험 — 경로 제거와 재로드가 겹치면 HA에 경로가 남을 수 있으나 다시 제거하면 된다. 추가 경로 페어링이 미해결인 채 기존 경로의 재생이 끊기면 정지를 눌러야 한다. 서비스가 무선 작업을 격리한 동안에는 pending도 유지된다. 실제 TTS·출력 전환·장기 장애와 실기기 미검증.
-- 다음 한 가지 작업 — 변경분을 커밋·push하고 PR #1의 원격 CI를 확인한다. 실기기 시험 및 서비스 공개 설치 확인 전에는 H9를 진행하지 않는다.
+- 다음 한 가지 작업 — H2의 저장소 마이그레이션과 프록시 장애 격리 시험. 이어서 H4의 자동 경로 선택 기준을 구현한다. 실기기 시험 및 서비스 공개 설치 확인 전에는 H9를 진행하지 않는다.
 
 #### 독립 리뷰 기록 (GOV-05)
 
-단계 H2~H4 / 대상 6e363b7 이후 f183f19와 미커밋 변경 / 구현 및 수정 Claude Opus 5.6 / 소유권·수명주기 변경이라 독립 리뷰 / 검토자 구현에 참여하지 않은 별도 Claude 에이전트.
+단계 H2~H4 / 대상 6e363b7..5de14d1(리뷰 당시 5de14d1은 미커밋) / 구현 및 수정 Claude Opus 5.6 / 소유권·수명주기 변경이라 독립 리뷰 / 검토자 구현에 참여하지 않은 별도 Claude 에이전트.
 
 1. 1차 — 병합 보류. 중요 2(거절된 페어링의 영구 pending, 마지막 해제 중 취소 유실), 보통 5(로드 중 메뉴 경합, 이전 runtime의 기록, 해제 확인 지연, 긴 재로드, 재생 중 이름 변경 거부), 사소 1(메뉴 두 개의 경합). 8건 모두 수정.
 2. 2차 — 병합 보류. 6건 해결, 2건 부분 해결. A 서비스 재시작 뒤 unknown, B 취소 직후 재로드, C 오프라인 로드 후 남은 재생 소유권, E 잘못된 응답을 수정. D 경로 제거와 재로드의 겹침은 멱등해 유지.
