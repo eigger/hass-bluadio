@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 · 2026-12-30
+
+- Add per-speaker **Keep Bluetooth connected** (default on) both as a **Configuration** switch on each speaker's device page and in **Speaker settings**, synced automatically across both views. Single-proxy or pinned multi-proxy speakers stay connected while idle (requires Bluadio service 0.7.0 or newer; older services continue to work).
+- Force Bluetooth disconnect (`disconnect=true`) on speaker deletion and cancelled pairing recovery.
+- Remove the proxy **Automatic speaker scan** switch and clean up legacy `*-automatic-scan` switch entities on setup.
+
+- 스피커별 **블루투스 연결 유지**(기본 켜짐)를 스피커 기기 페이지의 **구성** 스위치와 **스피커 설정** 양쪽에 추가했으며 두 화면이 자동으로 동기화됩니다. 단일 프록시 또는 고정된 다중 프록시 스피커는 대기 중에도 연결을 유지합니다(Bluadio 서비스 0.7.0 이상 필요, 구버전 서비스도 계속 동작).
+- 스피커 삭제 및 페어링 취소 복구 시 `disconnect=true`로 강제 연결 해제합니다.
+- 프록시 **스피커 자동 검색** 스위치를 제거하고 설정 시 기존 `*-automatic-scan` 엔티티를 정리합니다.
+
 ## 0.4.1 · 2026-12-30
 
 - Show `idle` with `busy: true` instead of `unavailable` when another speaker is using the same proxy's Bluetooth adapter, and report a clear `adapter_busy` error on playback attempts without sending a lease request. Multi-proxy setups automatically route to a free proxy.
