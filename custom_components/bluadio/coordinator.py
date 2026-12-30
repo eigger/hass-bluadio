@@ -26,7 +26,8 @@ class Bridge(DataUpdateCoordinator):
             config_entry=entry,
             update_interval=timedelta(seconds=30),
         )
-        self.can_update = "update" in entry.data.get("scopes", {}).get(bridge_id, [])
+        self.enrolled_scopes = entry.data.get("scopes", {}).get(bridge_id, [])
+        self.can_update = "update" in self.enrolled_scopes
         self.observed_at = 0.0
         self.client = client
         self.bridge_id = bridge_id
@@ -36,6 +37,8 @@ class Bridge(DataUpdateCoordinator):
             started = self.hass.loop.time()
             state = await self.client.state(self.bridge_id)
             self.observed_at = started
+            # Services since 0.3.1 let every registered controller update them.
+            self.can_update = "update" in (state.get("scopes") or self.enrolled_scopes)
             if state.get("deployment") == "standalone" and "self_update" in state.get(
                 "capabilities", []
             ):
