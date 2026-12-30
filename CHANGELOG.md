@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3 · 2026-12-30
+
+- Speakers can now be chosen as the player on the **Media** page and browse Home Assistant's audio files and text-to-speech. Earlier versions did not appear there.
+- Choosing internet radio or another external source now says that it is not supported. Proxies only fetch media from Home Assistant.
+
 ## 0.1.2 · 2026-12-30
 
 - **Add speaker** on the integration page replaces the Configure menu. Guidance, scan, choice and pairing now happen in one dialog, on all proxies at once. If nothing is found, it says why and scans again.

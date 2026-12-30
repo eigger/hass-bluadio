@@ -89,6 +89,9 @@
     },
     "proxy_refused": {
       "message": "The proxy cannot remove this now. Wait until playback and updates have finished, then try again."
+    },
+    "external_media": {
+      "message": "Bluadio only plays media served by Home Assistant. Internet radio and other external sources are not supported."
     }
   },
   "config_subentries": {

@@ -89,6 +89,9 @@
     },
     "proxy_refused": {
       "message": "프록시가 지금은 제거할 수 없습니다. 재생과 업데이트가 끝난 뒤 다시 시도하세요."
+    },
+    "external_media": {
+      "message": "Bluadio는 Home Assistant가 제공하는 미디어만 재생합니다. 인터넷 라디오 같은 외부 음원은 지원하지 않습니다."
     }
   },
   "config_subentries": {
