@@ -7,7 +7,7 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 
 <!-- hass-standards:badges:start -->
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat)](#installation)
-[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.6.4-41BDF5?style=flat)](hacs.json)
+[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.7.0-41BDF5?style=flat)](hacs.json)
 [![Tests](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/eigger/hass-bluadio/actions/workflows/tests.yml)
 [![Validate](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/eigger/hass-bluadio/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/eigger/hass-bluadio?style=flat)](LICENSE)
@@ -17,9 +17,15 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 
 ## Installation
 
-**Development preview.** No release is available yet. The HACS link below is for a future Custom repository release.
+**Beta. Not yet tested on real hardware.** Playback through a physical Bluetooth speaker and Raspberry Pi hosts are unverified. The steps below work once 0.1.0b1 appears under [Releases](https://github.com/eigger/hass-bluadio/releases).
 
-For local testing, copy `custom_components/bluadio` to the Home Assistant config directory under `custom_components`, then restart. Configure an internal Home Assistant URL. Under Settings → Devices & services → Add integration, select Bluadio. Enter the bridge address, SHA-256 fingerprint from its local installer and one-time code. If enrollment fails, verify the fingerprint locally and run `bluadio enroll` on the host. Never share the code or your HA storage.
+1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host and keep the address, fingerprint and code it shows.
+2. Add this repository to HACS with the button below and open the download dialog. Expand **Need a different version?** and select `0.1.0b1`. Without a selection HACS installs unreleased code from `main`, because there is no stable release yet.
+3. Restart Home Assistant.
+
+To test local sources instead, copy `custom_components/bluadio` to the Home Assistant config directory under `custom_components`, then restart.
+
+Configure an internal Home Assistant URL. Under Settings → Devices & services → Add integration, select Bluadio. Enter the bridge address, SHA-256 fingerprint from its local installer and one-time code. If enrollment fails, verify the fingerprint locally and run `bluadio enroll` on the host. Never share the code or your HA storage.
 
 To remove, delete the integration entry. If offline, run `bluadio revoke` locally. Remove the integration files and restart. The SBC service remains installed.
 
@@ -30,7 +36,7 @@ To remove, delete the integration entry. If offline, run `bluadio revoke` locall
 
 ## Before pairing
 
-Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service build `0e08409`. Public installation and physical Bluetooth output remain unverified.
+Use Home Assistant 2026.7.0 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service 0.1.0b1. Public installation and physical Bluetooth output remain unverified.
 
 ## Register and manage speakers
 

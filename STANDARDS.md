@@ -13,9 +13,9 @@
 - 실제 기본 브랜치: main
 - 테스트 경로: tests/components/bluadio/
 - 변경 전 지원 최소 HA / 선언 근거: 신규 통합
-- 적용 후 지원 최소 HA: 2026.6.4 (hacs.json)
+- 적용 후 지원 최소 HA: 2026.7.0 (hacs.json)
 - current HA 테스트 환경: 2026.10.4 / Python 3.14.7 / 0.13.375, 최신 2026.12.4 별도 실연동
-- 최소 HA 검증 환경: 2026.6.4 / Python 3.14.7 / 0.13.340
+- 최소 HA 검증 환경: 2026.7.0 / Python 3.14.7 / 0.13.344
 - 최소 package 검증: N/A · 외부 런타임 requirements 없음
 - imagespec DOC-08 해당 여부 / 예제 계약 검증: N/A · imagespec 미사용
 - imagespec 공용 Tests/updater standards-ref: N/A
