@@ -11,7 +11,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def add(sid):
         speaker = entry.data["speakers"].get(sid)
-        if not speaker or speaker.get("deleting") or not (sub := group(entry, SPEAKER)):
+        if (
+            not speaker
+            or speaker.get("output_type")
+            or speaker.get("deleting")
+            or not (sub := group(entry, SPEAKER))
+        ):
             return
         async_add_entities(
             [KeepConnected(sessions, sid)],

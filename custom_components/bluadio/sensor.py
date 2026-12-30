@@ -95,7 +95,11 @@ class Adapter(ProxySensor):
     @property
     def native_value(self):
         """One usable adapter is enough to play."""
-        states = {adapter_state(a) for a in self.bridge.data["adapters"]}
+        states = {
+            adapter_state(a)
+            for a in self.bridge.data["adapters"]
+            if not a.get("output_type")
+        }
         return next((s for s in self._attr_options if s in states), "unavailable")
 
     @property
@@ -110,6 +114,7 @@ class Adapter(ProxySensor):
                     "state": adapter_state(a),
                 }
                 for a in self.bridge.data["adapters"]
+                if not a.get("output_type")
             ]
         }
 
