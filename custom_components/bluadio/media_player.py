@@ -234,7 +234,8 @@ class Player(MediaPlayerEntity):
                     s["route_id"] == route
                     and s["speaker_id"] == self.unique_id
                     and s["device_key"] == self.key
-                    and s["bond_state"] == "paired"
+                    and s["bond_state"]
+                    == ("local" if self.speaker.get("output_type") else "paired")
                     and any(
                         a.get("powered", a.get("available", False))
                         and a.get("available", True)

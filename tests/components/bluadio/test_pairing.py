@@ -485,3 +485,25 @@ async def test_stale_sync_never_overwrites_new_edit(hass, rig):
     # The next refresh may already have delivered the newer name.
     saved = entry.data["speakers"][sid]
     assert dict(saved, rename_pending=newer["rename_pending"]) == newer
+
+
+@pytest.mark.parametrize("kind", ["USB DAC", "AUX", "HDMI"])
+async def test_local_output(hass, rig, kind):
+    entry, peer = rig
+    peer.candidate.update(capability="local_output", output_type=kind)
+    peer.template.update(bond_state="local", output_type=kind, keep_connected=False)
+    result = await finish(hass, *await approve(hass, entry, peer))
+    assert result["reason"] == "added"
+    (speaker,) = entry.data["speakers"].values()
+    assert speaker["output_type"] == kind
+    assert not speaker["keep_connected"]
+    assert not hass.states.async_entity_ids("switch")
+    (player,) = hass.states.async_entity_ids("media_player")
+    assert hass.states.get(player).state != "unavailable"
+    adapters = peer.state["adapters"]
+    peer.state["adapters"] = []
+    await next(iter(entry.runtime_data.bridges.values())).async_refresh()
+    assert hass.states.get(player).state == "unavailable"
+    peer.state["adapters"] = adapters
+    await next(iter(entry.runtime_data.bridges.values())).async_refresh()
+    assert hass.states.get(player).state != "unavailable"

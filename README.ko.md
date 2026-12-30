@@ -15,10 +15,10 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
-Home Assistant의 음악과 음성 안내를 블루투스 스피커로 재생합니다. 필요한 것은 다음과 같습니다.
+Home Assistant의 음악과 음성 안내를 블루투스 스피커 또는 유선 출력으로 재생합니다. 필요한 것은 다음과 같습니다.
 
 - **Home Assistant:** 2026.8.0 이상. 프록시에서 접근할 수 있는 내부 URL을 설정합니다.
-- **프록시:** Classic Bluetooth A2DP 어댑터가 있고 [Bluadio 서비스](https://github.com/eigger/bluadio/blob/main/README.ko.md)를 실행하는 별도 호스트. BLE 프록시는 스피커 음성을 전송할 수 없습니다.
+- **프록시:** 유선 출력 또는 Classic Bluetooth A2DP 어댑터가 있고 [Bluadio 서비스](https://github.com/eigger/bluadio/blob/main/README.ko.md)를 실행하는 별도 호스트. BLE 프록시는 스피커 음성을 전송할 수 없습니다.
 
 MQTT, ESPHome, Music Assistant는 필요 없습니다.
 
@@ -54,6 +54,12 @@ MQTT, ESPHome, Music Assistant는 필요 없습니다.
 4. 이 프록시에 다시 연결할 스피커는 페어링 모드로 두고 **스피커 추가**에서 선택합니다. 기존 스피커가 목록에 있으면 **이 프록시로도 연결**을 선택합니다.
 
 ## 스피커 추가
+
+**유선 출력**은 서비스와 통합을 모두 지원 버전으로 업데이트한 뒤 Bluadio → **스피커 추가**에서 USB DAC, AUX 또는 HDMI를 선택하고 **생성**을 누르세요. 출력마다 독립적인 미디어 플레이어가 생깁니다. 스피커 등록을 삭제해도 호스트 오디오 설정은 유지됩니다.
+
+프록시에서 서비스 사용자로 `wpctl status`를 실행해 Audio → Sinks에 원하는 출력이 있는지 확인하세요. PipeWire가 별도 출력으로 제공하는 활성 프로필만 표시됩니다. 같은 출력의 여러 잭은 구분하지 못하며 AUX 케이블을 빼도 출력이 남을 수 있습니다. USB DAC는 같은 포트에 다시 꽂으면 출력 식별자가 유지되는 한 기존 플레이어가 복구됩니다. 재생은 직접 다시 시작하세요. 유선 출력은 모의 환경에서 검증했습니다.
+
+**Bluetooth 스피커**
 
 1. 스피커를 **페어링 모드**로 두고 휴대폰이나 TV와의 연결을 끊습니다.
 2. Bluadio 통합 화면에서 **스피커 추가**를 선택합니다. 응답하는 모든 프록시가 최대 30초 동안 검색하며 발견한 스피커와 프록시에 이미 페어링된 스피커(**이미 페어링됨**)가 목록에 나옵니다. 목록이 보이지 않으면 페이지를 새로고침하거나 앱을 다시 실행합니다.

@@ -90,7 +90,11 @@ class Sessions:
                 continue
             for c in b.data["candidates"]:
                 if (
-                    c["capability"] not in ("a2dp_sink", "unknown")
+                    c["capability"] not in ("a2dp_sink", "unknown", "local_output")
+                    or (
+                        c["capability"] == "local_output"
+                        and c.get("output_type") not in ("USB DAC", "AUX", "HDMI")
+                    )
                     or b.observed_at + c["expires_in_s"] <= now
                 ):
                     continue
@@ -293,7 +297,12 @@ class Sessions:
                     "device_key": key,
                     "revision": 1,
                     "routes": {},
-                    "keep_connected": True,
+                    "keep_connected": not pending.get("output_type"),
+                    **(
+                        {"output_type": pending["output_type"]}
+                        if pending.get("output_type")
+                        else {}
+                    ),
                 },
             )
             if (

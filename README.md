@@ -15,10 +15,10 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
-Play Home Assistant music and speech on Bluetooth speakers. You need:
+Play Home Assistant music and speech on Bluetooth speakers or wired outputs. You need:
 
 - **Home Assistant:** 2026.8.0 or later, with an internal URL the proxy can reach.
-- **Proxy:** a separate host running the [Bluadio service](https://github.com/eigger/bluadio) with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio.
+- **Proxy:** a separate host running the [Bluadio service](https://github.com/eigger/bluadio) with a wired output or a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio.
 
 MQTT, ESPHome and Music Assistant are not needed.
 
@@ -52,6 +52,12 @@ To add more proxies, use their discovery cards or **Add proxy** on the Bluadio i
 4. To reconnect a speaker through this proxy, put it in pairing mode and select **Add speaker**. For an existing speaker, choose the option to connect it through this proxy too.
 
 ## Add a speaker
+
+**Wired outputs** require support in both the service and integration. In Bluadio → **Add speaker**, select a USB DAC, AUX or HDMI output and choose **Create**. Each output gets its own media player. Removing a registration leaves host audio settings intact.
+
+Run `wpctl status` as the service user on the proxy and check Audio → Sinks. Only active profiles with distinct PipeWire outputs appear. Jacks sharing an output cannot be selected separately, and unplugging an AUX cable may leave the output visible. Reconnect a USB DAC to the same port to restore the existing player if the output identity is unchanged. Restart playback manually. Wired outputs have been tested with simulated devices.
+
+**Bluetooth speakers**
 
 1. Put the speaker in **pairing mode** and disconnect it from your phone or TV.
 2. On the Bluadio integration page, select **Add speaker**. All responding proxies scan for up to 30 seconds and list speakers as they are found, including speakers already paired on a proxy (**already paired**). If the list is missing, reload the page or restart the app.

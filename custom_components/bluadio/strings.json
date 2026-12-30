@@ -126,7 +126,7 @@
       "step": {
         "user": {
           "title": "Add speaker",
-          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first. Speakers appear below as they are found, along with speakers already paired on the proxy. Choose one and select **Create** to pair and verify audio connection, also while the scan is running. If no list appears, reload the page or restart the app.",
+          "description": "Select a USB DAC, AUX or HDMI output on the proxy and choose **Create**. For Bluetooth, disconnect the speaker from other devices and put it in **pairing mode**. Choose **Create** to pair and check the connection. If no list appears, reload the page or restart the app.",
           "data": {
             "candidate": "Speaker"
           },
@@ -156,7 +156,7 @@
         }
       },
       "progress": {
-        "pair": "Pairing and checking audio connection. Close this window to cancel."
+        "pair": "Registering the audio output. Close this window to cancel."
       },
       "error": {
         "nothing_found": "No new speaker found. Check that it is in pairing mode, near the proxy and disconnected from other devices, then try again. Speakers that are already added are not listed.",

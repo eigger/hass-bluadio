@@ -295,3 +295,8 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 - 확장 경로에서 `play_url`은 선택 인자 `hold_at_end`(기본 false)와 `sound_mode`(기본 Flat)를 받는다. `completed_request_id`는 볼륨 등 후속 명령과 무관하게 정상 종료한 play_url의 request_id다. 안내 단독 재생은 종료 대기를 요청하지 않는다.
 - M3의 `announce(url)`은 원곡의 일시정지 여부를 보존하고 기존 주소 정책과 출력 검사를 적용한다. 안내 제한은 120초다. 볼륨·음소거·일시정지·재개는 대기 중인 안내도 중단한다. 정지나 교체로 취소된 안내는 원곡을 재개하지 않는다.
 - M5의 `sound_mode(sound_mode)`는 Flat, Voice, Bass만 받는다. 각각 필터 해제, 음성 대역 제한, 고음 감쇠다. 임의 필터 문자열은 허용하지 않는다.
+
+## USB DAC, AUX, HDMI 출력
+
+API v1의 스캔과 명시적 등록 절차를 공유한다. PipeWire의 ALSA 하드웨어 출력 하나를 capacity 1인 transport=local 경로로 표시한다. 후보는 capability=local_output, 등록 후 bond_state=local이며 output_type은 USB DAC, AUX, HDMI 중 하나다. 프록시 ID와 출력 식별자를 함께 사용해 다른 방의 동일 모델을 분리한다. Bluetooth 페어링, 연결 유지와 OS 기본 출력 변경은 수행하지 않는다.
+HA는 등록 중에도 출력 종류를 저장해 재시작 후 복구한다. Bluetooth 연결 센서와 연결 유지 스위치를 생성하지 않는다. 경로가 다시 나타나면 기존 엔티티를 사용한다.
