@@ -70,7 +70,14 @@ class Sessions:
     async def recover_pair(self, key):
         """Resolve only the previously authorized job. Never reissue it."""
         pending = self.data["pending"][key]
-        if key in self.owners:
+        if owner := self.owners.get(key):
+            if (
+                owner["purpose"] != "pair"
+                or owner["bridge_id"] != pending["bridge_id"]
+                or owner["speaker_id"] != pending["speaker_id"]
+                or owner["lease_id"] != pending.get("lease_id")
+            ):
+                raise BridgeError("Finish the other session before recovering pairing.")
             await self.release(key)
         sid = pending["speaker_id"]
         bid = pending["bridge_id"]
@@ -219,6 +226,8 @@ class Sessions:
         }
         if route:
             owner["route_id"] = route
+        else:
+            self.data["pending"][key]["lease_id"] = owner["lease_id"]
         self.owners[key] = owner
         self.uncertain.add(key)
         await self.save()

@@ -1,21 +1,21 @@
 {
   "domain": "bluadio",
   "name": "Bluadio",
-  "version": "0.1.0",
-  "documentation": "https://github.com/eigger/hass-bluadio",
-  "issue_tracker": "https://github.com/eigger/hass-bluadio/issues",
-  "codeowners": [
-    "@eigger"
-  ],
-  "requirements": [],
-  "dependencies": [],
   "after_dependencies": [],
-  "config_flow": true,
   "categories": [
     "media_entertainment.speakers_audio"
   ],
+  "codeowners": [
+    "@eigger"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/eigger/hass-bluadio",
   "integration_type": "hub",
   "iot_class": "local_push",
+  "issue_tracker": "https://github.com/eigger/hass-bluadio/issues",
+  "requirements": [],
+  "version": "0.1.0",
   "zeroconf": [
     "_bluadio._tcp.local."
   ]

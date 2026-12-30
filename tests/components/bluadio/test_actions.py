@@ -188,19 +188,17 @@ async def test_stale_approval(hass, rig):
     flow = Options()
     flow.prior = {}
     calls.clear()
-    with patch.object(
-        Options, "config_entry", new_callable=PropertyMock, return_value=entry
+    with (
+        patch.object(
+            Options, "config_entry", new_callable=PropertyMock, return_value=entry
+        ),
+        pytest.raises(BridgeError, match="Registration changed"),
     ):
-        with pytest.raises(BridgeError, match="Registration changed"):
-            await flow.pair(
-                "other",
-                {
-                    "device_key": next(iter(entry.data["speakers"].values()))[
-                        "device_key"
-                    ]
-                },
-                "Room",
-            )
+        await flow.pair(
+            "other",
+            {"device_key": next(iter(entry.data["speakers"].values()))["device_key"]},
+            "Room",
+        )
     assert not calls
 
 
@@ -219,3 +217,18 @@ async def test_lost_update_receipt(hass, rig, monkeypatch):
             await service.async_install(None, False)
     assert [c.args[0] for c in request.await_args_list] == ["POST", "GET"]
     assert request.await_args_list[-1].args[1] == "requests/" + rt.updates[b.bridge_id]
+
+
+async def test_pair_recovery_never_stops_playback(hass, rig):
+    entry, calls, _ = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, route = next(iter(speaker["routes"].items()))
+    key = speaker["device_key"]
+    await rt.acquire(key, sid, bid, "adapter-demo", route)
+    rt.data["pending"][key] = {"bridge_id": bid, "speaker_id": sid, "lease_id": "old"}
+    calls.clear()
+    with pytest.raises(BridgeError):
+        await rt.recover_pair(key)
+    assert not calls and rt.owners[key]["purpose"] == "playback"
+    await rt.release(key)
