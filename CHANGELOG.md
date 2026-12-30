@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 · 2026-12-31
+
+- Show a speaker as connected through its proxy on the device page when only one proxy can play it. Speakers on two or more proxies get a **Proxy** select under **Configuration** to choose Automatic or one proxy. It matches Speaker settings and cannot be changed during playback or pairing.
+- Add diagnostic sensors. Speakers: **Bluetooth connection** (the `proxy` attribute names the proxy) and **Last error**. Proxies: **Status**, **Address**, **Bluetooth adapter** and **Speaker in use**. With service 0.7.0 or older, a speaker switched off while idle may still appear connected; update the service to 0.7.1.
+- Add icons, including clearer ones for **Keep Bluetooth connected**.
+
+- 재생할 수 있는 프록시가 하나인 스피커는 기기 페이지에 그 프록시를 통해 연결된 것으로 표시합니다. 프록시가 둘 이상이면 **구성**의 **프록시**에서 자동이나 특정 프록시를 고를 수 있습니다. 스피커 설정과 같은 값이며 재생·페어링 중에는 바꿀 수 없습니다.
+- 진단 센서를 추가했습니다. 스피커는 **블루투스 연결**(연결된 프록시는 `proxy` 속성)과 **마지막 오류**, 프록시는 **동작 상태**, **주소**, **블루투스 어댑터**, **사용 중인 스피커**입니다. 서비스 0.7.0 이하에서는 대기 중에 끈 스피커가 연결된 것으로 남을 수 있으니 0.7.1로 업데이트하세요.
+- **블루투스 연결 유지**를 포함해 상태에 맞는 아이콘을 추가했습니다.
+
 ## 0.5.0 · 2026-12-30
 
 - Add per-speaker **Keep Bluetooth connected** (default on) both as a **Configuration** switch on each speaker's device page and in **Speaker settings**, synced automatically across both views. Single-proxy or pinned multi-proxy speakers stay connected while idle (requires Bluadio service 0.7.0 or newer; older services continue to work).
