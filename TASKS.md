@@ -325,5 +325,5 @@ M1–M5 검증 기록
 - [x] HA 재시작 보강: `Sessions.cleanup(..., wait=False)` 및 `close()`에서 `wait=True`로 호출해 정상 종료·재로드 시 느린 Bluetooth 연결 해제를 제한 시간(`confirm_timeout=10`, `close_timeout=15`) 안에서 확인한다.
 - [x] 서비스 재시작 보강: `Player._reconcile_ended()`를 추출해 `control()`뿐 아니라 `async_select_sound_mode()`와 사용자 `_advance()`에서도 종료된 임대를 먼저 대조하고, `Client.events()` WebSocket 핸드셰이크에 10초 타임아웃(`ws_connect_timeout = 10`)을 둔다.
 - [x] Linux Docker(`python:3.14-slim`, HA 2026.10.4)에서 `uv pip check`, `pytest -q tests/components/bluadio` **302개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 및 `ko.json` 키 일치 통과.
-- [ ] PR CI 및 별도 검토자의 독립 리뷰 결과를 확인한다.
+- [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다(`cm.__aexit__` 예외 정보 전달, `watch()`의 `break` 시 `aclose()`, 추가 엣지 테스트는 비차단 메모로 유지).
 - [ ] 실기기에서 어댑터 점유 중 다른 스피커 상태 표시, HA·서비스 재시작 후 복구를 확인한다.
