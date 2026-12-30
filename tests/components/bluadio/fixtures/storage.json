@@ -1,0 +1,96 @@
+{
+  "first": {
+    "generations": {
+      "1111111111111111111111111111111111111111111111111111111111111111": 7,
+      "9999999999999999999999999999999999999999999999999999999999999999": 1
+    },
+    "owners": {
+      "1111111111111111111111111111111111111111111111111111111111111111": {
+        "controller_id": "controller",
+        "bridge_id": "bridge-1",
+        "adapter_id": "adapter-demo",
+        "device_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "speaker_id": "speaker-1",
+        "generation": 7,
+        "lease_id": "old-lease",
+        "request_id": "old-request",
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "9999999999999999999999999999999999999999999999999999999999999999": {
+        "controller_id": "controller",
+        "bridge_id": "bridge-1",
+        "adapter_id": "adapter-demo",
+        "device_key": "9999999999999999999999999999999999999999999999999999999999999999",
+        "speaker_id": "new",
+        "generation": 1,
+        "lease_id": "pair-lease",
+        "request_id": "pair-request",
+        "purpose": "pair"
+      }
+    },
+    "pending": {
+      "9999999999999999999999999999999999999999999999999999999999999999": {
+        "speaker_id": "new",
+        "bridge_id": "bridge-1",
+        "name": "New",
+        "request_id": "pair-job"
+      }
+    }
+  },
+  "f183f19": {
+    "generations": {
+      "1111111111111111111111111111111111111111111111111111111111111111": 7,
+      "9999999999999999999999999999999999999999999999999999999999999999": 1
+    },
+    "owners": {
+      "1111111111111111111111111111111111111111111111111111111111111111": {
+        "controller_id": "controller",
+        "bridge_id": "bridge-1",
+        "adapter_id": "adapter-demo",
+        "device_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "speaker_id": "speaker-1",
+        "generation": 7,
+        "lease_id": "old-lease",
+        "request_id": "old-request",
+        "purpose": "playback",
+        "route_id": "00000000-0000-4000-8000-000000000004",
+        "accepted": true,
+        "command_seq": 2,
+        "command_id": "c"
+      },
+      "9999999999999999999999999999999999999999999999999999999999999999": {
+        "controller_id": "controller",
+        "bridge_id": "bridge-1",
+        "adapter_id": "adapter-demo",
+        "device_key": "9999999999999999999999999999999999999999999999999999999999999999",
+        "speaker_id": "new",
+        "generation": 1,
+        "lease_id": "pair-lease",
+        "request_id": "pair-request",
+        "purpose": "pair",
+        "accepted": false
+      }
+    },
+    "pending": {
+      "9999999999999999999999999999999999999999999999999999999999999999": {
+        "speaker_id": "new",
+        "bridge_id": "bridge-1",
+        "name": "New",
+        "request_id": "pair-job",
+        "lease_id": "pair-lease",
+        "submitted": false
+      }
+    },
+    "ignored": {
+      "8888888888888888888888888888888888888888888888888888888888888888": "Neighbour"
+    },
+    "levels": {
+      "speaker-2": [
+        0.4,
+        true
+      ]
+    },
+    "updates": {}
+  }
+}

@@ -1,0 +1,173 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "프록시 등록",
+        "description": "설치 화면의 주소와 SHA-256 지문, 일회용 코드를 입력하세요.",
+        "data": {
+          "address": "주소",
+          "fingerprint": "인증서 지문",
+          "code": "일회용 코드"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "주소와 지문을 확인하고 새 코드를 발급하세요.",
+      "invalid": "입력값과 HA URL을 확인하세요."
+    },
+    "abort": {
+      "already_configured": "이미 등록했습니다.",
+      "added": "프록시를 추가했습니다.",
+      "unsupported": "지원하지 않는 API입니다."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "menu_options": {
+          "scan": "즉시 검색",
+          "discovery": "자동 검색",
+          "approve": "페어링 승인",
+          "manage": "스피커 관리",
+          "proxy": "프록시 재인증 또는 제거",
+          "ignore": "모든 프록시에서 무시",
+          "restore": "무시한 스피커 다시 표시",
+          "cancel": "페어링 취소",
+          "remove_route": "경로 하나 제거",
+          "switch": "출력 전환"
+        }
+      },
+      "scan": {
+        "title": "즉시 검색",
+        "data": {
+          "bridge": "프록시"
+        }
+      },
+      "discovery": {
+        "title": "자동 검색",
+        "data": {
+          "bridge": "프록시",
+          "enabled": "사용"
+        }
+      },
+      "approve": {
+        "title": "페어링 승인",
+        "data": {
+          "candidate": "스피커 및 경로",
+          "name": "스피커 이름"
+        }
+      },
+      "manage": {
+        "title": "스피커 관리",
+        "data": {
+          "speaker": "스피커"
+        }
+      },
+      "edit": {
+        "title": "스피커 관리",
+        "data": {
+          "name": "스피커 이름",
+          "preferred": "자동 모드 선호 프록시 (auto는 선호 없음)",
+          "proxy": "프록시",
+          "remove": "스피커와 모든 경로 제거"
+        }
+      },
+      "proxy": {
+        "title": "프록시 재인증 또는 제거",
+        "data": {
+          "bridge": "프록시",
+          "remove": "재인증 대신 제거"
+        }
+      },
+      "ignore": {
+        "title": "모든 프록시에서 무시",
+        "data": {
+          "speaker": "스피커 및 경로"
+        }
+      },
+      "restore": {
+        "title": "무시한 스피커 다시 표시",
+        "data": {
+          "speaker": "스피커 및 경로"
+        }
+      },
+      "cancel": {
+        "title": "페어링 취소",
+        "data": {
+          "job": "스피커 및 경로"
+        }
+      },
+      "remove_route": {
+        "title": "경로 하나 제거",
+        "data": {
+          "route": "스피커 및 경로"
+        }
+      },
+      "switch": {
+        "title": "출력 전환",
+        "description": "현재 재생을 중지하고 같은 어댑터의 다른 스피커를 연결합니다. 미디어는 직접 다시 선택하세요.",
+        "data": {
+          "target": "기존 출력 → 새 출력"
+        }
+      }
+    },
+    "abort": {
+      "failed": "프록시와 페어링 상태를 확인하세요.",
+      "expired": "유효한 후보가 없습니다. 다시 검색하세요.",
+      "scanning": "검색을 시작했습니다. 페어링 승인을 다시 여세요.",
+      "busy": "재생을 중지하고 대기 작업을 확인하세요. 고정 경로를 지우려면 자동으로 바꾸세요.",
+      "reauth": "기기 및 서비스에서 재인증 카드를 여세요.",
+      "in_use": "먼저 경로를 제거하세요. 마지막 프록시는 통합을 삭제하세요.",
+      "deferred": "변경을 저장했습니다. 나머지 경로에는 프록시가 응답하고 재생이 끝나면 적용합니다.",
+      "confirming": "페어링은 끝났지만 프록시가 결과를 확인해 주지 않았습니다. 프록시가 응답하면 자동으로 정리합니다. 다시 시도하기 전에 스피커 목록을 확인하세요.",
+      "not_loaded": "Bluadio를 불러오는 중입니다. 잠시 후 메뉴를 다시 여세요."
+    },
+    "progress": {
+      "pair": "페어링 중입니다. 취소하려면 이 창을 닫으세요."
+    }
+  },
+  "exceptions": {
+    "update_blocked": {
+      "message": "재생을 중지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
+    },
+    "update_review": {
+      "message": "업데이트를 다시 보내지 않았습니다. 프록시에서 이전 요청 결과와 설치 버전을 확인하세요."
+    },
+    "media_url": {
+      "message": "HTTP 또는 HTTPS 미디어 URL을 사용하세요."
+    },
+    "route": {
+      "message": "스피커 전원과 선택한 프록시의 연결 상태를 확인하세요."
+    },
+    "resume": {
+      "message": "재생할 미디어를 먼저 선택하세요."
+    },
+    "stop_first": {
+      "message": "먼저 이전 재생을 중지하세요."
+    },
+    "lease": {
+      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 정지를 누르세요."
+    },
+    "restore": {
+      "message": "이전 프록시를 다시 연결한 후 정지를 누르세요."
+    },
+    "switch_timeout": {
+      "message": "기존 출력이 중지됐는지 확인한 후 전환하세요."
+    },
+    "termination": {
+      "message": "출력 종료를 확인하지 못했습니다. 이전 프록시를 다시 연결하세요."
+    },
+    "unknown_command": {
+      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 정지를 누르세요."
+    },
+    "connection": {
+      "message": "프록시 연결과 인증서 지문을 확인하세요."
+    },
+    "records_lost": {
+      "message": "세션 기록이 유실됐습니다. 이 스피커에 등록된 모든 프록시를 다시 연결한 후 시도하세요."
+    },
+    "newer_records": {
+      "message": "더 새로운 Bluadio에서 저장한 기록입니다. Bluadio를 업데이트하거나 호환되는 백업을 복원하세요."
+    }
+  }
+}

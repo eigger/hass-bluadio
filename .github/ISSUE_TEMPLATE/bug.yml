@@ -1,0 +1,16 @@
+name: Bug report / 오류 신고
+description: Report unexpected behavior with redacted details / 민감한 정보는 지워 주세요
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: HA, integration and service versions / 버전
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected and actual behavior / 재현 과정 및 기대·실제 결과
+      description: Omit tokens, addresses, device IDs and media URLs. 보안 문제는 비공개로 신고하세요.
+    validations:
+      required: true

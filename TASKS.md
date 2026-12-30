@@ -55,57 +55,122 @@
 
 ## H0. 저장소와 기준 확정
 
-- [ ] 사용자 변경과 기존 Git 이력을 확인한다. 신규라면 문서 3개와 최소 제외 규칙으로 첫 로컬 커밋을 만든다. 최초 push 전에 eigger/hass-bluadio 원격을 확인해 연결하고 push 후 기본 브랜치를 확인한다.
-- [ ] eigger/hass-repo-standards의 AGENTS.md, README, docs/adoption.md, docs/checklist.md와 templates/integration/USAGE.md를 읽는다. DESIGN 기준 v1.4.0의 resolved SHA를 검증하고 최신 기준과 차이를 확인한다. 대상 저장소의 공통 지침은 유지한다.
-- [ ] 도메인, 실제 URL, 권한, 라이선스, 버전 하한 검증 계획과 ZIP 첨부 가능 여부를 확인한다. 미확인 값은 임의 입력하지 않는다.
+- [x] 사용자 변경과 기존 Git 이력을 확인한다. 신규라면 문서 3개와 최소 제외 규칙으로 첫 로컬 커밋을 만든다. 최초 push 전에 eigger/hass-bluadio 원격을 확인해 연결하고 push 후 기본 브랜치를 확인한다.
+- [x] eigger/hass-repo-standards의 AGENTS.md, README, docs/adoption.md, docs/checklist.md와 templates/integration/USAGE.md를 읽는다. DESIGN 기준 v1.4.0의 resolved SHA를 검증하고 최신 기준과 차이를 확인한다. 대상 저장소의 공통 지침은 유지한다.
+- [x] 도메인, 실제 URL, 권한, 라이선스, 버전 하한 검증 계획과 ZIP 첨부 가능 여부를 확인한다. 미확인 값은 임의 입력하지 않는다.
+
+근거 — Git 이력 없는 문서 3개에서 890fc90 생성 후 사용자 승인으로 공개 origin 생성 및 main push. gh repo view로 eigger/hass-bluadio, ADMIN, main 확인. MIT 승인. immutable-releases API enabled=false로 첨부 가능 설정 확인, 실제 첨부는 H9. 중앙 5개 문서 및 chirp·catprinter 구조 참조. git ls-remote HEAD, v1.4.0 및 로컬 HEAD 모두 fea0ccb1a8457672a21750ed84c27fb1875742f5. manage_integration.py verify-release 성공.
 
 ## H1. HA 구조와 표준 채택 준비
 
-- [ ] custom_components/bluadio와 tests/components/bluadio를 구성한다. manifest, const, config_flow, api, coordinator, 플랫폼과 번역을 역할별로 배치한다. SBC 전용 라이브러리를 HA에 설치하지 않는다.
-- [ ] 중앙 도구의 변경 계획을 검토하고 공통 템플릿을 적용한다. .hass-standards.json, STANDARDS.md, ADOPTION_CHECKLIST.md에 기준, 근거, 미확인 항목을 기록한다. 필수 검증은 실제 완료 전 TODO로 유지한다.
-- [ ] HA와 pytest-homeassistant-custom-component의 호환 조합에서 최소 로딩 테스트를 작성한다. 런타임 요구사항과 테스트 환경을 분리한다.
+- [x] custom_components/bluadio와 tests/components/bluadio를 구성한다. manifest, const, config_flow, api, coordinator, 플랫폼과 번역을 역할별로 배치한다. SBC 전용 라이브러리를 HA에 설치하지 않는다.
+- [x] 중앙 도구의 변경 계획을 검토하고 공통 템플릿을 적용한다. .hass-standards.json, STANDARDS.md, ADOPTION_CHECKLIST.md에 기준, 근거, 미확인 항목을 기록한다. 필수 검증은 실제 완료 전 TODO로 유지한다.
+- [x] HA와 pytest-homeassistant-custom-component의 호환 조합에서 최소 로딩 테스트를 작성한다. 런타임 요구사항과 테스트 환경을 분리한다.
+
+근거 — 중앙 plan 검토 후 adopt apply, MIT 확인 후 README 재생성. WSL CPython 3.14.7에서 pytest 플러그인 0.13.340 / 0.13.375, HA 2026.6.4 / 2026.10.4 각각 python -m pytest 5 passed. habluetooth 최신 의존성의 recover_adapter 누락으로 초기 실패 후 HA constraints의 6.8.1 / 7.1.2로 고정. uv pip check 양쪽 성공. 최신 HA 2026.12.4와 플러그인 지원 상한은 다르며 별도 검증 필요. HA fixture와 모의 API 사용. 실제 서비스·장치 미검증.
 
 ## H2. API와 프록시 수명주기
 
-- [ ] S1 계약 fixture를 고정한다. 22개 HTTP 메서드·경로 조합, WebSocket 이벤트, 오류 매핑, 누락된 seq와 epoch 변경, 요청 조회, 재연결을 시험한다. CI가 상대 저장소의 변하는 기본 브랜치에 의존하지 않도록 한다.
-- [ ] Zeroconf와 수동 등록, 일회용 코드·지문 확인, 프록시 추가·제거·재인증을 구현한다. 동시 발견 시에도 entry 한 개와 bridge_id별 장치 한 개만 생성한다.
-- [ ] entry.runtime_data, 저장소 마이그레이션, unload/reload와 구독 취소를 구현한다. 한 프록시 장애가 다른 플레이어를 중단시키지 않아야 한다.
+- [x] S1 계약 fixture를 고정한다. 22개 HTTP 메서드·경로 조합, WebSocket 이벤트, 오류 매핑, 누락된 seq와 epoch 변경, 요청 조회, 재연결을 시험한다. CI가 상대 저장소의 변하는 기본 브랜치에 의존하지 않도록 한다.
+- [x] Zeroconf와 수동 등록, 일회용 코드·지문 확인, 프록시 추가·제거·재인증을 구현한다. 동시 발견 시에도 entry 한 개와 bridge_id별 장치 한 개만 생성한다.
+- [x] entry.runtime_data, 저장소 마이그레이션, unload/reload와 구독 취소를 구현한다. 한 프록시 장애가 다른 플레이어를 중단시키지 않아야 한다.
+
+진행 근거 — 서비스 248ed61의 예시를 8da100ea29ed50ea93f7d9db4b63f289f20d2d1e로 갱신했다. c13915d 재대조 시 fixture blob 6b151dca868c911d4a20bd72b62e1f40385dba4a 일치. 22개 조합의 전송 계층 모의 시험과 오류·snapshot·gap 시험을 분리했다. 실제 서비스 8da100e에는 enroll, state, events, session, discovery, media-origins만 등록됐다. 후속 04a2968에서 검색·임대·페어링·명령·스피커·요청 조회 경로가 추가됐다. 서비스 update GET/POST는 이 버전에 미등록이라 모의 검증만 가능하다. 계약 변경 없음. 3d8f784의 fixture blob도 동일하다.
+
+완료 판단 — 모의 시험 기준. 첫 항목은 test_api와 test_stream_gap_epoch_and_unload, 둘째 항목은 test_simultaneous_discovery와 test_reauthenticate_and_remove_proxy로 확인했다. 실제 mDNS는 B01에서 확인한다. 셋째 항목은 test_storage로 확인했다. 첫 저장 형식과 f183f19 형식의 업그레이드, 더 새로운 형식의 보존, 기록 유실과 과거 백업 복원, 오류·무응답 프록시가 있을 때 다른 플레이어의 갱신·제어·정지, 장애 중 재로드를 포함한다. 프로세스 전체 재시작과 실기기 장애는 포함하지 않는다.
 
 ## H3. 스피커 관리
 
-- [ ] 자동 발견 알림, 수동 검색, 후보 만료·무시·복원, 별칭과 경로 선택 UI를 구현한다. 승인 전 호출 기록에 임대·페어링·재생이 없어야 한다.
-- [ ] 등록 잠금과 pending 복구, 경로 추가, 등록 취소, 이름 변경, 개별 삭제·전체 경로 삭제를 구현한다. 재등록 뒤 과거 요청이 새 경로에 적용되지 않아야 한다.
-- [ ] 실제 HA 기기 및 엔티티 레지스트리에서 device_key당 플레이어 하나, 이름과 프록시 변경 후 unique ID·entity_id 유지, 삭제 후 다른 스피커 동작을 검증한다.
+- [x] 자동 발견 알림, 수동 검색, 후보 만료·무시·복원, 별칭과 경로 선택 UI를 구현한다. 승인 전 호출 기록에 임대·페어링·재생이 없어야 한다.
+- [x] 등록 잠금과 pending 복구, 경로 추가, 등록 취소, 이름 변경, 개별 삭제·전체 경로 삭제를 구현한다. 재등록 뒤 과거 요청이 새 경로에 적용되지 않아야 한다.
+- [x] 실제 HA 기기 및 엔티티 레지스트리에서 device_key당 플레이어 하나, 이름과 프록시 변경 후 unique ID·entity_id 유지, 삭제 후 다른 스피커 동작을 검증한다.
+
+진행 근거 — HA Options Flow에서 승인 전 GET 외 호출 없음, 승인 뒤 단일 플레이어 생성, 이름 변경 후 entity_id 유지 및 개별 삭제 시험. 다중 경로 승인 경합 방지, 취소된 pending 정리 검증. f183f19에서 무시·복원·만료, 특정 경로 제거, 오프라인 이름·삭제 재동기화 추가. 이후 페어링 진행 화면, 단계별 취소, 중단된 작업의 자동 복구, 재생 중 이름 변경을 추가했다.
+
+완료 판단 — 실제 HA 레지스트리와 모의 서비스 기준. test_visibility_expiry_and_restart, test_pairing.py, test_manage, test_offline_edits, test_same_name_players_isolated, test_old_request_never_reaches_a_new_route와 프록시 세 대의 test_proxy로 확인했다. 실제 스피커 여러 대는 H5의 B01~B08에서 확인한다.
 
 ## H4. 재생과 관리 엔티티
 
-- [ ] 단일 소유권 기록, 5초 갱신, 고정·자동 경로 선택, 시간 초과와 released 확인, 재시작 시 대조를 구현한다. 응답 유실 후 자동 중복 재생을 금지한다.
-- [ ] media_player에서 미디어 소스·TTS URL 해석, 볼륨·음소거, 일시정지·정지·출력 전환과 오류를 처리한다. 재생 전 볼륨 변경만으로 Bluetooth 연결이 발생하지 않아야 한다.
-- [ ] 권한과 기능이 있는 독립 서비스에만 update 엔티티를 노출한다. 유지보수·롤백·버전 비호환·업데이트 중 연결 단절을 확인한다. 영어·한국어 오류·복구 안내를 완성한다.
+- [x] 단일 소유권 기록, 5초 갱신, 고정·자동 경로 선택, 시간 초과와 released 확인, 재시작 시 대조를 구현한다. 응답 유실 후 자동 중복 재생을 금지한다.
+- [x] media_player에서 미디어 소스·TTS URL 해석, 볼륨·음소거, 일시정지·정지·출력 전환과 오류를 처리한다. 재생 전 볼륨 변경만으로 Bluetooth 연결이 발생하지 않아야 한다.
+- [x] 권한과 기능이 있는 독립 서비스에만 update 엔티티를 노출한다. 유지보수·롤백·버전 비호환·업데이트 중 연결 단절을 확인한다. 영어·한국어 오류·복구 안내를 완성한다.
+
+진행 근거 — 임대와 명령 식별자를 Store에 먼저 저장한다. 응답 유실·호출 취소·미확인 임대 재로드·업데이트 재요청 차단 및 음량만 바꿀 때 통신 없음 검증. 수동·자동 선택, 미디어 소스 해석과 재생 상태 대조 구현. 아래의 소프트웨어 시험으로 H4를 확인했다. 실기기 인수는 H5에 남긴다. 자동 경로 선택은 기존 소유자 유지 후 선호 프록시, 마지막 재생 확인 경로, 유효한 동일 장치·어댑터의 가장 강한 RSSI, ID 순을 적용한다. 페어링의 unknown은 임대 해제 확인 후 자동 정리한다(아래 리뷰 A). 새 요청 자동 재전송 금지 유지.
+
+검증 대상 — 통합 `7431909`, 서비스 `0e08409`. HA 2026.6.4와 2026.10.4, Python 3.14에서 `uv pip check` 및 `python -m pytest tests/components/bluadio` 각 143 passed. Ruff 검사·포맷 통과. 중앙 v1.4.0 도구로 만든 개발 ZIP 15개 파일이 추적 파일과 일치했다. HA 두 버전과 2026.12.4에서 [확장 연동 시험](CONTRIBUTING.md) 각 4 passed.
+
+- Linux 격리 환경의 TLS 프록시 3대와 모의 무선 출력 2대. 재생 전 음량·음소거 조작의 연결·임대 0회. HA `tts.speak` → eSpeak NG → HA HTTP → 서비스 fetch → MPV 무음 디코딩을 확인했다. 일시정지 중 임대를 갱신하고 재개 및 출력 전환 후 전체 연결 2회, 재생 1회, 동시 활성 임대 1개를 확인했다.
+- 두 번째 재생을 서비스가 받은 뒤 응답과 HTTP 통신을 차단했다. 동일 명령 ID 조회 1회. 서비스 시계를 1시간 앞당겨 만료 후에도 HA가 새 출력을 시작하지 않고 복구 후 소유권을 정리했다. 전체 재생은 2회였다. 실제 1시간 연속 시험은 아니다.
+- 임시 서명 번들로 HA 설치 동작, 유지보수와 서버 종료·재연결, 성공과 비정상 버전의 자동 롤백을 확인했다. 각 번들 다운로드 1회, 등록 정보·세대 보존. 서비스 159개 시험과 별도 `tools/audio_smoke.py`에서 전용 D-Bus, MPV, PipeWire, WirePlumber 가상 출력 측정 통과. 실물 A2DP, SBC 전원 장애와 운영 버전 교체는 미검증.
+- 최초 macOS 서비스 시험은 Linux boot_id·glibc 부재로 실패했다. Linux에서 dbus-daemon 및 서비스 패키지 메타데이터를 갖춰 재시험했다. 초기 HA 시험의 HTTP 라우터 초기화 순서, 모의 장치·버전·등록 정보 가정 오류를 수정한 뒤 위 조합으로 다시 통과했다.
+- GOV-05 — 구현 Codex, 독립 검토 별도 Codex 에이전트 h4review. 종료 처리와 `558abf5`의 마이그레이션, `dc52749..7431909` 재생·업데이트 검토. 확정 거절 뒤 설치 차단, 완료 표시 만료 후 미확정 회귀, 새 minor 저장본 덮어쓰기 위험을 수정했다. 조회 응답 종류·임대 대조와 복원 안내를 보강했다. 최종 재검토에서 차단 결함 없음.
 
 ## H5. HA와 서비스 연동 시험
 
-- [ ] 최소/current 각각에서 python -m pip check와 python -m pytest tests/components/bluadio를 수행한다. 실제 HA fixture로 설정·플랫폼·상태·action·unload를 시험한다. 대체 모듈만으로 통과 처리하지 않는다.
+- [x] 최소/current 각각에서 python -m pip check와 python -m pytest tests/components/bluadio를 수행한다. 실제 HA fixture로 설정·플랫폼·상태·action·unload를 시험한다. 대체 모듈만으로 통과 처리하지 않는다.
 - [ ] S5와 양쪽 후보 SHA를 기록하고 B01~B08을 실행한다. 자동 발견부터 재생·삭제까지 HA UI에서 확인한다. TTS, 자동화와 프록시 세 대의 실제 요청 횟수를 기록한다.
 - [ ] 확인한 최소 HA와 의존성 조합을 hacs.json 및 중앙 입력에 반영한다. 민감값 제거, 번역 키, 엔티티 기능 표시를 검토한다.
 
+실행 근거 — 통합 a7ae684, 시험 도구 4eedce3, 서비스 8da100e. WSL Linux x86_64, CPython 3.14.7. H1의 두 환경에서 python -m pip check 성공, python -m pytest tests/components/bluadio 각 44 passed. HA 2026.12.4는 플러그인 상한을 넘어 독립 pytest 환경에서 pip check 및 아래 실연동 시험만 진행했다.
+
+- [실연동 시험](tools/test_live.py) — 중앙 ZIP을 매번 빈 임시 HA에 풀어 임시 HTTPS 서비스 3개를 등록했다. 2026.6.4, 2026.10.4, 2026.12.4 모두 1 passed, 외부 의존성 경고 6건씩. 잘못된 지문 거부, entry 1개·장치 3개, 무권한 update와 미승인 player 0개, 재로드 및 제거 후 토큰 3개 폐기 확인. 서비스 tools/ha_smoke.py도 각 환경에서 snapshot, discovery.settings, 재시작 epoch 변경과 권한 폐기 통과. 실제 장치 및 B01~B08 전체 PASS 아님.
+- GOV-05 — 구현 Codex, 독립 검토자 별도 Codex 에이전트 review. 인증·로딩·소유권과 CI 변경이라 독립 정적 검토. 4b50698의 등록 실패 토큰, 발견 중복, 장치 누락, gap 보완 후 38e705f 검토. pending 복구, 동시 승인, 명령 취소, 업데이트 중복 보완 후 3ac733e 재검토. 추가로 복구가 재생을 끊을 위험을 발견해 a7ae684에서 동일 페어링 임대만 해제하도록 수정, 회귀 시험 및 독립 재검토 완료. 4eedce3 중앙 갱신 도구 결과도 독립 검토. 전송 직전 중단으로 영구 unknown이 남는 경우 자동 복구는 보류.
+
+추가 교차 시험 — 통합 73a4a94 ZIP, 서비스 04a29688cbe6270d8da8d8ee28de52099ecaf73d (f0371a1 계약 재확인). 실제 Control HTTPS와 SQLite, 서비스 tests/test_proxy.py의 Fake Bluetooth·오디오를 연결했다. HA 3버전 모두 test_proxy에서 승인 전 임대·페어링·재생 0회, 승인 후 pair 1회, 플레이어 1개, play_url 1회와 playing, 6초 뒤 ttl_s ≥ 12, 정지 후 미종료 임대 0개 통과. fixture의 powered는 실제 어댑터에서 생략 가능하므로 계약의 available로 대체. 초기 테스트 환경의 HA 인증 관리자 미초기화 수정. 두 버전을 함께 실행할 때 CLI가 다른 PYTHONPATH의 dbus_fast를 찾지 못해 실패했고, 분리 후 8da100e test_live도 세 환경 모두 재통과. [재현 명령](CONTRIBUTING.md). 실제 BlueZ·MPV·스피커 미사용.
+
 ## H6. CI/CD와 표준 검증
 
-- [ ] 중앙 caller로 Validate, Standards, Tests, Release와 조건에 맞는 갱신 workflow를 구성한다. 중앙 기준 SHA와 실제 브랜치, ha 프로필, 최소/current requirements와 테스트 대상을 검토한다.
-- [ ] 중앙 checkout에서 python3 scripts/check_integration.py <대상 절대 경로>를 실제 경로로 실행한다. 템플릿 차이, actionlint, HACS와 Hassfest 결과를 확인한다. 실패나 생략은 구분해서 기록한다.
+- [x] 중앙 caller로 Validate, Standards, Tests, Release와 조건에 맞는 갱신 workflow를 구성한다. 중앙 기준 SHA와 실제 브랜치, ha 프로필, 최소/current requirements와 테스트 대상을 검토한다.
+- [x] 중앙 checkout에서 python3 scripts/check_integration.py <대상 절대 경로>를 실제 경로로 실행한다. 템플릿 차이, actionlint, HACS와 Hassfest 결과를 확인한다. 실패나 생략은 구분해서 기록한다.
 - [ ] 실제 PR과 기본 브랜치에서 필수 검사를 확인한다. HA 로딩·수명주기·동작 등 GOV-05 대상 변경은 독립 리뷰를 받고 근거를 남긴다.
+
+근거 — [초안 PR #1](https://github.com/eigger/hass-bluadio/pull/1), f01b6bb의 [Tests](https://github.com/eigger/hass-bluadio/actions/runs/52642475212) · [Validate](https://github.com/eigger/hass-bluadio/actions/runs/52642475210) · [Standards](https://github.com/eigger/hass-bluadio/actions/runs/52642474881) 성공. 초기 SIM117, manifest 정렬, HACS 설명·주제·MIT·브랜드 실패 후 수정. 사용자 승인으로 main에는 LICENSE만 추가(dfbae55). 중앙 install_standards_updater.py 적용 결과 검토, check_integration.py와 중앙 SHA로 검증한 actionlint 1.7.12 통과. 외부 런타임 의존성 없음. main에는 workflow 미병합.
+
+GitHub — hass-chirp·hass-catprinter 비교 후 PR 필수, 최신 main 기준 GitHub Actions 검사 7개, 선형 이력, 강제 push·삭제 차단. 기존 정책처럼 관리자 예외와 승인 수 0 유지. squash/rebase, 병합 후 브랜치 정리, 자동 병합 기능 허용. PR #1 자동 병합은 설정하지 않았다. Dependabot 알림·보안 수정과 비공개 신고 활성화. 중앙 저장소는 읽기 전용으로 GOV-04 현황 미수정.
 
 ## H7. 사용자·개발자 문서
 
-- [ ] 중앙 관리 영역을 렌더링해 영문과 한국어 README를 맞춘다. HACS Custom ZIP 배지, 설치 버튼, 최소 버전, 원격·기본 브랜치와 서비스 링크를 확인한다.
+- [x] 중앙 관리 영역을 렌더링해 영문과 한국어 README를 맞춘다. HACS Custom ZIP 배지, 설치 버튼, 최소 버전, 원격·기본 브랜치와 서비스 링크를 확인한다.
 - [ ] 사용자 승인과 경로 추가, 이름 변경, TTS·재생, 업데이트와 제거 절차를 실제 UI에서 따라간다. 예제의 엔티티 ID와 사용자가 바꿀 값을 구분한다.
-- [ ] 양언어 개발 안내, LICENSE, CHANGELOG, 기여·보안 안내와 이슈 양식을 검토한다. 중앙 검사와 README 링크 검사를 다시 실행한다.
+- [x] 양언어 개발 안내, LICENSE, CHANGELOG, 기여·보안 안내와 이슈 양식을 검토한다. 중앙 검사와 README 링크 검사를 다시 실행한다.
+
+근거 — 중앙 렌더링과 양언어 사용자 안내, CONTRIBUTING, CHANGELOG, SECURITY, 이슈 양식 및 LICENSE 검토. 서비스 GitHub URL은 공개 상태지만 확인 당시 비어 있어 설치 가능하다고 표시하지 않았다.
 
 ## H8. HACS 배포 후보
 
 - [ ] S8과 호환표와 후보 SHA를 고정한다. manifest.version, 예정 태그, hacs.json의 zip_release와 filename, 지원 하한을 대조한다. 중앙 패키징으로 생성한 후보 ZIP을 풀어 루트 파일과 누락·초과 파일을 확인한다.
 - [ ] 깨끗한 HA에 후보를 설치하고 최소/current에서 연동 시험을 확인한다. 설정 보존과 복구를 시험한다. 실제 기본 브랜치의 동일 SHA에서 Tests 전체 실행과 Validate·Standards 성공을 확인한다.
 - [ ] 채택 체크리스트의 필수 항목별 결과와 예외 근거를 검토한다. 중앙 현황은 GOV-04의 적용 조건과 별도 저장소 변경 권한을 확인해 처리한다. 배포 후 확인 항목은 미완료로 남긴다.
+
+사전 검증 — build_release_zip.py로 a7ae684 및 73a4a94 개발 ZIP 생성, 루트 manifest와 번역·아이콘 등 추적 파일 14개 전체 바이트 일치. H5 설치 시험 참조. 태그가 없는 시험 ZIP이며 최종 후보 아님.
+
+### 인수인계
+
+- 단계와 목표 — H2~H4 모의 검증 보완과 독립 리뷰. PR #1 개발 브랜치에서 작업한다.
+- 기준 — 통합 5de14d1(PR #1에 push), 서비스 3d8f784. 당시 미커밋이던 서비스의 재생 기능은 009bf2f로 커밋됐다. 계약 fixture는 67a1177까지 동일하다.
+- 결정 — 페어링은 화면과 분리된 작업으로 실행하고 창을 닫을 때만 취소한다. HA 종료와 재로드는 취소로 보지 않고 저장한 job을 다음 로드에서 조회한다. 임대 해제가 확인된 뒤의 요청 404와 job unknown은 등록되지 않은 것으로 확정한다. 갱신이 끊긴 세션은 프록시 복귀 시 자동 해제하고, 결과가 불확실하지만 갱신 중인 재생은 사용자의 정지를 기다린다. 이전 runtime은 종료 후 저장할 수 없다.
+- 5de14d1 이후 H2 변경 — 저장 형식 1.2와 마이그레이션, 시각 기반 세대, 기록에 없는 자기 임대의 회수, 유실 시 재생 보류. HA 2026.6.4 / 2026.10.4 단위 시험 각 105 passed. 두 버전과 2026.12.4에서 test_live, test_proxy(서비스 3d8f784) 통과. 서비스 67a1177과의 test_proxy는 2026.10.4에서 통과. 수정 14개를 하나씩 되돌리면 각각 시험이 실패한다. 독립 리뷰 통과. 이 변경의 원격 CI 결과는 PR #1에서 확인한다.
+- 5de14d1 검사 — HA 2026.6.4 / 2026.10.4 단위 시험 각 88 passed. 두 버전과 2026.12.4에서 test_live, test_proxy 각 1 passed. ruff와 check_integration.py 통과. 5de14d1의 원격 [Tests](https://github.com/eigger/hass-bluadio/actions/runs/52652314658) · [Validate](https://github.com/eigger/hass-bluadio/actions/runs/52652314755) · [Standards](https://github.com/eigger/hass-bluadio/actions/runs/52652314320) 필수 검사 7개 성공. 같은 커밋의 개발 ZIP은 파일 15개가 소스와 일치하고, 세 버전에서 ZIP 설치 후 test_live, test_proxy 통과. 최종 후보 ZIP은 아니다.
+- 남은 위험 — 세션 기록을 잃은 상태에서 등록된 프록시가 영구 고장이면 그 스피커는 재생할 수 없고, 응답 없는 프록시를 UI에서 제거할 수도 없다. 경로 제거와 재로드가 겹치면 HA에 경로가 남을 수 있으나 다시 제거하면 된다. 추가 경로 페어링이 미해결인 채 기존 경로의 재생이 끊기면 정지를 눌러야 한다. 서비스가 무선 작업을 격리한 동안에는 pending도 유지된다. 실물 스피커 출력과 실제 장시간 장애는 미검증. H4 모의 시험은 위 기록 참조.
+- H4 후속(558abf5 기반) — media_player, options, registry, 번역·README와 회귀 시험 변경. 임대·세대·명령 번호가 맞는 playing 상태만 성공으로 저장한다. 이전 경로 ID는 재등록 후 우선하지 않는다. 최초 검사에서 다른 프록시의 maintenance 누락으로 두 환경 각 1건 실패 후 해당 경로 제외로 수정. HA 2026.6.4 / 2026.10.4에서 uv pip check 및 python -m pytest tests/components/bluadio 각 110 passed. 모의 TTS 해석 결과로 HTTPS 1회 명령 및 file URL 임대 전 거부 확인. 모의 프록시로 기본 5초 첫 갱신과 갱신 중 정지 확인. Ruff 검사·포맷 통과. 이번 변경의 실기기·원격 CI 미실행.
+- H4 독립 리뷰(GOV-05) — 구현에 참여하지 않은 별도 검토자가 비정상 검색 후보 격리와 부분 삭제 후 선호 설정 정리를 지적했다. 두 건 수정 및 회귀 시험 추가 후 같은 검토자가 재검토해 추가 차단 결함 없음.
+- 다음 한 가지 작업 — H5에서 서비스 S5와 동일한 두 후보로 B01~B08 실기기·UI 인수를 진행한다. 실기기 시험 및 서비스 공개 설치 확인 전에는 H9를 진행하지 않는다.
+
+#### 독립 리뷰 기록 (GOV-05)
+
+단계 H2~H4 / 대상 6e363b7..5de14d1(리뷰 당시 5de14d1은 미커밋) / 구현 및 수정 Claude Opus 5.6 / 소유권·수명주기 변경이라 독립 리뷰 / 검토자 구현에 참여하지 않은 별도 Claude 에이전트.
+
+1. 1차 — 병합 보류. 중요 2(거절된 페어링의 영구 pending, 마지막 해제 중 취소 유실), 보통 5(로드 중 메뉴 경합, 이전 runtime의 기록, 해제 확인 지연, 긴 재로드, 재생 중 이름 변경 거부), 사소 1(메뉴 두 개의 경합). 8건 모두 수정.
+2. 2차 — 병합 보류. 6건 해결, 2건 부분 해결. A 서비스 재시작 뒤 unknown, B 취소 직후 재로드, C 오프라인 로드 후 남은 재생 소유권, E 잘못된 응답을 수정. D 경로 제거와 재로드의 겹침은 멱등해 유지.
+3. 3차 — 병합 가능, 차단 결함 없음. HA 2026.10.4와 3d8f784 추출본의 모의 Bluetooth로 자동 해제가 정상 재생을 끊는지 반복 시험.
+4. 이후 자체 리뷰 — 3차의 비차단 지적인 HA 종료 시 취소 오인을 수정하고 시험 3개를 추가. 이 변경분은 독립 재검토하지 않았다.
+
+단계 H2 / 대상 ba11d32 이후 저장 기록 변경(리뷰 당시 미커밋) / 구현 및 수정 Claude Opus 5.6 / 소유권 변경이라 독립 리뷰 / 검토자 구현에 참여하지 않은 별도 Claude 에이전트. 서비스 67a1177의 실제 API와 모의 Bluetooth로 재현 시험을 했다.
+
+1. 1차 — 병합 가능, 차단 결함 없음. 같은 스냅샷으로 해제한 임대를 다시 회수하는 문제, 생성 요청이 도착하지 않은 초기 기록이 해제되지 않는 문제, 잘못된 형식의 임대, 시험 공백 3건을 수정. 영구 고장 프록시의 한계는 README에 기재. HA 시계가 실제보다 느리면 바로잡을 때까지 재생이 거절되는 점은 유지.
+2. 2차 — 병합 가능, 차단 결함 없음. 지적 해결 확인. 선택 사항인 README의 백업 조건과 회귀 시험 1건은 이후 반영했고 자체 리뷰만 했다. f183f19나 5de14d1이 이미 다시 저장한 초기 기록은 막힌 채 남을 수 있으나 미공개 개발본에 한정된다.
+
+수정별 되돌리기 시험으로 회귀 시험의 실효성을 확인했다. close()의 마지막 저장은 취소 즉시 저장과 겹치는 안전장치라 단독 제거로는 실패하지 않는다.
 
 ## H9. 릴리스와 HACS 설치
 
