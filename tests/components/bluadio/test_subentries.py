@@ -73,7 +73,13 @@ def check_linked(hass, old):
     assert entity.config_subentry_id == subentry.subentry_id
     device = dr.async_get(hass).async_get(old.device.id)
     assert device.name_by_user == "My room"
-    assert device.config_entries_subentries == {entry.entry_id: {subentry.subentry_id}}
+    if hasattr(device, "config_subentry_id"):
+        assert device.config_entry_id == entry.entry_id
+        assert device.config_subentry_id == subentry.subentry_id
+    else:
+        assert device.config_entries_subentries == {
+            entry.entry_id: {subentry.subentry_id}
+        }
     assert hass.states.get(old.entity.entity_id).state == "idle"
     assert not old.peer.count("DELETE", "")
 
@@ -108,11 +114,15 @@ async def test_interrupted_upgrade_resumes(hass, old, step):
             old.entity.entity_id, config_subentry_id=target
         )
     if step == "device":
-        dr.async_get(hass).async_update_device(
-            old.device.id,
-            add_config_entry_id=entry.entry_id,
-            add_config_subentry_id=target,
-        )
+        if hasattr(old.device, "config_subentry_id"):
+            change = {"new_config_subentry_id": target}
+        else:
+            # Stopped between adding the new owner and removing the old one.
+            change = {
+                "add_config_entry_id": entry.entry_id,
+                "add_config_subentry_id": target,
+            }
+        dr.async_get(hass).async_update_device(old.device.id, **change)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
     check_linked(hass, old)

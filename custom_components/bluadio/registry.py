@@ -70,20 +70,29 @@ def link(runtime, sid):
     if entity_id and entities.async_get(entity_id).config_subentry_id != target:
         entities.async_update_entity(entity_id, config_subentry_id=target)
     if device := find_device(runtime, sid):
-        devices = dr.async_get(runtime.hass)
-        owned = device.config_entries_subentries[entry.entry_id]
-        if target not in owned:
-            devices.async_update_device(
-                device.id,
-                add_config_entry_id=entry.entry_id,
-                add_config_subentry_id=target,
-            )
-        for old in owned - {target}:
-            devices.async_update_device(
-                device.id,
-                remove_config_entry_id=entry.entry_id,
-                remove_config_subentry_id=old,
-            )
+        move_device(dr.async_get(runtime.hass), device, entry, target)
+
+
+def move_device(devices, device, entry, target):
+    """Make the device belong to this subentry only."""
+    if hasattr(device, "config_subentry_id"):
+        # Newer Home Assistant versions allow one owner and move it in one step.
+        if device.config_subentry_id != target:
+            devices.async_update_device(device.id, new_config_subentry_id=target)
+        return
+    owned = device.config_entries_subentries[entry.entry_id]
+    if target not in owned:
+        devices.async_update_device(
+            device.id,
+            add_config_entry_id=entry.entry_id,
+            add_config_subentry_id=target,
+        )
+    for old in owned - {target}:
+        devices.async_update_device(
+            device.id,
+            remove_config_entry_id=entry.entry_id,
+            remove_config_subentry_id=old,
+        )
 
 
 def mark_deleted(runtime):
