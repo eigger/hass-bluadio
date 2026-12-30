@@ -8,6 +8,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.network import get_url
 from yarl import URL
 
 from .api import BridgeError
@@ -37,6 +38,7 @@ class Player(MediaPlayerEntity):
     _attr_name = None
     _attr_supported_features = (
         Feature.PLAY_MEDIA
+        | Feature.BROWSE_MEDIA  # The media page only offers players with this.
         | Feature.PLAY
         | Feature.PAUSE
         | Feature.STOP
@@ -191,8 +193,15 @@ class Player(MediaPlayerEntity):
         self._attr_is_volume_muted = state["muted"]
         return MediaPlayerState(state["playback"])
 
+    async def async_browse_media(self, media_content_type=None, media_content_id=None):
+        return await media_source.async_browse_media(
+            self.hass,
+            media_content_id,
+            content_filter=lambda item: item.media_content_type.startswith("audio/"),
+        )
+
     async def async_play_media(self, media_type, media_id, **kwargs):
-        if media_source.is_media_source_id(media_id):
+        if source := media_source.is_media_source_id(media_id):
             media_id = (
                 await media_source.async_resolve_media(
                     self.hass, media_id, self.entity_id
@@ -206,6 +215,9 @@ class Player(MediaPlayerEntity):
             or parsed.user is not None
         ):
             raise BridgeError.translated("media_url")
+        # Proxies only fetch from Home Assistant and would end silently.
+        if source and parsed.origin() != URL(get_url(self.hass)).origin():
+            raise BridgeError.translated("external_media")
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             if not (route := self.route()):

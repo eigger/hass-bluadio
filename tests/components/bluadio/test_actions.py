@@ -539,6 +539,7 @@ async def test_tts_source_before_lease(hass, rig, monkeypatch, resolved):
     from homeassistant.components.media_source.models import PlayMedia
 
     entry, calls, entity = rig
+    hass.config.internal_url = "https://ha.example"
     source = "media-source://tts/demo?message=hello"
     resolve = AsyncMock(return_value=PlayMedia(url=resolved, mime_type="audio/wav"))
     monkeypatch.setattr(media_source, "async_resolve_media", resolve)
@@ -556,7 +557,8 @@ async def test_tts_source_before_lease(hass, rig, monkeypatch, resolved):
     if resolved.startswith("https"):
         await playback
         commands = [body for _, path, body in calls if path.endswith("/commands")]
-        assert [body["args"]["url"] for body in commands] == [resolved]
+        # Home Assistant signs addresses that are its own.
+        assert [body["args"]["url"].split("?")[0] for body in commands] == [resolved]
         await hass.services.async_call(
             "media_player", "media_stop", {"entity_id": entity}, blocking=True
         )
@@ -565,6 +567,57 @@ async def test_tts_source_before_lease(hass, rig, monkeypatch, resolved):
             await playback
         assert not calls and not entry.runtime_data.owners
     resolve.assert_awaited_once_with(hass, source, entity)
+
+
+async def test_media_page_offers_the_speaker(hass, hass_ws_client, rig, tmp_path):
+    """The media page lists players that browse, and shows what they can play."""
+    from homeassistant.components.media_player import MediaPlayerEntityFeature
+    from homeassistant.setup import async_setup_component
+
+    _, _, entity = rig
+    (tmp_path / "song.mp3").touch()
+    (tmp_path / "photo.jpg").touch()
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    assert await async_setup_component(hass, "media_source", {})
+    features = hass.states.get(entity).attributes["supported_features"]
+    assert features & MediaPlayerEntityFeature.BROWSE_MEDIA
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": entity,
+            "media_content_type": "",
+            "media_content_id": "media-source://media_source/local/.",
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["success"], reply
+    assert [item["title"] for item in reply["result"]["children"]] == ["song.mp3"]
+
+
+async def test_external_source_is_explained(hass, rig, monkeypatch):
+    from homeassistant.components import media_source
+    from homeassistant.components.media_source.models import PlayMedia
+
+    entry, calls, entity = rig
+    radio = PlayMedia(url="https://radio.example/live", mime_type="audio/mpeg")
+    monkeypatch.setattr(
+        media_source, "async_resolve_media", AsyncMock(return_value=radio)
+    )
+    calls.clear()
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity,
+                "media_content_type": "audio/mpeg",
+                "media_content_id": "media-source://radio_browser/x",
+            },
+            blocking=True,
+        )
+    assert error.value.translation_key == "external_media"
+    assert not calls and not entry.runtime_data.owners
 
 
 @pytest.mark.parametrize("kind", ["command", "update", None])
