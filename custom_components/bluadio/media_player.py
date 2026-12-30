@@ -165,7 +165,7 @@ class Player(MediaPlayerEntity):
         return flags
 
     def _extended(self):
-        route = self.route()
+        route = self.route() or self.route(free=False)
         return bool(route and route[1].get("player_extensions") == 1)
 
     def _seekable(self):
@@ -216,7 +216,7 @@ class Player(MediaPlayerEntity):
         self._attr_media_position = position
         self._attr_media_position_updated_at = measured
 
-    def route(self):
+    def route(self, *, free=True):
         owner = self.sessions.owners.get(self.key)
         fixed = owner["bridge_id"] if owner else self.speaker.get("fixed")
         if self.speaker.get("deleting"):
@@ -244,7 +244,8 @@ class Player(MediaPlayerEntity):
                         and a.get("available", True)
                         and a["adapter_id"] == s["adapter_id"]
                         and (
-                            owner
+                            not free
+                            or owner
                             or self.unique_id in a.get("active_speaker_ids", [])
                             or len(a.get("active_speaker_ids", []))
                             < a.get("capacity", 1)
@@ -293,14 +294,15 @@ class Player(MediaPlayerEntity):
 
     @property
     def available(self):
-        return bool(self.route() or self.key in self.sessions.owners)
+        return bool(self.route(free=False) or self.key in self.sessions.owners)
 
     @property
     def extra_state_attributes(self):
         """The connection belongs to a session, so it is state, not a setting."""
         owner = self.sessions.owners.get(self.key)
         return {
-            "proxy": self.sessions.proxy_name(owner["bridge_id"]) if owner else None
+            "proxy": self.sessions.proxy_name(owner["bridge_id"]) if owner else None,
+            "busy": bool(not owner and not self.route() and self.route(free=False)),
         }
 
     @property
@@ -458,7 +460,9 @@ class Player(MediaPlayerEntity):
             if intent != self.playlist.intent:
                 return
         if not (route := self.route()):
-            raise BridgeError.translated("route")
+            raise BridgeError.translated(
+                "adapter_busy" if self.route(free=False) else "route"
+            )
         bid, state = route
         self._held = MediaPlayerState.BUFFERING
         try:
@@ -499,10 +503,22 @@ class Player(MediaPlayerEntity):
                 "Queue stopped. Check the next media item and proxy status before playing again."
             )
 
+    async def _reconcile_ended(self):
+        owner = self.sessions.owners.get(self.key)
+        if (
+            owner
+            and owner.get("accepted")
+            and (bridge := self.sessions.bridges.get(owner["bridge_id"]))
+            and bridge.observed_at > self.playlist.accepted_at
+        ):
+            await self.sessions.reconcile(self.key)
+
     async def _advance(self, step, completed=None):
         async with self.sessions.locks[self.key]:
             if not self.playlist.items:
                 return
+            if not completed:
+                await self._reconcile_ended()
             if completed:
                 speaker = self._reported()
                 if (
@@ -578,6 +594,7 @@ class Player(MediaPlayerEntity):
 
     async def async_select_sound_mode(self, sound_mode):
         async with self.sessions.locks[self.key]:
+            await self._reconcile_ended()
             if not self._extended() or sound_mode not in self.sound_mode_list:
                 raise BridgeError.translated("player_extension")
             if self.key in self.sessions.owners:
@@ -589,14 +606,7 @@ class Player(MediaPlayerEntity):
 
     async def control(self, command, **args):
         async with self.sessions.locks[self.key]:
-            owner = self.sessions.owners.get(self.key)
-            if (
-                owner
-                and owner.get("accepted")
-                and (bridge := self.sessions.bridges.get(owner["bridge_id"]))
-                and bridge.observed_at > self.playlist.accepted_at
-            ):
-                await self.sessions.reconcile(self.key)
+            await self._reconcile_ended()
             if self.key in self.sessions.owners:
                 await self.sessions.command(self.key, command, args)
             elif command == "volume_set":

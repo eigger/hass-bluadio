@@ -329,18 +329,18 @@ class Sessions:
         busy = [key for key, lock in self.locks.items() if lock.locked()]
         try:
             async with asyncio.timeout(self.close_timeout):
-                await self.cleanup({*self.owners, *busy})
+                await self.cleanup({*self.owners, *busy}, wait=True)
         except TimeoutError:
             pass  # The next load resolves the saved records.
         # Keep the last user intent, such as a cancellation, across the reload.
         await self.save()
         self.retired = True
 
-    async def cleanup(self, keys):
+    async def cleanup(self, keys, *, wait=False):
         async def release_one(key):
             try:
                 async with self.locks[key]:
-                    await self.release(key)
+                    await self.release(key, wait=wait)
             except BridgeError:
                 self.uncertain.add(key)
 
@@ -475,6 +475,11 @@ class Sessions:
                         await self.release(key)
                     except BridgeError:
                         pass
+                    else:
+                        if not self.closed and (
+                            bridge := self.bridges.get(owner["bridge_id"])
+                        ):
+                            bridge.async_update_listeners()
 
     async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
         if self.closed or key in self.owners or bridge_id in self.removing:

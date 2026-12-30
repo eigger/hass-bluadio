@@ -317,3 +317,13 @@ M1–M5 검증 기록
 - [x] Linux Docker(`python:3.14-slim`)에서 `pip check`, `pytest -q tests/components/bluadio` **292개 통과**, `ruff check`/`format` 통과.
 - [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다.
 - [ ] 실기기(`mooas_mbs5`)에서 재생 종료 후 볼륨 변경 및 버퍼링 중 볼륨 변경 시 상태를 확인한다.
+
+## 어댑터 점유 시 `idle`/`busy` 유지 및 재시작 복구 보강
+
+- [x] `Player.route(*, free=True)`로 용량 검사를 분리해 `Player.available`과 `_extended()`는 프록시·어댑터·경로 가용성을 기준으로 판단한다. 다른 스피커가 어댑터를 점유한 동안에는 `unavailable` 대신 `idle` + `attributes["busy"] = True`를 유지하고, 재생 시도 시 `POST /v1/leases` 없이 `adapter_busy` 오류를 낸다. 오프라인/어댑터 꺼짐/유지보수는 기존처럼 `unavailable` 및 `route` 오류다.
+- [x] `Sessions.renew()`가 임대를 정상 해제(`release()`)하면 즉시 `bridge.async_update_listeners()`를 호출해 30초 폴링을 기다리지 않고 엔티티 상태를 `idle`로 갱신한다.
+- [x] HA 재시작 보강: `Sessions.cleanup(..., wait=False)` 및 `close()`에서 `wait=True`로 호출해 정상 종료·재로드 시 느린 Bluetooth 연결 해제를 제한 시간(`confirm_timeout=10`, `close_timeout=15`) 안에서 확인한다.
+- [x] 서비스 재시작 보강: `Player._reconcile_ended()`를 추출해 `control()`뿐 아니라 `async_select_sound_mode()`와 사용자 `_advance()`에서도 종료된 임대를 먼저 대조하고, `Client.events()` WebSocket 핸드셰이크에 10초 타임아웃(`ws_connect_timeout = 10`)을 둔다.
+- [x] Linux Docker(`python:3.14-slim`, HA 2026.10.4)에서 `uv pip check`, `pytest -q tests/components/bluadio` **302개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 및 `ko.json` 키 일치 통과.
+- [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다(`cm.__aexit__` 예외 정보 전달, `watch()`의 `break` 시 `aclose()`, 추가 엣지 테스트는 비차단 메모로 유지).
+- [ ] 실기기에서 어댑터 점유 중 다른 스피커 상태 표시, HA·서비스 재시작 후 복구를 확인한다.

@@ -25,6 +25,8 @@ class BridgeError(HomeAssistantError):
 class Client:
     """One authenticated bridge."""
 
+    ws_connect_timeout = 10
+
     def __init__(self, session, address, fingerprint, token=None):
         self.session = session
         self.base = address + "/v1/"
@@ -101,10 +103,15 @@ class Client:
 
     async def events(self):
         # Use an explicit Upgrade request policy. aiohttp ws_connect follows redirects.
-        async with self.session.ws_connect(
+        cm = self.session.ws_connect(
             self.base + "events", ssl=self.pin, headers=self.headers, heartbeat=30
-        ) as socket:
+        )
+        async with asyncio.timeout(self.ws_connect_timeout):
+            socket = await cm.__aenter__()
+        try:
             async for message in socket:
                 if message.type != aiohttp.WSMsgType.TEXT:
                     break
                 yield json.loads(message.data)
+        finally:
+            await cm.__aexit__(None, None, None)

@@ -73,3 +73,23 @@ async def test_update_rejection(status, code, rejected):
     with pytest.raises(BridgeError) as err:
         await Client(session, "https://bridge", "ab" * 32).request("POST", "update")
     assert err.value.update_rejected is rejected
+
+
+async def test_events_handshake_timeout(monkeypatch):
+    import asyncio
+
+    session = MagicMock()
+    cm = session.ws_connect.return_value
+    hung = asyncio.Event()
+
+    async def wait_forever():
+        await hung.wait()
+
+    cm.__aenter__ = AsyncMock(side_effect=wait_forever)
+    cm.__aexit__ = AsyncMock(return_value=None)
+    client = Client(session, "https://bridge", "ab" * 32, "test")
+    monkeypatch.setattr(client, "ws_connect_timeout", 0.02)
+    with pytest.raises(TimeoutError):
+        async for _ in client.events():
+            pass
+    cm.__aexit__.assert_not_awaited()
