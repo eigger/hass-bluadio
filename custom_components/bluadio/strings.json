@@ -43,6 +43,9 @@
     "route": {
       "message": "Check speaker power and the selected proxy."
     },
+    "adapter_busy": {
+      "message": "Another speaker is using this proxy's Bluetooth adapter. Stop that playback first and try again."
+    },
     "resume": {
       "message": "Choose media before resuming playback."
     },

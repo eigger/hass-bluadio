@@ -762,3 +762,391 @@ async def test_volume_set_during_buffering_keeps_buffering_state(hass, rig):
     await hass.services.async_call(
         "media_player", "media_stop", {"entity_id": entity}, blocking=True
     )
+
+
+async def test_busy_adapter_keeps_player_idle_and_reports_busy(hass, rig):
+    """Another speaker using the adapter keeps this player idle with busy=True."""
+    from homeassistant.components.media_player import MediaPlayerEntityFeature
+
+    entry, calls, entity = rig
+    rt = entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    bridge.data["speakers"][0]["player_extensions"] = 1
+    bridge.data["adapters"][0]["active_speaker_ids"] = ["other-speaker"]
+    bridge.data["adapters"][0]["capacity"] = 1
+    bridge.async_update_listeners()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity)
+    assert state.state == "idle"
+    assert state.attributes["busy"] is True
+    extended = (
+        MediaPlayerEntityFeature.MEDIA_ENQUEUE
+        | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+        | MediaPlayerEntityFeature.SELECT_SOUND_MODE
+        | MediaPlayerEntityFeature.REPEAT_SET
+        | MediaPlayerEntityFeature.SHUFFLE_SET
+    )
+    assert state.attributes["supported_features"] & extended == extended
+
+    calls.clear()
+    with pytest.raises(BridgeError) as err:
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity,
+                "media_content_type": "music",
+                "media_content_id": "https://ha.example/a.wav",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "adapter_busy"
+    assert not any(m == "POST" and p == "leases" for m, p, _ in calls)
+    assert not rt.owners and not rt.uncertain
+
+
+async def test_busy_adapter_routes_to_free_proxy_or_honors_pin(hass, rig, monkeypatch):
+    """A free proxy is used automatically; a pin to a busy proxy reports adapter_busy."""
+    from types import SimpleNamespace
+
+    entry, calls, entity = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    busy_bid, rid = next(iter(speaker["routes"].items()))
+    free_bid = "free-bridge"
+    busy_bridge = rt.bridges[busy_bid]
+    busy_bridge.data["adapters"][0]["active_speaker_ids"] = ["other-speaker"]
+    busy_bridge.data["adapters"][0]["capacity"] = 1
+
+    free_data = deepcopy(busy_bridge.data)
+    free_data["bridge_id"] = free_bid
+    free_data["speakers"][0]["route_id"] = "free-route"
+    free_data["adapters"][0]["active_speaker_ids"] = []
+    free_data["capabilities"] = []
+    free_calls = []
+
+    async def free_request(method, path, body=None, **kw):
+        free_calls.append((method, path, body))
+        if path == "leases":
+            return dict(body, status="active")
+        if path.startswith("leases/"):
+            return dict(body or {}, status="released", termination_confirmed=True)
+        if path.endswith("/commands"):
+            return {"request_id": body["request_id"]}
+        return deepcopy(free_data)
+
+    free_bridge = SimpleNamespace(
+        bridge_id=free_bid,
+        data=free_data,
+        last_update_success=True,
+        observed_at=hass.loop.time(),
+        client=SimpleNamespace(
+            base="https://free-bridge:8787/v1/", request=free_request
+        ),
+        async_add_listener=lambda cb: lambda: None,
+        async_update_listeners=lambda: None,
+    )
+    monkeypatch.setitem(rt.bridges, free_bid, free_bridge)
+    speakers = dict(entry.data["speakers"])
+    speakers[sid] = dict(speaker, routes={busy_bid: rid, free_bid: "free-route"})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": speakers}
+    )
+    busy_bridge.async_update_listeners()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity).state == "idle"
+    assert hass.states.get(entity).attributes["busy"] is False
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    (owner,) = rt.owners.values()
+    assert owner["bridge_id"] == free_bid
+    rt.renewals.pop(owner["device_key"]).cancel()
+    rt.owners.clear()
+    rt.uncertain.clear()
+
+    speakers[sid] = dict(speakers[sid], fixed=busy_bid)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": speakers}
+    )
+    busy_bridge.async_update_listeners()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity)
+    assert state.state == "idle"
+    assert state.attributes["busy"] is True
+    calls.clear()
+    free_calls.clear()
+    with pytest.raises(BridgeError) as err:
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity,
+                "media_content_type": "music",
+                "media_content_id": "https://ha.example/b.wav",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "adapter_busy"
+    assert not any(m == "POST" and p == "leases" for m, p, _ in calls)
+    assert not free_calls
+
+
+@pytest.mark.parametrize("reason", ["offline", "adapter_off", "maintenance"])
+async def test_unavailable_proxy_stays_unavailable_and_raises_route(hass, rig, reason):
+    """Offline proxy, disabled adapter, or maintenance still marks entity unavailable."""
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    if reason == "offline":
+        bridge.last_update_success = False
+    elif reason == "adapter_off":
+        bridge.data["adapters"][0]["available"] = False
+        bridge.data["adapters"][0]["powered"] = False
+    else:
+        bridge.data["maintenance"] = True
+    bridge.async_update_listeners()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity).state == "unavailable"
+    from custom_components.bluadio.media_player import Player
+
+    sid = next(iter(entry.data["speakers"]))
+    player = Player(sid, rt)
+    player.hass = hass
+    player.entity_id = entity
+    with pytest.raises(BridgeError) as err:
+        await player._start([("music", "https://ha.example/a.wav", {})], 0)
+    assert err.value.translation_key == "route"
+
+
+async def test_renew_release_updates_listeners_immediately(hass, rig, monkeypatch):
+    """When renew() ends and releases a lease cleanly, state updates without polling."""
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    monkeypatch.setattr(type(rt), "renew_interval", 0.02, raising=False)
+    (bridge,) = rt.bridges.values()
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    (key,) = rt.owners
+    owner = dict(rt.owners[key])
+    assert hass.states.get(entity).state == "buffering"
+
+    original = bridge.client.request
+
+    async def refuse_renew(method, path, body=None, **kw):
+        if method == "PUT" and path == "leases/" + owner["lease_id"]:
+            err = BridgeError("expired")
+            err.status = 409
+            raise err
+        return await original(method, path, body, **kw)
+
+    monkeypatch.setattr(bridge.client, "request", refuse_renew)
+    async with asyncio.timeout(1):
+        while key in rt.owners:
+            await asyncio.sleep(0.01)
+    await hass.async_block_till_done()
+    assert not rt.owners and not rt.uncertain
+    assert hass.states.get(entity).state == "idle"
+
+
+async def test_reload_waits_for_slow_disconnect(hass, rig, monkeypatch):
+    """Graceful HA reload waits for draining disconnects instead of leaving owners."""
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    (key,) = rt.owners
+    owner = dict(rt.owners[key])
+    original = bridge.client.request
+    drains = 2
+
+    async def slow_release(method, path, body=None, **kw):
+        nonlocal drains
+        if path == "leases/" + owner["lease_id"] and method in ("DELETE", "GET"):
+            if drains:
+                drains -= 1
+                return dict(owner, status="draining", termination_confirmed=False)
+            return dict(owner, status="released", termination_confirmed=True)
+        return await original(method, path, body, **kw)
+
+    monkeypatch.setattr(bridge.client, "request", slow_release)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert drains == 0
+    assert not entry.runtime_data.owners and not entry.runtime_data.uncertain
+    assert hass.states.get(entity).state == "idle"
+
+
+async def test_service_restart_reconciles_sound_mode_and_next_track(
+    hass, rig, monkeypatch
+):
+    """After a service restart clears leases, sound mode and next track recover cleanly."""
+    entry, calls, entity = rig
+    rt = entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    bridge.data["speakers"][0]["player_extensions"] = 1
+    bridge.async_update_listeners()
+    original = bridge.client.request
+    ended_leases = {}
+
+    async def mock_request(method, path, body=None, **kw):
+        if method == "GET" and path.startswith("leases/"):
+            lid = path.split("/", 1)[1]
+            if lid in ended_leases:
+                return dict(
+                    ended_leases[lid], status="released", termination_confirmed=True
+                )
+            (owner,) = rt.owners.values()
+            return dict(owner, status="active", termination_confirmed=False)
+        return await original(method, path, body, **kw)
+
+    monkeypatch.setattr(bridge.client, "request", mock_request)
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/1.wav",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/2.wav",
+            "enqueue": "add",
+        },
+        blocking=True,
+    )
+    (key,) = rt.owners
+    owner = dict(rt.owners[key])
+    ended_leases[owner["lease_id"]] = owner
+    bridge.data = dict(bridge.data, leases=[])
+    bridge.observed_at = hass.loop.time() + 10
+    calls.clear()
+    await hass.services.async_call(
+        "media_player",
+        "select_sound_mode",
+        {"entity_id": entity, "sound_mode": "Voice"},
+        blocking=True,
+    )
+    assert not rt.owners and not rt.uncertain
+    assert not any(p.endswith("/commands") for _, p, _ in calls)
+    assert hass.states.get(entity).attributes["sound_mode"] == "Voice"
+
+    # Restart scenario again: next track reconciles ended lease and acquires a new one.
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/1.wav",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/2.wav",
+            "enqueue": "add",
+        },
+        blocking=True,
+    )
+    old_owner = dict(rt.owners[key])
+    ended_leases[old_owner["lease_id"]] = old_owner
+    bridge.data = dict(bridge.data, leases=[])
+    bridge.observed_at = hass.loop.time() + 20
+    await hass.services.async_call(
+        "media_player",
+        "media_next_track",
+        {"entity_id": entity},
+        blocking=True,
+    )
+    assert not rt.uncertain
+    assert rt.owners[key]["lease_id"] != old_owner["lease_id"]
+    assert rt.owners[key]["generation"] > old_owner["generation"]
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )
+
+
+async def test_long_service_reboot_recovers_on_refresh(hass, rig, monkeypatch):
+    """After renewal fails during a reboot, the next successful refresh settles the lease."""
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    monkeypatch.setattr(type(rt), "renew_interval", 0.02, raising=False)
+    monkeypatch.setattr(type(rt), "renew_retry", 0.02, raising=False)
+    monkeypatch.setattr(type(rt), "lease_time", 0.08, raising=False)
+    (bridge,) = rt.bridges.values()
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    (key,) = rt.owners
+    original = bridge.client.request
+    down = True
+
+    async def outage(method, path, body=None, **kw):
+        if down:
+            raise BridgeError.translated("connection")
+        return await original(method, path, body, **kw)
+
+    monkeypatch.setattr(bridge.client, "request", outage)
+    async with asyncio.timeout(1):
+        while key in rt.renewals:
+            await asyncio.sleep(0.01)
+    await hass.async_block_till_done()
+    assert key in rt.owners and rt.abandoned(key)
+    await bridge.async_refresh()
+    assert not bridge.last_update_success
+
+    down = False
+    await bridge.async_refresh()
+    async with asyncio.timeout(1):
+        while key in rt.owners:
+            await asyncio.sleep(0.01)
+    await hass.async_block_till_done()
+    assert not rt.owners and not rt.uncertain
+    assert hass.states.get(entity).state == "idle"
