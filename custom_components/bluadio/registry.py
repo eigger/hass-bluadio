@@ -10,6 +10,7 @@ from types import MappingProxyType
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import DeviceInfo
 from yarl import URL
 
 from .api import BridgeError
@@ -17,6 +18,22 @@ from .const import DOMAIN
 
 SPEAKER = "speaker"
 PROXY = "proxy"
+
+# Everything on a speaker's device page, as platform and unique ID suffix.
+MEMBERS = (
+    ("media_player", ""),
+    ("switch", "-keep-connected"),
+    ("select", "-proxy"),
+    ("binary_sensor", "-bluetooth"),
+    ("sensor", "-error"),
+)
+PROXY_MEMBERS = (
+    ("update", ""),
+    ("binary_sensor", "-status"),
+    ("sensor", "-address"),
+    ("sensor", "-adapter"),
+    ("sensor", "-active"),
+)
 
 
 def save_speaker(runtime, sid, speaker):
@@ -92,7 +109,12 @@ def setup_proxies(runtime):
             "switch", DOMAIN, bid + "-automatic-scan"
         ):
             entities.async_remove(entity_id)
-        move_members(runtime, bid, target, [("update", bid)])
+        move_members(
+            runtime,
+            bid,
+            target,
+            [(domain, bid + suffix) for domain, suffix in PROXY_MEMBERS],
+        )
         dr.async_get(runtime.hass).async_get_or_create(
             config_entry_id=runtime.entry.entry_id,
             config_subentry_id=target,
@@ -122,8 +144,9 @@ def link(runtime, sid):
         runtime,
         sid,
         target,
-        [("media_player", sid), ("switch", sid + "-keep-connected")],
+        [(domain, sid + suffix) for domain, suffix in MEMBERS],
     )
+    show_proxy(runtime, sid)
     if old or "subentry_id" in speaker:
         updated = dict(speaker)
         updated.pop("subentry_id", None)
@@ -137,6 +160,32 @@ def link(runtime, sid):
             save_speaker(runtime, sid, updated)
         if old:
             runtime.hass.config_entries.async_remove_subentry(entry, old.subentry_id)
+
+
+def home(speaker):
+    """The one proxy that can play this speaker. None if there is a choice."""
+    routes = speaker["routes"]
+    if speaker.get("fixed") in routes:
+        return speaker["fixed"]
+    return next(iter(routes)) if len(routes) == 1 else None
+
+
+def speaker_device(runtime, sid):
+    """Describe a speaker's device, below its proxy if only one can play it."""
+    speaker = runtime.entry.data["speakers"][sid]
+    info = DeviceInfo(identifiers={(DOMAIN, sid)}, name=speaker["name"])
+    if (bid := home(speaker)) and (proxy := find_device(runtime, bid)):
+        info["via_device_id"] = proxy.id
+    return info
+
+
+def show_proxy(runtime, sid):
+    """Update the link of an existing device after its routes or pin changed."""
+    if not (device := find_device(runtime, sid)):
+        return  # The first entity creates it with the link.
+    via = speaker_device(runtime, sid).get("via_device_id")
+    if device.via_device_id != via:
+        dr.async_get(runtime.hass).async_update_device(device.id, via_device_id=via)
 
 
 def move_device(devices, device, entry, target):
@@ -222,6 +271,26 @@ def mismatched_keep(runtime, sid, speaker):
         ):
             out[bid] = rid
     return out
+
+
+async def change(runtime, sid, **fields):
+    """Save an edit from the device page and send it. Called under the lock."""
+    speaker = runtime.entry.data["speakers"][sid]
+    save_speaker(
+        runtime,
+        sid,
+        {
+            **speaker,
+            **fields,
+            "revision": speaker["revision"] + 1,
+            "rename_pending": dict(speaker["routes"]),
+        },
+    )
+    await synchronize(runtime, sid)
+    for bid in speaker["routes"]:
+        bridge = runtime.bridges.get(bid)
+        if bridge and bridge.last_update_success:
+            await bridge.async_refresh()
 
 
 async def purge(runtime, sid):
@@ -407,11 +476,8 @@ async def synchronize(runtime, sid):
             )
         device = find_device(runtime, sid)
         entities = er.async_get(runtime.hass)
-        for domain, uid in (
-            ("media_player", sid),
-            ("switch", sid + "-keep-connected"),
-        ):
-            if entity_id := entities.async_get_entity_id(domain, DOMAIN, uid):
+        for domain, suffix in MEMBERS:
+            if entity_id := entities.async_get_entity_id(domain, DOMAIN, sid + suffix):
                 entities.async_remove(entity_id)
         if device:
             registry.async_remove_device(device.id)

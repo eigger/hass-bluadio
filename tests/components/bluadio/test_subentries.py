@@ -362,6 +362,9 @@ class Second:
     async def async_refresh(self):
         pass
 
+    def async_add_listener(self, update):
+        return lambda: None
+
 
 @pytest.fixture
 async def two(hass, old):
@@ -662,9 +665,16 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     ids = {kind: group(entry, kind).subentry_id for kind in ("proxy", "speaker")}
     assert len(entry.subentries) == 2
     members = er.async_entries_for_config_entry(entities, entry.entry_id)
-    assert {x.domain for x in members} == {"media_player", "switch", "update"}
+    assert {x.domain for x in members} == {
+        "binary_sensor",
+        "media_player",
+        "sensor",
+        "switch",
+        "update",
+    }
     for record in members:
-        target = ids["proxy" if record.domain == "update" else "speaker"]
+        proxy = record.unique_id.startswith(old.bid)
+        target = ids["proxy" if proxy else "speaker"]
         assert record.config_subentry_id == target
         assert devices.async_get(record.device_id).config_subentry_id == target
     assert len(hass.states.async_all("switch")) == 2

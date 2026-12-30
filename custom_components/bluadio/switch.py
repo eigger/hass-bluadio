@@ -2,10 +2,8 @@
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
-from homeassistant.helpers.device_registry import DeviceInfo
 
-from .const import DOMAIN
-from .registry import SPEAKER, group, save_speaker, synchronize
+from .registry import SPEAKER, change, group, speaker_device
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -34,12 +32,8 @@ class KeepConnected(SwitchEntity):
     def __init__(self, sessions, sid):
         self.sessions = sessions
         self.sid = sid
-        speaker = sessions.entry.data["speakers"][sid]
         self._attr_unique_id = sid + "-keep-connected"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, sid)},
-            name=speaker["name"],
-        )
+        self._attr_device_info = speaker_device(sessions, sid)
 
     @property
     def speaker(self):
@@ -80,21 +74,7 @@ class KeepConnected(SwitchEntity):
                 if self.hass and self.entity_id and self.speaker is not None:
                     self.async_write_ha_state()
                 return
-            save_speaker(
-                self.sessions,
-                self.sid,
-                dict(
-                    current,
-                    keep_connected=enabled,
-                    revision=current["revision"] + 1,
-                    rename_pending=dict(current["routes"]),
-                ),
-            )
-            await synchronize(self.sessions, self.sid)
-            for bid in current["routes"]:
-                bridge = self.sessions.bridges.get(bid)
-                if bridge and bridge.last_update_success:
-                    await bridge.async_refresh()
+            await change(self.sessions, self.sid, keep_connected=enabled)
         if self.hass and self.entity_id and self.speaker is not None:
             self.async_write_ha_state()
 

@@ -12,7 +12,7 @@ from homeassistant.helpers.storage import Store
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import link, mark_deleted, proxy_label
+from .registry import PROXY, SPEAKER, link, mark_deleted, proxy_label
 
 
 def newer_records():
@@ -67,6 +67,7 @@ class Sessions:
         self.writer = asyncio.Lock()
         self.renewals = {}
         self.playlists = {}  # Runtime only. Never persist media URLs.
+        self.adders = {SPEAKER: [], PROXY: []}  # Sensor platforms, by device kind.
         self.uncertain = set()
         self.syncing = set()
         self.removing = set()  # Proxies being removed. Nothing may start there.
@@ -314,6 +315,9 @@ class Sessions:
                 self.add(sid)
             if first and hasattr(self, "add_switch"):
                 self.add_switch(sid)
+            if first:
+                for add in self.adders[SPEAKER]:
+                    add(sid)
         del self.data["pending"][key]
         await self.save()
 
@@ -508,6 +512,8 @@ class Sessions:
         }
         if route:
             owner["route_id"] = route
+            # Unlike last_played, this includes attempts that never started.
+            self.data.setdefault("last_tried", {})[speaker_id] = bridge_id
         else:
             self.data["pending"][key]["lease_id"] = owner["lease_id"]
         self.owners[key] = owner
