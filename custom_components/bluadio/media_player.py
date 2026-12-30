@@ -78,7 +78,7 @@ class Player(MediaPlayerEntity):
                     and s["device_key"] == self.key
                     and s["bond_state"] == "paired"
                     and any(
-                        a["powered"]
+                        a.get("powered", a.get("available", False))
                         and a.get("available", True)
                         and a["adapter_id"] == s["adapter_id"]
                         and (
