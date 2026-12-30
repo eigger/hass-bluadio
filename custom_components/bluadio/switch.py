@@ -6,12 +6,18 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .registry import PROXY, group
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities(
-        AutomaticScan(bridge) for bridge in entry.runtime_data.bridges.values()
-    )
+    def add():
+        async_add_entities(
+            (AutomaticScan(bridge) for bridge in entry.runtime_data.bridges.values()),
+            config_subentry_id=group(entry, PROXY).subentry_id,
+        )
+
+    entry.runtime_data.add_switches = add
+    add()
 
 
 class AutomaticScan(CoordinatorEntity, SwitchEntity):

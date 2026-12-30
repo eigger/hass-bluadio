@@ -72,13 +72,12 @@ async def test_whole_dialog(hass, rig):  # noqa: F811
     result = await submit(hass, fid, {"candidate": pick})
     assert result["reason"] == "added"
     await hass.async_block_till_done()
-    ((sid, speaker),) = entry.data["speakers"].items()
-    (subentry,) = entry.subentries.values()
-    assert (subentry.unique_id, subentry.title, dict(subentry.data)) == (
-        sid,
-        speaker["name"],
-        {},
-    )
+    (speaker,) = entry.data["speakers"].values()
+    assert {s.unique_id for s in entry.subentries.values()} == {
+        "group:speaker",
+        "group:proxy",
+    }
+    assert "subentry_id" not in speaker
     # The speaker is registered on this proxy, so it is not offered again.
     peer.scan_starts = "completed"
     _, result = await show(hass, entry)
@@ -194,7 +193,7 @@ async def test_device_without_audio_output_is_explained(hass, rig, monkeypatch):
     assert choices(result) and result["errors"]["base"] == "unsupported"
     rt = entry.runtime_data
     assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]
-    assert not entry.subentries
+    assert len(entry.subentries) == 2
 
 
 def refusal(status, code=None):

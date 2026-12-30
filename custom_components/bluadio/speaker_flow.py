@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from uuid import uuid4
 
 import voluptuous as vol
@@ -9,7 +10,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 
 from .api import BridgeError
-from .registry import discard, save_speaker, set_title, synchronize
+from .registry import discard, save_speaker, synchronize
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -318,7 +319,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         if self.pair_task.cancelled() or not self.loaded:
             return self.async_abort(reason="not_loaded")
         reason = self.pair_task.result()
-        # The runtime adds the subentry together with its record. That way a
+        # The runtime registers the device with the shared group. That way a
         # pairing confirmed after this dialog has closed is not lost.
         if reason in (None, "confirming"):
             return self.async_abort(reason=reason or "added")
@@ -442,9 +443,30 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
         try:
-            self.sid = self._get_reconfigure_subentry().unique_id
+            self._get_reconfigure_subentry()
         except config_entries.UnknownSubEntry:
             return self.async_abort(reason="gone")
+        choices = {
+            sid: s["name"] for sid, s in self.speakers.items() if not s.get("deleting")
+        }
+        if not choices:
+            return self.async_abort(reason="empty")
+        if user_input is None:
+            counts = Counter(choices.values())
+            labels = {
+                sid: (name if counts[name] == 1 else f"{name} ({sid[:8]})")
+                for sid, name in choices.items()
+            }
+            return self.async_show_form(
+                step_id="reconfigure",
+                data_schema=vol.Schema({vol.Required("speaker"): vol.In(labels)}),
+            )
+        self.sid = user_input["speaker"]
+        return await self.async_step_settings()
+
+    async def async_step_settings(self, user_input=None):
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
         speaker = self.speakers.get(self.sid)
         if not speaker or speaker.get("deleting"):
             return self.async_abort(reason="gone")
@@ -476,7 +498,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 vol.Optional("remove_route"): vol.In(names),
             }
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="settings",
             data_schema=vol.Schema(fields),
             errors={"base": reason} if reason else {},
         )
@@ -534,7 +556,6 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                 rename_pending={b: r for b, r in waiting.items() if b in routes},
             ),
         )
-        set_title(rt, sid, name)
         synced = await synchronize(rt, sid)
         if drop:
             await bridge.async_refresh()

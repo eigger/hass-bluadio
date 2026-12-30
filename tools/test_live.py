@@ -276,9 +276,12 @@ async def test_proxy(tmp_path):
             return result
 
         async def edit(sid, **values):
-            (sub,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+            (sub,) = [
+                s for s in entry.subentries.values() if s.unique_id == "group:speaker"
+            ]
             context = {"source": "reconfigure", "subentry_id": sub.subentry_id}
             form = await flow.async_init(speaker, context=context)
+            form = await flow.async_configure(form["flow_id"], {"speaker": sid})
             result = await flow.async_configure(form["flow_id"], values)
             assert result["reason"] == "reconfigure_successful", result
 
@@ -441,9 +444,12 @@ async def test_proxy(tmp_path):
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
         assert len(hass.states.async_all("media_player")) == (2 if extended else 1)
-        # Delete the speaker as the integration page does. Every proxy forgets it.
-        (sub,) = [s for s in entry.subentries.values() if s.unique_id == sid]
-        hass.config_entries.async_remove_subentry(entry, sub.subentry_id)
+        from custom_components.bluadio import async_remove_config_entry_device
+        from custom_components.bluadio.registry import find_device
+
+        assert await async_remove_config_entry_device(
+            hass, entry, find_device(entry.runtime_data, sid)
+        )
         async with asyncio.timeout(10):
             while sid in entry.data["speakers"]:
                 await asyncio.sleep(0.05)

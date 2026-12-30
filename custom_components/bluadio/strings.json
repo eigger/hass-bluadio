@@ -108,7 +108,7 @@
   },
   "config_subentries": {
     "speaker": {
-      "entry_type": "Speaker",
+      "entry_type": "Audio outputs",
       "initiate_flow": {
         "user": "Add speaker",
         "reconfigure": "Change speaker settings"
@@ -125,7 +125,7 @@
             "candidate": "Speaker"
           }
         },
-        "reconfigure": {
+        "settings": {
           "title": "Speaker settings",
           "data": {
             "name": "Name",
@@ -136,6 +136,13 @@
           "data_description": {
             "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
             "remove_route": "The speaker stays connected through its other proxies."
+          }
+        },
+        "reconfigure": {
+          "title": "Choose speaker",
+          "description": "Remove individual speakers on their device pages. Deleting this group removes all speaker entries from HA.",
+          "data": {
+            "speaker": "Speaker"
           }
         }
       },
@@ -170,7 +177,43 @@
         "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
         "gone": "This speaker is no longer registered. You can delete it here.",
         "not_loaded": "Bluadio is loading. Try again shortly.",
-        "reconfigure_successful": "Settings saved."
+        "reconfigure_successful": "Settings saved.",
+        "empty": "Select Add speaker first."
+      }
+    },
+    "proxy": {
+      "entry_type": "Proxy management",
+      "initiate_flow": {
+        "user": "Add proxy",
+        "reconfigure": "Register proxy again"
+      },
+      "step": {
+        "user": {
+          "title": "Register proxy",
+          "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.",
+          "data": {
+            "address": "Address",
+            "fingerprint": "Certificate fingerprint",
+            "code": "One-time code"
+          }
+        },
+        "reconfigure": {
+          "title": "Register a proxy again",
+          "description": "Speakers and settings are kept.",
+          "data": {
+            "bridge": "Proxy"
+          }
+        }
+      },
+      "error": {
+        "cannot_connect": "Check address and fingerprint, then issue a new code.",
+        "invalid": "Check the fields and Home Assistant URL."
+      },
+      "abort": {
+        "already_configured": "Already registered.",
+        "added": "Proxy added.",
+        "unsupported": "Unsupported API.",
+        "reconfigure_successful": "Proxy registered again."
       }
     }
   },
