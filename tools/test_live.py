@@ -576,7 +576,8 @@ async def verify_partition(hass, entity_id, rt, peers, target):
         await bridge.async_refresh()
         assert not bridge.last_update_success
         fake.elapsed += 3600
-        async with asyncio.timeout(10):
+        # Renewals are repeated until the 15-second lease has surely ended.
+        async with asyncio.timeout(20):
             while api.proxy.book.live() or key in rt.renewals:
                 await asyncio.sleep(0.1)
         assert key in rt.uncertain and rt.owners[key]["bridge_id"] == target
