@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.sessions import Sessions
 
-from .peer import search
+from .peer import choices, search
 
 
 async def test_simultaneous_discovery(hass, contract, monkeypatch):
@@ -105,8 +105,8 @@ async def test_visibility_expiry_and_restart(
         await hass.config_entries.async_reload(entry.entry_id)
         rt = entry.runtime_data
         dismiss.assert_any_call(hass, "bluadio")
-        _, result = await search(hass, entry)
-        assert result["step_id"] == "pick"
+        fid, _ = await search(hass, entry)
+        assert choices(hass, fid)
     rt = entry.runtime_data
     create.assert_not_called()
     b = next(iter(rt.bridges.values()))

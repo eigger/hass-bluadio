@@ -263,9 +263,16 @@ async def test_proxy(tmp_path):
         async def add():
             form = await flow.async_init(speaker, context={"source": "user"})
             assert form["step_id"] == "user", form
-            form = await configure(form["flow_id"], {})
-            assert form["step_id"] == "pick" and not form["errors"], form
+            await listed(form["flow_id"])
             return form["flow_id"]
+
+        async def listed(fid):
+            dialog = hass.data["bluadio_speaker_flows"][fid]
+            async with asyncio.timeout(40):
+                while dialog.running:
+                    await asyncio.sleep(0.05)
+            state = dialog.state()
+            assert state["options"] and not state["reason"], state
 
         async def configure(fid, values):
             result = await flow.async_configure(fid, values)
@@ -306,12 +313,12 @@ async def test_proxy(tmp_path):
             assert result.get("reason") == "added", result
             await hass.async_block_till_done()
 
-        # A manual scan runs its full time on every proxy and returns to the list.
+        # Scan again runs on every proxy and keeps the list.
         fid = await add()
         for fake, _, _, _ in peers.values():
             fake.scan_time = 1
-        result = await configure(fid, {"candidate": "scan"})
-        assert result["step_id"] == "pick" and not result["errors"], result
+        hass.data["bluadio_speaker_flows"][fid].start_scan()
+        await listed(fid)
         flow.async_abort(fid)
         assert not any(f.pairs or f.plays for f, _, _, _ in peers.values())
 

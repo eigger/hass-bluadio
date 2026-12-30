@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Add speaker** is one screen. The scan starts at once, each speaker appears as soon as it is found, and you can choose one and select **Create** during the scan. **Stop** and **Scan again** are on the same screen. Reload the Home Assistant page or restart the app after updating.
 - Stopping now waits up to 10 seconds for the speaker to disconnect. It no longer reports **Output termination is unconfirmed** when that takes more than a moment. The same applies when a queue ends.
 - Refreshing the update entity now checks GitHub for a new Bluadio service at once. This needs a service newer than 0.5.0, which also checks every 6 hours on its own.
 - The update entity shows the last successful check in `last_checked` and its result in `check_status`. If a check fails, the last known version stays visible.
