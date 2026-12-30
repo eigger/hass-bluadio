@@ -32,6 +32,7 @@ class Bridge(DataUpdateCoordinator):
         self.client = client
         self.bridge_id = bridge_id
         self.update_stale = False
+        self.last_offer = None  # The newest release the service last confirmed.
         # The last confirmed check when a requested check got no answer.
         self.lost_check = False
 
@@ -51,6 +52,8 @@ class Bridge(DataUpdateCoordinator):
                         "update": await self.client.request("GET", "update"),
                     }
                     self.update_stale = False
+                    if offer := state["update"].get("latest_version"):
+                        self.last_offer = offer
                 except BridgeError:
                     self.update_stale = True
                     if self.data and self.data.get("update"):

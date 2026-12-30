@@ -14,9 +14,20 @@
         }
       }
     },
+    "button": {
+      "check_update": {
+        "default": "mdi:update"
+      }
+    },
     "select": {
       "proxy": {
         "default": "mdi:router-wireless"
+      },
+      "codec": {
+        "default": "mdi:bluetooth-audio"
+      },
+      "wired_format": {
+        "default": "mdi:waveform"
       }
     },
     "sensor": {
@@ -52,7 +63,7 @@
         "default": "mdi:compare-horizontal"
       },
       "delay_reporting": {
-        "default": "mdi:bluetooth-check"
+        "default": "mdi:bluetooth-settings"
       },
       "bluetooth_delay": {
         "default": "mdi:timer-outline"

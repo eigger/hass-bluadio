@@ -103,6 +103,13 @@ class Service(CoordinatorEntity, UpdateEntity):
             and version
         ):
             return version
+        # A restarted service knows no release until its first check. Right after an
+        # update, what is installed now is the release it offered before.
+        if (
+            self.installed_version
+            and self.installed_version == self.coordinator.last_offer
+        ):
+            return self.installed_version
         return None
 
     @property
@@ -140,7 +147,9 @@ class Service(CoordinatorEntity, UpdateEntity):
         if not self.in_progress:
             return None
         progress = self.report.get("progress")
-        if type(progress) in (int, float) and 0 <= progress <= 100:
+        # At 95 the service has prepared everything and only swaps and restarts. It
+        # cannot measure that, so show activity instead of a number that stands still.
+        if type(progress) in (int, float) and 0 <= progress < 95:
             return progress
         return None
 

@@ -312,7 +312,8 @@ async def test_manual_refresh(hass, offer, monkeypatch, mode):
     [
         ("pending", 0, 0),
         ("pending", 45, 45),
-        ("installing", 95, 95),
+        ("installing", 94, 94),
+        ("installing", 95, None),
         ("pending", None, None),
         ("pending", -1, None),
         ("pending", 101, None),
@@ -340,3 +341,26 @@ async def test_update_percentage(hass, offer, status, progress, expected):
     await hass.async_block_till_done()
     state = hass.states.async_all("update")[0]
     assert state.attributes["update_percentage"] == expected
+
+
+async def test_new_version_is_current_before_the_first_check(hass, offer, contract):
+    """A restarted service reports no latest version for up to 30 seconds."""
+    b = offer.coordinator
+    (entity,) = hass.states.async_all("update")
+    assert entity.state == "on"
+    state = contract["http"]["GET /v1/state"]["response"]
+    report = contract["http"]["GET /v1/update"]["response"]
+    # Restarted without an update. The old version is not called current.
+    report["latest_version"] = None
+    await b.async_refresh()
+    assert hass.states.get(entity.entity_id).state == "unknown"
+    # Restarted into the offered version.
+    state["service_version"] = report["installed_version"] = "0.2.0"
+    await b.async_refresh()
+    current = hass.states.get(entity.entity_id)
+    assert current.state == "off"
+    assert current.attributes["latest_version"] == "0.2.0"
+    # The first check finds something newer.
+    report["latest_version"] = "0.3.0"
+    await b.async_refresh()
+    assert hass.states.get(entity.entity_id).state == "on"

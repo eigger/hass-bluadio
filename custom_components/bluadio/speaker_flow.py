@@ -469,54 +469,6 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         self.sid = user_input["speaker"]
         return await self.async_step_settings()
 
-    def output_choices(self, speaker):
-        result = {"auto": self.text("Automatic", "자동")}
-        available = set()
-        for bid, rid in speaker["routes"].items():
-            if speaker.get("fixed") and speaker["fixed"] != bid:
-                continue
-            bridge = self.runtime.bridges.get(bid)
-            if not bridge or not bridge.last_update_success:
-                continue
-            for state in bridge.data["speakers"]:
-                if (
-                    state["speaker_id"] == self.sid
-                    and state["route_id"] == rid
-                    and state.get("output_preferences") == 1
-                    and isinstance(state.get("output_options"), list)
-                ):
-                    available.update(
-                        item
-                        for item in state["output_options"]
-                        if isinstance(item, str)
-                    )
-        if kind := speaker.get("output_type"):
-            for rate in ("44100", "48000", "88200", "96000", "192000"):
-                for suffix, label in (
-                    ("", ""),
-                    ("/S16LE", " · 16-bit PCM"),
-                    ("/S24LE", " · 24-bit PCM (3 B)"),
-                    ("/S24_32LE", " · 24-bit PCM (4 B)"),
-                    ("/S32LE", " · 32-bit PCM"),
-                    ("/F32LE", " · 32-bit float"),
-                ):
-                    if rate + suffix in available:
-                        result[rate + suffix] = (
-                            f"{kind} · {int(rate) / 1000:g} kHz{label}"
-                        )
-        else:
-            labels = {
-                "quality": self.text("Prefer quality", "음질 우선"),
-                "ldac": "LDAC",
-                "aptx_hd": "aptX HD",
-                "aptx": "aptX",
-                "aac": "AAC",
-                "sbc_xq": "SBC-XQ",
-                "sbc": "SBC",
-            }
-            result.update({k: v for k, v in labels.items() if k in available})
-        return result
-
     async def async_step_settings(self, user_input=None):
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
@@ -539,22 +491,6 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         fields = {
             vol.Required("name", default=speaker["name"]): str,
         }
-        choices = self.output_choices(speaker)
-        saved = speaker.get("output_preference", "auto")
-        field = "wired_rate" if speaker.get("output_type") else "bt_codec"
-        # A missing default must not silently clear a saved preference on rename.
-        key = (
-            vol.Required(field, default=saved)
-            if saved in choices
-            else vol.Optional(field)
-        )
-        fields[key] = vol.In(choices)
-        if not speaker.get("output_type"):
-            fields[
-                vol.Required(
-                    "keep_connected", default=speaker.get("keep_connected", True)
-                )
-            ] = bool
         if len(speaker["routes"]) > 1:
             names = {bid: self.runtime.proxy_name(bid) for bid in speaker["routes"]}
             auto = {"auto": self.text("Automatic", "자동"), **names}
@@ -591,23 +527,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             )
         )
         drop = values.get("remove_route")
-        selected = values.get("wired_rate" if s.get("output_type") else "bt_codec")
-        if (
-            selected
-            and selected != s.get("output_preference")
-            and selected
-            not in self.output_choices(
-                {
-                    **s,
-                    "fixed": fixed,
-                    "routes": {
-                        bid: rid for bid, rid in s["routes"].items() if bid != drop
-                    },
-                }
-            )
-        ):
-            return "changed", False
-        # Renaming and keep_connected never interrupt playback. Other edits need Stop first.
+        # Renaming never interrupts playback. Other edits need Stop first.
         if key in rt.data["pending"] or (
             key in rt.owners and (drop or fixed != s.get("fixed"))
         ):
@@ -628,13 +548,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             if self.speakers.get(sid) != s:
                 return "changed", False
             routes = {b: r for b, r in routes.items() if b != drop}
-        keep = bool(values.get("keep_connected", s.get("keep_connected", True)))
-        sync_needed = (
-            name != s["name"]
-            or keep != s.get("keep_connected", True)
-            or fixed != s.get("fixed")
-            or bool(drop)
-        )
+        sync_needed = name != s["name"] or fixed != s.get("fixed") or bool(drop)
         waiting = routes if sync_needed else s.get("rename_pending", {})
         save_speaker(
             rt,
@@ -642,11 +556,6 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             dict(
                 s,
                 name=name,
-                output_preference=values.get(
-                    "wired_rate" if s.get("output_type") else "bt_codec",
-                    s.get("output_preference", "auto"),
-                ),
-                keep_connected=keep,
                 fixed=fixed,
                 preferred=None if preferred == drop else preferred,
                 revision=s["revision"] + int(sync_needed),

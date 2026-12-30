@@ -11,14 +11,14 @@ from custom_components.bluadio.registry import find_device, group
 from .test_pairing import rig  # noqa: F401
 
 # ruff: noqa: F811
-from .test_speaker_proxy import choose, only, via
+from .test_speaker_proxy import choose, output, selects, source, via
 from .test_subentries import SID, edit, old, play, settled, two  # noqa: F401
 
 
 async def test_choosing_a_proxy(hass, old, two):
     entry = old.entry
     await settled(hass, entry)
-    state = only(hass, "select")
+    state = source(hass)
     record = er.async_get(hass).async_get(state.entity_id)
     assert record.unique_id == SID + "-proxy"
     assert record.entity_category is EntityCategory.CONFIG
@@ -32,16 +32,16 @@ async def test_choosing_a_proxy(hass, old, two):
     await settled(hass, entry)
     speaker = entry.data["speakers"][SID]
     assert speaker["fixed"] == "second" and speaker["revision"] > revision
-    assert only(hass, "select").state == second and via(hass, entry) == "second"
+    assert source(hass).state == second and via(hass, entry) == "second"
 
     # Speaker settings and the entity show the same choice.
     await edit(hass, entry, SID, proxy=old.bid)
     await settled(hass, entry)
-    assert only(hass, "select").state == first and via(hass, entry) == old.bid
+    assert source(hass).state == first and via(hass, entry) == old.bid
     await choose(hass, "auto")
     await settled(hass, entry)
     assert entry.data["speakers"][SID]["fixed"] is None
-    assert only(hass, "select").state == "auto" and via(hass, entry) is None
+    assert source(hass).state == "auto" and via(hass, entry) is None
 
 
 async def test_choice_needs_an_idle_speaker(hass, old, two):
@@ -74,12 +74,12 @@ async def test_renamed_entity_is_not_added_twice(hass, old, two, caplog):
     entry = old.entry
     await settled(hass, entry)
     er.async_get(hass).async_update_entity(
-        only(hass, "select").entity_id, new_entity_id="select.room_source"
+        source(hass).entity_id, new_entity_id="select.room_source"
     )
     await settled(hass, entry)
     await edit(hass, entry, SID, name="Other")
     await settled(hass, entry)
-    assert only(hass, "select").entity_id == "select.room_source"
+    assert source(hass).entity_id == "select.room_source"
     assert "does not generate unique IDs" not in caplog.text
 
 
@@ -91,7 +91,7 @@ async def test_equal_proxy_names_stay_distinct(hass, old, two):
         device = find_device(entry.runtime_data, bid)
         devices.async_update_device(device.id, name_by_user="auto")
     entry.runtime_data.bridges[old.bid].async_update_listeners()
-    options = only(hass, "select").attributes["options"]
+    options = source(hass).attributes["options"]
     assert options == ["auto", f"auto ({old.bid[:8]})", "auto (second)"]
     await choose(hass, "auto (second)")
     assert entry.data["speakers"][SID]["fixed"] == "second"
@@ -103,7 +103,7 @@ async def test_choice_follows_the_number_of_routes(hass, old, two):
     two_routes = entry.data["speakers"][SID]
     await edit(hass, entry, SID, remove_route="second")
     await settled(hass, entry)
-    assert not hass.states.async_all("select") and via(hass, entry) == old.bid
+    assert not selects(hass, "-proxy") and via(hass, entry) == old.bid
     assert not er.async_get(hass).async_get_entity_id(
         "select", "bluadio", SID + "-proxy"
     )
@@ -111,4 +111,84 @@ async def test_choice_follows_the_number_of_routes(hass, old, two):
         entry, data={**entry.data, "speakers": {SID: two_routes}}
     )
     await settled(hass, entry)
-    assert only(hass, "select").state == "auto" and via(hass, entry) is None
+    assert source(hass).state == "auto" and via(hass, entry) is None
+
+
+async def report(old, **state):
+    old.peer.state["speakers"][0].update(output_preferences=1, **state)
+    await old.entry.runtime_data.bridges[old.bid].async_refresh()
+
+
+async def test_codec_choice_survives_a_disconnected_speaker(hass, old):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    record = er.async_get(hass).async_get(output(hass).entity_id)
+    assert record.entity_category is EntityCategory.CONFIG
+    assert record.translation_key == "codec"
+    assert output(hass).attributes["options"] == ["auto"]
+
+    await report(old, output_options=["sbc", "ldac", "48000", "unknown"])
+    assert output(hass).attributes["options"] == ["auto", "ldac", "sbc"]
+    # A disconnected speaker reports nothing, but its codecs are still known.
+    await report(old, output_options=[])
+    before = entry.data["speakers"][SID]
+    await choose(hass, "ldac", output)
+    assert output(hass).state == "ldac"
+    # Stored in Home Assistant only, so no new revision goes to the proxy.
+    assert entry.data["speakers"][SID] == {**before, "output_preference": "ldac"}
+    await edit(hass, entry, SID, name="New room")
+    assert entry.data["speakers"][SID]["output_preference"] == "ldac"
+
+    # After a restart only the stored choice is known until the next report.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settled(hass, entry)
+    assert output(hass).state == "ldac"
+    assert output(hass).attributes["options"] == ["auto", "ldac"]
+    await choose(hass, "auto", output)
+    assert entry.data["speakers"][SID]["output_preference"] == "auto"
+
+
+async def test_wired_format_choice(hass, old):
+    entry = old.entry
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, "speakers": {SID: {**old.record, "output_type": "HDMI"}}},
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    await report(old, output_options=["sbc", "48000", "48000/S24LE", "48000/S24_32LE"])
+    options = output(hass).attributes["options"]
+    assert options == [
+        "auto",
+        "48 kHz",
+        "48 kHz · 24-bit PCM (3 B)",
+        "48 kHz · 24-bit PCM (4 B)",
+    ]
+    await choose(hass, options[2], output)
+    assert entry.data["speakers"][SID]["output_preference"] == "48000/S24LE"
+    assert output(hass).state == options[2]
+
+
+async def test_codecs_follow_the_pinned_proxy(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    await report(old, output_options=["ldac"])
+    assert output(hass).attributes["options"] == ["auto", "ldac"]
+    await choose(hass, entry.runtime_data.proxy_name("second"))
+    await settled(hass, entry)
+    assert output(hass).attributes["options"] == ["auto"]
+
+
+async def test_codec_choice_is_refused_at_once_while_pairing(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    await report(old, output_options=["ldac"])
+    rt, key = entry.runtime_data, old.record["device_key"]
+    rt.data["pending"][key] = {"bridge_id": "third"}
+    async with rt.locks[key]:  # Pairing holds it, so waiting would hang here.
+        with pytest.raises(HomeAssistantError) as err:
+            await choose(hass, "ldac", output)
+    del rt.data["pending"][key]
+    assert err.value.translation_key == "output_pairing"
+    assert entry.data["speakers"][SID].get("output_preference", "auto") == "auto"

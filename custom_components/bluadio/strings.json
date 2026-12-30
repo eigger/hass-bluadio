@@ -114,6 +114,12 @@
     },
     "proxy_changed": {
       "message": "The speaker's registration changed. Refresh the page and choose again."
+    },
+    "check_failed": {
+      "message": "The proxy could not check for a new version. Check its internet connection and try again."
+    },
+    "output_pairing": {
+      "message": "Choose again after pairing has finished."
     }
   },
   "config_subentries": {
@@ -136,19 +142,13 @@
           "title": "Speaker settings",
           "data": {
             "name": "Name",
-            "keep_connected": "Keep Bluetooth connected",
             "proxy": "Play through",
             "preferred": "Preferred proxy when automatic",
-            "remove_route": "Remove the connection through this proxy",
-            "bt_codec": "Preferred Bluetooth codec",
-            "wired_rate": "Wired sample rate and PCM format"
+            "remove_route": "Remove the connection through this proxy"
           },
           "data_description": {
-            "keep_connected": "Keep the speaker connected when idle so it stays awake and responds faster. Turn off to disconnect and share with other devices. Multi-proxy speakers stay connected only when pinned to one proxy.",
             "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
-            "remove_route": "The speaker stays connected through its other proxies.",
-            "bt_codec": "Only reported options appear. If only Automatic appears, start playback and reopen settings shortly. Leave blank to keep a saved choice. Changes apply on next playback.",
-            "wired_rate": "Only reported combinations appear. If only Automatic appears, check the connection and reopen settings. Leave blank to keep a saved choice. Applies on next playback. Actual output may differ.For 24-bit playback, stop other playback and allow the output to suspend first."
+            "remove_route": "The speaker stays connected through its other proxies."
           }
         },
         "reconfigure": {
@@ -250,6 +250,25 @@
         "state": {
           "auto": "Automatic"
         }
+      },
+      "codec": {
+        "name": "Preferred Bluetooth codec",
+        "state": {
+          "auto": "Automatic",
+          "quality": "Prefer quality",
+          "ldac": "LDAC",
+          "aptx_hd": "aptX HD",
+          "aptx": "aptX",
+          "aac": "AAC",
+          "sbc_xq": "SBC-XQ",
+          "sbc": "SBC"
+        }
+      },
+      "wired_format": {
+        "name": "Preferred wired format",
+        "state": {
+          "auto": "Automatic"
+        }
       }
     },
     "sensor": {
@@ -332,6 +351,11 @@
     "switch": {
       "keep_connected": {
         "name": "Keep Bluetooth connected"
+      }
+    },
+    "button": {
+      "check_update": {
+        "name": "Check for updates"
       }
     }
   },

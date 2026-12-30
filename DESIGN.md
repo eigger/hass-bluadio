@@ -75,8 +75,8 @@
 
 | 그룹 | unique_id | 소속 기기와 엔티티 | 설정 |
 |---|---|---|---|
-| proxy | group:proxy | 프록시 기기별 지원되는 update와 아래 진단 센서 | 추가·재등록. 같은 호스트는 포트로 구분한다. |
-| speaker | group:speaker | 승인된 스피커 기기와 각 media_player, 블루투스 연결 유지 설정 switch(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 아래 진단 센서 | 추가·스피커 선택·이름·연결 유지와 경로 변경. 동명 기기는 짧은 ID로 구분한다. |
+| proxy | group:proxy | 프록시 기기별 지원되는 update, 업데이트 확인 button(`EntityCategory.CONFIG`)과 아래 진단 센서 | 추가·재등록. 같은 호스트는 포트로 구분한다. |
+| speaker | group:speaker | 승인된 스피커 기기와 각 media_player, 블루투스 연결 유지 설정 switch(`EntityCategory.CONFIG`), 코덱 또는 유선 형식 선택 select(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 아래 진단 센서 | 추가·스피커 선택·이름과 경로 변경. 동명 기기는 짧은 ID로 구분한다. |
 
 등록·경로·인증은 entry.data.speakers와 entry.data.bridges에, 미확정 작업·임대·세대는 기존 Store에 둔다. 그룹 data는 비운다. HA 기기별 이름과 영역을 보존한다. 그룹 이름 변경은 원격 이름이나 페어링에 영향을 주지 않는다. Zeroconf와 기존 통합 재등록 경로도 유지한다.
 
@@ -123,7 +123,7 @@
 - **정리** — 기기 잠금 안에서 미확정 페어링을 취소하고, 임대가 있으면 해제와 재생 종료를 확인한 뒤 모든 경로를 `DELETE /v1/speakers/{speaker_id}?unpair=true`로 삭제한다(서비스는 HA가 만든 페어링만 해제하고 기존 OS 페어링은 보존한다). 기존 synchronize의 조건을 그대로 쓴다. 프록시가 응답하지 않으면 deleting과 임대 기록을 유지하고 복귀할 때 이어서 처리한다. 경로가 모두 정리된 뒤에만 등록 기록을 지운다.
 - **정리 중 다시 추가** — 거절하고 정리를 기다리는 프록시를 알려 준다. 새 speaker_id로 우회 등록하지 않는다.
 - **이름** — 스피커 그룹 설정에서 기기를 고른 뒤 이름을 바꾸면 revision을 올리고 각 경로에 보낸다. 값이 같으면 쓰지 않아 반복되지 않게 한다.
-- **재구성** — 스피커 기기 페이지의 **구성** 스위치(**블루투스 연결 유지**)와 subentry의 **재구성**(⚙) 모두에서 `keep_connected`(기본 켜짐)를 바꿀 수 있으며, 재구성에서는 이름, 고정 프록시, 선호 프록시와 경로 제거도 다룬다. 단일 프록시이거나 다중 프록시에서 한 프록시로 고정한 경우에만 `keep_connected: true`를 보내며, 삭제 시에는 `disconnect=true`로 강제 연결 해제 후 언페어한다.
+- **재구성** — subentry의 **재구성**(⚙)은 이름, 고정 프록시, 선호 프록시와 경로 제거를 다룬다. `keep_connected`(기본 켜짐)는 스피커 기기 페이지의 **구성** 스위치(**블루투스 연결 유지**)에서만, 코덱과 유선 형식은 select에서만 바꾼다. 같은 값을 두 화면에 두지 않는다. 단일 프록시이거나 다중 프록시에서 한 프록시로 고정한 경우에만 `keep_connected: true`를 보내며, 삭제 시에는 `disconnect=true`로 강제 연결 해제 후 언페어한다.
 - **프록시 제거** — 그 프록시의 경로만 정리한다. 마지막 경로였던 스피커는 routes가 빈 채로 남고 unavailable이 된다.
 - **현재 연결** — 설정이 아니라 상태다. 재생 중인 프록시를 플레이어 속성으로 보여 준다.
 
@@ -207,7 +207,7 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 | 독립 SBC | GET /v1/update로 상태를 확인한다. self_update와 관리 권한이 있으면 프록시별 update 엔티티에서 확인 후 POST /v1/update를 호출한다. 지원하지 않으면 버전과 로컬 bluadio update 안내만 제공한다. |
 | HA 앱 | Supervisor 앱 업데이트 화면에서 관리한다. 같은 대상에 별도 설치 버튼을 만들지 않는다. |
 
-서비스는 6시간마다 새 버전을 확인한다. 사용자가 엔티티를 새로고침하면(homeassistant.update_entity) POST /v1/update/check로 즉시 확인한다. 응답에 checked_at이 없는 0.5.0 이하 서비스에는 이 요청을 보내지 않고 상태만 다시 읽는다. last_checked는 마지막으로 성공한 확인 시각, check_status는 ok, failed, not_checked, unknown(미지원) 중 하나다. GitHub 확인, 확인 요청 또는 GET /v1/update가 실패하면 이전 결과를 유지하고 failed로 표시한다. GET /v1/update를 읽지 못한 동안에는 보관한 결과로 설치하지 않는다.
+서비스는 6시간마다 새 버전을 확인한다. 사용자가 프록시 기기의 업데이트 확인 버튼을 누르거나 엔티티를 새로고침하면(homeassistant.update_entity) POST /v1/update/check로 즉시 확인한다. 응답에 checked_at이 없는 0.5.0 이하 서비스에는 이 요청을 보내지 않고 상태만 다시 읽으며 버튼도 만들지 않는다. 버튼은 확인에 실패하면 오류로 알린다. last_checked는 마지막으로 성공한 확인 시각, check_status는 ok, failed, not_checked, unknown(미지원) 중 하나다. GitHub 확인, 확인 요청 또는 GET /v1/update가 실패하면 이전 결과를 유지하고 failed로 표시한다. GET /v1/update를 읽지 못한 동안에는 보관한 결과로 설치하지 않는다. 재시작한 서비스는 첫 확인(5~30초) 전까지 latest_version을 보내지 않는다. 이때 설치 버전이 마지막으로 제안받은 버전과 같으면 최신으로 표시하고, 다르면 unknown으로 둔다.
 
 업데이트 엔티티는 권한과 관계없이 독립 설치 프록시마다 만든다. 설치 기능은 상태의 scopes에 update가 있으면 준다. scopes를 보내지 않는 0.3.0 이하 서비스는 등록할 때 받은 권한을 따른다. GET /v1/state의 service_version과 GET /v1/update의 installed_version을 비교하고 대상 버전의 supported_api_majors를 확인한다. 업데이트 요청의 request_id와 status를 대조한다. 롤백은 rolled_back으로 표시하며 성공으로 처리하지 않는다. 현 통합에서 지원하지 않는 API로의 업데이트는 차단하고 호환 통합 버전을 먼저 안내한다. 호환되지 않는 프록시만 격리한다. API 전환 시 양쪽 버전을 지원하는 중간 통합을 먼저 배포한다. HA와 SBC를 동시에 자동 갱신하지 않는다.
 
@@ -309,7 +309,7 @@ HA의 관리자 작업 등록 기능을 사용한다. 단일 device_id를 모델
 
 ## 출력별 음질 설정과 진단
 
-HA의 스피커 설정에 선호값을 보관한다. 기본값은 자동이다. 선택한 경로의 스피커 상태에 `output_preferences: 1`이 있고 자동이 아닐 때만 다음 `play_url`의 `args.output_preference` 문자열로 전달한다. 기존 프록시와 컨트롤러는 추가 필드 없이 동작한다.
+스피커 기기의 select로 선호값(`output_preference`)을 고르고 HA 등록 기록에 보관한다. 프록시에는 저장하지 않으므로 revision을 올리지 않는다. 기본값은 자동이다. 선택한 경로의 스피커 상태에 `output_preferences: 1`이 있고 자동이 아닐 때만 다음 `play_url`의 `args.output_preference` 문자열로 전달한다. 기존 프록시와 컨트롤러는 추가 필드 없이 동작한다.
 
 - Bluetooth는 `quality`, `ldac`, `aptx_hd`, `aptx`, `aac`, `sbc_xq`, `sbc`를 허용한다. 승인한 어댑터와 주소로 확인한 장치에서 제공하는 A2DP 프로필만 MPV 실행 전에 요청한다. 프로필 저장을 요청하지 않는다. 전환 중에는 출력 노드가 교체될 수 있어 같은 장치의 프로필과 승인된 출력을 재확인한다. 전환 확인 시간이 초과되면 재시도하지 않는다.
 - USB DAC, AUX, HDMI는 `44100`, `48000`, `88200`, `96000`, `192000` 중 하나를 MPV 출력에 요청한다. 시스템 전체 클록은 변경하지 않는다.
@@ -317,7 +317,7 @@ HA의 스피커 설정에 선호값을 보관한다. 기본값은 자동이다. 
 
 ### 지원 목록과 일치 여부
 
-프록시는 기존 PipeWire 조회에서 승인된 경로의 A2DP EnumProfile 또는 유선 raw audio EnumFormat을 읽어 스피커별 `output_options`를 제공한다. 유선은 샘플레이트 단독 또는 같은 형식에서 확인한 `48000/S16LE` 형태의 조합을 사용한다. 형식은 S16LE, S24LE, S24_32LE, S32LE, F32LE를 지원한다. 자동 경로는 온라인 경로들이 보고한 선택지를 모으고 고정 경로는 해당 프록시만 사용한다. 실제 재생 직전에 대상에서 지원 여부를 다시 확인한다. 확인되지 않으면 같은 출력에서 기존 설정을 유지한다.
+프록시는 기존 PipeWire 조회에서 승인된 경로의 A2DP EnumProfile 또는 유선 raw audio EnumFormat을 읽어 스피커별 `output_options`를 제공한다. 유선은 샘플레이트 단독 또는 같은 형식에서 확인한 `48000/S16LE` 형태의 조합을 사용한다. 형식은 S16LE, S24LE, S24_32LE, S32LE, F32LE를 지원한다. 자동 경로는 온라인 경로들이 보고한 선택지를 모으고 고정 경로는 해당 프록시만 사용한다. 연결이 끊긴 스피커는 목록을 보고하지 않으므로 select는 통합을 다시 불러오기 전까지 경로별 마지막 목록을 기억하고, 저장값은 목록에 없어도 항상 표시한다. 실제 재생 직전에 대상에서 지원 여부를 다시 확인한다. 확인되지 않으면 같은 출력에서 기존 설정을 유지한다.
 
 `output_audio.requested`는 곡 시작 시 요청이며 `fallback`은 지원 정보 없음 또는 변경 실패 사유다. HA는 요청값과 저장값을 각각 현재 Format 및 코덱과 비교한다. 하나라도 확인된 불일치가 있으면 mismatch, 모두 확인되면 match, 정보가 부족하면 unknown이다. 자동과 음질 우선은 구체적인 형식이 아니므로 구분한다.
 
