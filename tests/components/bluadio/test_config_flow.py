@@ -10,11 +10,14 @@ async def test_user_flow(hass, contract):
     hass.config.internal_url = "https://ha.example"
     flow = hass.config_entries.flow
     result = await flow.async_init(DOMAIN, context={"source": "user"})
+    help_url = result["description_placeholders"]["readme_url"]
+    assert help_url.endswith("/README.md#proxy-registration")
     values = {"address": "bridge.local", "fingerprint": "ab" * 32, "code": "once"}
     result = await flow.async_configure(
         result["flow_id"], dict(values, address="http://bridge")
     )
     assert result["errors"]
+    assert result["description_placeholders"]["readme_url"] == help_url
     result = await flow.async_configure(result["flow_id"], values)
     assert result["type"] == "create_entry", result
     await hass.async_block_till_done()
