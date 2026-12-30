@@ -1,4 +1,4 @@
-"""Offer compatible service releases only on explicitly authorized hosts."""
+"""Show service releases. Install them only on explicitly authorized hosts."""
 
 from uuid import uuid4
 
@@ -24,7 +24,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def discover():
         for bid, b in sessions.bridges.items():
-            if not b.can_update or not eligible(b):
+            if not eligible(b):
                 continue
             # The service shows terminal status for ten minutes, then reports idle.
             report = b.data.get("update") or {}
@@ -63,7 +63,7 @@ class Service(CoordinatorEntity, UpdateEntity):
 
     @property
     def available(self):
-        return self.coordinator.can_update and eligible(self.coordinator)
+        return eligible(self.coordinator)
 
     @property
     def installed_version(self):
@@ -136,12 +136,28 @@ class Service(CoordinatorEntity, UpdateEntity):
                 if ko
                 else "Check installed versions and install a compatible HA integration first."
             )
+        if (
+            not self.coordinator.can_update
+            and self.latest_version
+            and self.version_is_newer(self.latest_version, self.installed_version)
+        ):
+            return (
+                "프록시에서 bluadio update로 설치하세요. 여기서 설치하려면 프록시에서 "
+                "bluadio enroll --allow-update로 만든 코드로 통합을 재구성하세요."
+                if ko
+                else "Install with bluadio update on the proxy. To install from here, "
+                "reconfigure with a code from bluadio enroll --allow-update."
+            )
         return None
 
     @property
     def supported_features(self):
         features = UpdateEntityFeature.PROGRESS
-        if self.latest_version and self.report.get("status") == "idle":
+        if (
+            self.coordinator.can_update
+            and self.latest_version
+            and self.report.get("status") == "idle"
+        ):
             features |= UpdateEntityFeature.INSTALL
         return features
 
@@ -149,6 +165,7 @@ class Service(CoordinatorEntity, UpdateEntity):
         b = self.coordinator
         return (
             self.available
+            and b.can_update
             and not self.sessions.closed
             and self.latest_version == version
             and version

@@ -606,3 +606,114 @@ async def test_slow_grant_is_still_renewed(hass, proxies, fast, monkeypatch):
     start = hass.loop.time()
     await until(lambda: hass.loop.time() > start + 2 * rt.lease_time)
     assert one.key in rt.renewals and not one.count("DELETE", "leases/")
+
+
+async def test_commands_and_track_end_never_show_unknown(hass, proxies, monkeypatch):
+    """The last report holds until the proxy confirms, then the end is idle."""
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    bridge = rt.bridges[one.id]
+    seen = []
+    hass.bus.async_listen(
+        "state_changed", lambda e: seen.append(e.data["new_state"].state)
+    )
+
+    async def call(name, **data):
+        await hass.services.async_call(
+            "media_player",
+            name,
+            {"entity_id": entity(hass, one).entity_id, **data},
+            blocking=True,
+        )
+
+    # The proxy reports the lease before Home Assistant has sent the command.
+    reached, resume = one.pause("POST", "speakers/")
+    task = hass.async_create_task(play(hass, one))
+    await reached.wait()
+    await bridge.async_refresh()
+    assert entity(hass, one).state == "buffering"
+    one.gates.clear()
+    resume.set()
+    await task
+    assert entity(hass, one).state == "playing"
+    # A new track is not reported yet, so the old state must not stand for it.
+    await play(hass, one)
+    assert entity(hass, one).state == "buffering"
+    await bridge.async_refresh()
+    assert entity(hass, one).state == "playing"
+    await call("volume_set", volume_level=0.2)
+    assert entity(hass, one).state == "playing"
+    await bridge.async_refresh()
+
+    # The track ends on the proxy. Its lease is gone before the next renewal.
+    before = list(one.state["leases"])
+    one.state["leases"] = []
+    one.speaker.update(playback="idle", lease_id=None)
+    await bridge.async_refresh()
+    assert entity(hass, one).state == "idle"
+    one.state["leases"] = before
+
+    await play(hass, one)
+    await bridge.async_refresh()
+    reached, resume = one.pause("DELETE", "leases/")
+    task = hass.async_create_task(call("media_stop"))
+    await reached.wait()
+    bridge.async_update_listeners()
+    one.gates.clear()
+    resume.set()
+    await task
+    await hass.async_block_till_done()
+    assert entity(hass, one).state == "idle"
+    assert "unknown" not in seen, seen
+
+
+async def test_unanswered_command_stays_unknown(hass, proxies):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    one.fault["POST", "speakers/"] = missing(None)
+    with pytest.raises(BridgeError):
+        await play(hass, one)
+    await entry.runtime_data.bridges[one.id].async_refresh()
+    assert entity(hass, one).state == "unknown"
+
+
+async def test_progress(hass, proxies):
+    entry, one, two = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    bridges = entry.runtime_data.bridges
+
+    async def report(**values):
+        one.speaker.update(values)
+        await bridges[one.id].async_refresh()
+        return entity(hass, one).attributes
+
+    await play(hass, one)
+    # Services before 0.3.0 do not report progress.
+    one.speaker.pop("position", None)
+    one.speaker.pop("duration", None)
+    assert "media_position" not in await report()
+    first = await report(position=10, duration=180.5)
+    assert (first["media_position"], first["media_duration"]) == (10, 180.5)
+    # A regular refresh within a second of the expected position changes nothing.
+    again = await report(position=10.4)
+    assert again["media_position"] == 10
+    await bridges[two.id].async_refresh()
+    assert entity(hass, one).attributes["media_position"] == 10
+    later = await report(position=60)
+    assert later["media_position"] == 60
+    assert later["media_position_updated_at"] > first["media_position_updated_at"]
+    paused = await report(position=60.5, playback="paused")
+    assert paused["media_position"] == 60.5
+    resumed = await report(playback="playing")
+    assert resumed["media_position_updated_at"] > paused["media_position_updated_at"]
+    await hass.services.async_call(
+        "media_player",
+        "media_stop",
+        {"entity_id": entity(hass, one).entity_id},
+        blocking=True,
+    )
+    assert "media_position" not in entity(hass, one).attributes

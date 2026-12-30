@@ -67,7 +67,9 @@
             "error_code": null,
             "lease_id": null,
             "generation": null,
-            "command_seq": null
+            "command_seq": null,
+            "position": null,
+            "duration": null
           }
         ],
         "discovery_enabled": true,
@@ -284,7 +286,9 @@
         "error_code": null,
         "lease_id": null,
         "generation": null,
-        "command_seq": null
+        "command_seq": null,
+        "position": null,
+        "duration": null
       },
       "headers": {
         "If-Match": "\"00000000-0000-4000-8000-000000000004\""
@@ -397,7 +401,9 @@
             "error_code": null,
             "lease_id": null,
             "generation": null,
-            "command_seq": null
+            "command_seq": null,
+            "position": null,
+            "duration": null
           }
         ],
         "discovery_enabled": true,
@@ -452,7 +458,9 @@
         "error_code": null,
         "lease_id": null,
         "generation": null,
-        "command_seq": null
+        "command_seq": null,
+        "position": null,
+        "duration": null
       }
     },
     {
@@ -498,7 +506,9 @@
         "error_code": null,
         "lease_id": null,
         "generation": null,
-        "command_seq": null
+        "command_seq": null,
+        "position": null,
+        "duration": null
       }
     }
   ],
@@ -546,7 +556,9 @@
             "error_code": null,
             "lease_id": null,
             "generation": null,
-            "command_seq": null
+            "command_seq": null,
+            "position": null,
+            "duration": null
           }
         ],
         "discovery_enabled": true,

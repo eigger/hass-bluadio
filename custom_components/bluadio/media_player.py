@@ -1,5 +1,7 @@
 """One player for each approved speaker, independent of the current route."""
 
+from datetime import timedelta
+
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
     MediaPlayerEntity,
@@ -9,6 +11,7 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.network import get_url
+from homeassistant.util import dt as dt_util
 from yarl import URL
 
 from .api import BridgeError
@@ -52,6 +55,10 @@ class Player(MediaPlayerEntity):
         self.sessions = sessions
         self._attr_unique_id = key
         self.key = self.speaker["device_key"]
+        self._held = None  # Shown while a play or stop request is under way.
+        self._play = None  # The play command that the proxy has yet to confirm.
+        self._accepted_at = 0.0
+        self._progress_from = None
         self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
             key, [0.25, False]
         )
@@ -68,6 +75,7 @@ class Player(MediaPlayerEntity):
             self.async_on_remove(bridge.async_add_listener(self._refresh_state))
 
     def _refresh_state(self):
+        self._update_progress()
         self.async_write_ha_state()
         state = self.state
         if state is not None and self.key in self.sessions.owners:
@@ -89,6 +97,48 @@ class Player(MediaPlayerEntity):
                 self.sessions.entry.async_create_background_task(
                     self.hass, self.sessions.save(), "Bluadio levels"
                 )
+
+    def _reported(self):
+        """This session as its proxy reports it, or None."""
+        owner = self.sessions.owners.get(self.key)
+        route = self.route() if owner else None
+        if route and all(route[1][k] == owner[k] for k in ("lease_id", "generation")):
+            return route[1]
+        return None
+
+    def _update_progress(self):
+        """Home Assistant counts on from the last position while playing.
+
+        Older services do not report progress. A new anchor is only set when the
+        position is off, so the regular refresh does not rewrite the state.
+        """
+        speaker = self._reported()
+        owner = self.sessions.owners.get(self.key)
+        if not speaker or speaker.get("position") is None:
+            self._progress_from = None
+            self._attr_media_position = None
+            self._attr_media_position_updated_at = None
+            self._attr_media_duration = None
+            return
+        bridge = self.sessions.bridges[owner["bridge_id"]]
+        if self._progress_from is bridge.data:
+            return  # Another proxy reported. This position is no newer.
+        self._progress_from = bridge.data
+        self._attr_media_duration = speaker.get("duration")
+        position = speaker["position"]
+        age = self.hass.loop.time() - bridge.observed_at
+        measured = dt_util.utcnow() - timedelta(seconds=age)
+        expected = self._attr_media_position
+        if expected is not None and self._progress_state == speaker["playback"]:
+            if speaker["playback"] == MediaPlayerState.PLAYING:
+                expected += (
+                    measured - self._attr_media_position_updated_at
+                ).total_seconds()
+            if abs(position - expected) < 1:
+                return
+        self._progress_state = speaker["playback"]
+        self._attr_media_position = position
+        self._attr_media_position_updated_at = measured
 
     def route(self):
         owner = self.sessions.owners.get(self.key)
@@ -182,12 +232,27 @@ class Player(MediaPlayerEntity):
         owner = self.sessions.owners.get(self.key)
         if not owner:
             return MediaPlayerState.IDLE
-        if not (route := self.route()) or self.key in self.sessions.uncertain:
+        if self._held:
+            return self._held
+        if not self.route():
             return None
-        state = route[1]
-        if not all(
-            state[k] == owner.get(k) for k in ("lease_id", "generation", "command_seq")
+        bridge = self.sessions.bridges[owner["bridge_id"]]
+        if (
+            owner.get("accepted")
+            and bridge.observed_at > self._accepted_at
+            and all(l["lease_id"] != owner["lease_id"] for l in bridge.data["leases"])
         ):
+            return MediaPlayerState.IDLE  # The proxy has already ended it.
+        if self.key in self.sessions.uncertain:
+            return None
+        sequence = owner.get("command_seq")
+        state = self._reported()
+        if not state or state["command_seq"] != sequence:
+            if self._play == (owner["lease_id"], sequence):
+                return MediaPlayerState.BUFFERING
+            if state and (state["command_seq"] or 0) < (sequence or 0):
+                # Until the proxy confirms a command, its last report holds.
+                return MediaPlayerState(state["playback"])
             return None
         self._attr_volume_level = state["volume"]
         self._attr_is_volume_muted = state["muted"]
@@ -223,23 +288,32 @@ class Player(MediaPlayerEntity):
             if not (route := self.route()):
                 raise BridgeError.translated("route")
             bid, state = route
-            if self.key not in self.sessions.owners:
-                await self.sessions.acquire(
+            self._held = MediaPlayerState.BUFFERING
+            try:
+                if self.key not in self.sessions.owners:
+                    await self.sessions.acquire(
+                        self.key,
+                        self.unique_id,
+                        bid,
+                        state["adapter_id"],
+                        state["route_id"],
+                    )
+                    self._accepted_at = self.hass.loop.time()
+                await self.sessions.command(
                     self.key,
-                    self.unique_id,
-                    bid,
-                    state["adapter_id"],
-                    state["route_id"],
+                    "play_url",
+                    {
+                        "url": url,
+                        "volume": self.volume_level,
+                        "muted": self.is_volume_muted,
+                    },
                 )
-            await self.sessions.command(
-                self.key,
-                "play_url",
-                {
-                    "url": url,
-                    "volume": self.volume_level,
-                    "muted": self.is_volume_muted,
-                },
-            )
+                owner = self.sessions.owners.get(self.key)
+                if owner:
+                    self._play = owner["lease_id"], owner["command_seq"]
+            finally:
+                self._held = None
+                self.async_write_ha_state()
 
     async def control(self, command, **args):
         async with self.sessions.locks[self.key]:
@@ -273,5 +347,10 @@ class Player(MediaPlayerEntity):
 
     async def async_media_stop(self):
         async with self.sessions.locks[self.key]:
-            await self.sessions.release(self.key)
-            self.async_write_ha_state()
+            self._held = self.state
+            try:
+                await self.sessions.release(self.key)
+            finally:
+                self._held = None
+                self._update_progress()
+                self.async_write_ha_state()
