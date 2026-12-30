@@ -66,7 +66,7 @@ async def race_approval(hass, rt, peers, menu):
     async def submit(fid, bid):
         c = next(c for c in rt.bridges[bid].data["candidates"] if c["name"] == "Room")
         result = await flow.async_configure(
-            fid, {"candidate": "/".join([bid, c["scan_id"], c["candidate_id"]])}
+            fid, {"candidate": "/".join([bid, c["adapter_id"], c["device_key"]])}
         )
         while result["type"] == "progress":
             await asyncio.sleep(0.1)

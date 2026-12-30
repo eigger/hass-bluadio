@@ -70,7 +70,7 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
         fid,
         {
             "candidate": "/".join(
-                (state["bridge_id"], candidate["scan_id"], candidate["candidate_id"])
+                (state["bridge_id"], candidate["adapter_id"], candidate["device_key"])
             )
         },
     )
@@ -435,7 +435,7 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
     await flow.async_configure(fid, {"next_step_id": "approve"})
-    pick = "/".join((bid, candidate["scan_id"], candidate["candidate_id"]))
+    pick = "/".join((bid, candidate["adapter_id"], candidate["device_key"]))
     result = await flow.async_configure(fid, {"candidate": pick})
     assert result["type"] == "progress"
     await asyncio.wait_for(polled.wait(), 2)

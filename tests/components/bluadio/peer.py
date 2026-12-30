@@ -95,7 +95,7 @@ async def approve(hass, entry, peer):
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
     await flow.async_configure(fid, {"next_step_id": "approve"})
     c = peer.candidate
-    pick = "/".join((peer.state["bridge_id"], c["scan_id"], c["candidate_id"]))
+    pick = "/".join((peer.state["bridge_id"], c["adapter_id"], c["device_key"]))
     return fid, await flow.async_configure(fid, {"candidate": pick})
 
 

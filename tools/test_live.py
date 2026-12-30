@@ -273,7 +273,7 @@ async def test_proxy(tmp_path):
                 fid,
                 {
                     "candidate": "/".join(
-                        [bid, candidate["scan_id"], candidate["candidate_id"]]
+                        [bid, candidate["adapter_id"], candidate["device_key"]]
                     )
                 },
             )

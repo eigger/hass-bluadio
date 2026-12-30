@@ -56,7 +56,7 @@
 | 시점 | HA 동작 |
 |---|---|
 | 최초 설정 | controller_id와 device_key_secret을 한 번만 생성하여 저장한다. 지문 확인 후 POST /v1/enroll에 code, controller_id, device_key_secret, media_origins를 전송한다. 응답의 bridge_id, api_major, token, scopes를 확인한다. 동일 프록시를 중복 생성하지 않는다. |
-| 후보 선택 | (bridge_id, scan_id, candidate_id) 단위로 유효 기간을 추적한다. 연결이 끊기면 그 프록시의 후보는 숨긴다. 자동 검색은 유휴 시 5분 간격·약 10초, 즉시 검색은 최대 30초, 관측 유효 기간은 10분을 기본으로 한다. 수동 결과는 GET /v1/scans/{scan_id}, 취소는 DELETE /v1/scans/{scan_id}를 쓴다. |
+| 후보 선택 | 화면에서는 (bridge_id, adapter_id, device_key)마다 만료가 가장 늦은 후보 하나만 보여 주고, 제출할 때 그 후보의 scan_id와 candidate_id를 보낸다. a2dp_sink로 확인되지 않은 오디오 기기는 표시를 붙이고 알림에서는 뺀다. 연결이 끊기면 그 프록시의 후보는 숨긴다. 자동 검색은 유휴 시 5분 간격·약 10초, 즉시 검색은 최대 30초, 관측 유효 기간은 10분을 기본으로 한다. 수동 결과는 GET /v1/scans/{scan_id}, 취소는 DELETE /v1/scans/{scan_id}를 쓴다. |
 | 등록과 취소 | 최초 name_revision은 1로 정한다. GET /v1/pairings/{job_id}로 결과를 확인하고 취소는 DELETE /v1/pairings/{job_id}로 요청한다. 취소보다 신규 저장이 빨랐다면 방금 생성한 route_id만 삭제한다. 어댑터 교체는 기존 route_id를 If-Match로 보내고 이미 교체됐다면 사용자에게 알린다. |
 | 수정·제거 | 프록시별 route_id를 저장한다. 변경마다 중앙 name_revision을 올린다. PATCH와 DELETE에 If-Match로 대상 route_id를 지정한다. 412는 상태를 재조회하고 과거 요청을 새 경로에 자동 적용하지 않는다. unpair_status 실패는 별도 안내한다. |
 | 임대와 명령 | 임대 생성과 개별 명령마다 별도 request_id를 영속 기록한다. playback 임대에는 route_id도 보낸다. POST /v1/speakers/{speaker_id}/commands에 lease_id, generation, request_id, command_seq, command, args를 전송한다. command_seq는 임대별 1부터 증가한다. 중지·취소와 갱신은 긴 연결 대기 뒤에 줄 세우지 않는다. |
