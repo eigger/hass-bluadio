@@ -308,3 +308,12 @@ M1–M5 검증 기록
 - [x] Linux Docker(`python:3.14-slim`)에서 `pip check`, `pytest -q tests/components/bluadio` **290개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 확인 통과.
 - [x] 구현에 참여하지 않은 별도 검토자가 독립 리뷰 후 차단 지적 1건(`test_pairing.py:436` `Other.client.request`의 `params` 인자 누락)을 수정했고 한국어 문구·`DESIGN.md`를 보완해 재검토에서 `APPROVE`를 받았다.
 - [ ] 실기기에서 스피커 삭제 시 자동 재접속 해제, 기존 페어링 스피커의 목록 표시·재등록, 오디오 연결 실패 안내를 확인한다.
+
+## 종료된 임대 제어 오인 및 버퍼링 중 `unknown` 표시 수정
+
+- [x] `Player.control()`이 최신 스냅샷(`observed_at > accepted_at`)이 있는 `accepted` 소유권에 대해 `sessions.reconcile()`을 먼저 수행해, 프록시가 이미 끝낸 임대로 `volume_set` 등이 들어가 `uncertain`(`unknown` + `Restore the previous bridge...`) 잠금을 거는 문제를 막았다.
+- [x] `Player.state`에서 초기 연결/버퍼링 중(`_reported()`가 `None`) `volume_set`/`mute_set` 등으로 `command_seq`가 올라가도 `BUFFERING` 상태를 유지하도록 수정했다.
+- [x] 서비스 커밋 [`f63370e`](https://github.com/eigger/bluadio/commit/f63370e428ab81d5967cee749c301e3b92dd5daa)(`DisconnectProfile` → `Device1.Disconnect()` 폴백)와 함께 사용한다.
+- [x] Linux Docker(`python:3.14-slim`)에서 `pip check`, `pytest -q tests/components/bluadio` **292개 통과**, `ruff check`/`format` 통과.
+- [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다.
+- [ ] 실기기(`mooas_mbs5`)에서 재생 종료 후 볼륨 변경 및 버퍼링 중 볼륨 변경 시 상태를 확인한다.

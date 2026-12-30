@@ -324,7 +324,14 @@ class Player(MediaPlayerEntity):
         sequence = owner.get("command_seq")
         state = self._reported()
         if not state or state["command_seq"] != sequence:
-            if self.playlist.play == (owner["lease_id"], sequence):
+            if (
+                self.playlist.play
+                and self.playlist.play[0] == owner["lease_id"]
+                and (
+                    self.playlist.play[1] == sequence
+                    or (not state and (sequence or 0) >= self.playlist.play[1])
+                )
+            ):
                 return MediaPlayerState.BUFFERING
             if state and (state["command_seq"] or 0) < (sequence or 0):
                 # Until the proxy confirms a command, its last report holds.
@@ -582,6 +589,14 @@ class Player(MediaPlayerEntity):
 
     async def control(self, command, **args):
         async with self.sessions.locks[self.key]:
+            owner = self.sessions.owners.get(self.key)
+            if (
+                owner
+                and owner.get("accepted")
+                and (bridge := self.sessions.bridges.get(owner["bridge_id"]))
+                and bridge.observed_at > self.playlist.accepted_at
+            ):
+                await self.sessions.reconcile(self.key)
             if self.key in self.sessions.owners:
                 await self.sessions.command(self.key, command, args)
             elif command == "volume_set":
