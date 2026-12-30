@@ -173,6 +173,8 @@ GitHub — hass-chirp·hass-catprinter 비교 후 PR 필수, 최신 main 기준 
 - HA 2026.7.0, CPython 3.14.11, Linux ARM64 컨테이너 — uv pip check, 단위 144 passed, 중앙 ZIP으로 BLUADIO_H4=1 BLUADIO_H5=1 연동 시험 4 passed. 서비스 492cec1(0.1.0b1)과 모의 Bluetooth·오디오를 사용했다.
 - 정식 버전이 없으면 HACS는 버전을 고르지 않은 설치에 기본 브랜치를 쓴다(HACS 소스 확인, 실제 화면 미확인). README에 버전 선택 단계를 적었다.
 
+공개 기록 — 소유자 지시로 [0.1.0b1](https://github.com/eigger/hass-bluadio/releases/tag/0.1.0b1)(8364032)을 공개했고 공개 ZIP이 커밋 내용과 일치했다. 이어서 소유자가 정식 릴리스를 지시해 실행 코드 변경 없이 0.1.0을 준비한다. 서비스는 서명 없는 베타 v0.1.0b1이다. 실기기와 HACS 화면 설치는 미확인이므로 S9의 실기기 항목과 H9·H10 체크는 완료로 표시하지 않는다.
+
 사전 검증 — build_release_zip.py로 a7ae684 및 73a4a94 개발 ZIP 생성, 루트 manifest와 번역·아이콘 등 추적 파일 14개 전체 바이트 일치. H5 설치 시험 참조. 태그가 없는 시험 ZIP이며 최종 후보 아님.
 
 ### 인수인계

@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0b1 · Unreleased
+## 0.1.0 · 2026-12-30
 
-- First beta. Not yet tested on real hardware. Requires Home Assistant 2026.7.0, which fixes a cross-site scripting vulnerability in Home Assistant ([GHSA-wx4m-69m9-gx3m](https://github.com/advisories/GHSA-wx4m-69m9-gx3m)), and Bluadio service 0.1.0b1.
+- First release, with the same code as 0.1.0b1. Not yet tested on real hardware. Requires Home Assistant 2026.7.0, which fixes a cross-site scripting vulnerability in Home Assistant ([GHSA-wx4m-69m9-gx3m](https://github.com/advisories/GHSA-wx4m-69m9-gx3m)), and Bluadio service 0.1.0b1.
 
 - Added certificate-pinned enrollment and multiple proxy devices under one HA entry.
 - Added speaker approval, route selection, media controls and service update checks.
@@ -15,9 +15,9 @@
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 - Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
 
-## 0.1.0b1 · 미출시
+## 0.1.0 · 2026-12-30
 
-- 첫 베타이며 실제 기기에서 검증하지 않았습니다. 교차 사이트 스크립팅 취약점([GHSA-wx4m-69m9-gx3m](https://github.com/advisories/GHSA-wx4m-69m9-gx3m))이 수정된 Home Assistant 2026.7.0 이상과 Bluadio 서비스 0.1.0b1이 필요합니다.
+- 첫 정식 버전이며 코드는 0.1.0b1과 같습니다. 실제 기기에서 검증하지 않았습니다. 교차 사이트 스크립팅 취약점([GHSA-wx4m-69m9-gx3m](https://github.com/advisories/GHSA-wx4m-69m9-gx3m))이 수정된 Home Assistant 2026.7.0 이상과 Bluadio 서비스 0.1.0b1이 필요합니다.
 
 - 인증서 지문을 확인해 프록시 여러 대를 통합 항목 하나에 등록합니다.
 - 스피커 승인과 경로 선택, 미디어 제어, 서비스 업데이트 확인 기능을 추가했습니다.
