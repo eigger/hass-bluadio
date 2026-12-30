@@ -130,11 +130,13 @@
           "title": "스피커 설정",
           "data": {
             "name": "이름",
+            "keep_connected": "블루투스 연결 유지",
             "proxy": "재생할 프록시",
             "preferred": "자동일 때 선호하는 프록시",
             "remove_route": "이 프록시로의 연결 제거"
           },
           "data_description": {
+            "keep_connected": "대기 중에도 블루투스 연결을 유지해 스피커가 자동으로 꺼지지 않고 바로 재생되게 합니다. 다른 기기에 연결하려면 끄세요. 다중 프록시 스피커는 프록시를 고정했을 때만 유지됩니다.",
             "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
             "remove_route": "다른 프록시로의 연결은 유지합니다."
           }
@@ -220,8 +222,8 @@
   },
   "entity": {
     "switch": {
-      "automatic_scan": {
-        "name": "스피커 자동 검색"
+      "keep_connected": {
+        "name": "블루투스 연결 유지"
       }
     }
   }

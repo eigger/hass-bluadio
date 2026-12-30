@@ -72,10 +72,9 @@ Lower the volume first. On the **Media** page, select the speaker at the bottom 
 
 ## Manage
 
-- **Rename or pin:** select the gear on **Speakers** and choose the speaker. A pinned speaker plays only when that proxy is available. The same form sets a preferred proxy or removes the connection through one proxy.
+- **Rename, keep connected or pin:** toggle **Keep Bluetooth connected** under **Configuration** on the speaker's device page, or select the gear on **Speakers** and choose the speaker. **Keep Bluetooth connected** is on by default so idle speakers stay awake and respond faster; turn it off to disconnect and share the speaker with other devices. Multi-proxy speakers stay connected only when pinned to one proxy. A pinned speaker plays only when that proxy is available. The same form sets a preferred proxy or removes the connection through one proxy.
 - **Use another proxy too:** select **Add speaker** again and choose the entry that says it also connects the existing speaker. The `proxy` attribute shows the proxy in use.
 - **New address or certificate:** select **Reconfigure** on the integration, or the gear on **Proxies**, and enter the current address, fingerprint and new code shown by `~/.local/bin/bluadio enroll`. Speakers are kept.
-- **Automatic speaker scan:** use the switch on the proxy device.
 
 ## Update
 

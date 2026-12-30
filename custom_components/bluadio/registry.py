@@ -86,10 +86,13 @@ def proxy_label(address):
 
 def setup_proxies(runtime):
     target = ensure_group(runtime, PROXY)
+    entities = er.async_get(runtime.hass)
     for bid in runtime.bridges.keys() & runtime.entry.data["bridges"].keys():
-        move_members(
-            runtime, bid, target, [("switch", bid + "-automatic-scan"), ("update", bid)]
-        )
+        if entity_id := entities.async_get_entity_id(
+            "switch", DOMAIN, bid + "-automatic-scan"
+        ):
+            entities.async_remove(entity_id)
+        move_members(runtime, bid, target, [("update", bid)])
         dr.async_get(runtime.hass).async_get_or_create(
             config_entry_id=runtime.entry.entry_id,
             config_subentry_id=target,
@@ -115,7 +118,12 @@ def link(runtime, sid):
     speaker = entry.data["speakers"][sid]
     old = legacy(entry, sid)
     target = ensure_group(runtime, SPEAKER)
-    move_members(runtime, sid, target, [("media_player", sid)])
+    move_members(
+        runtime,
+        sid,
+        target,
+        [("media_player", sid), ("switch", sid + "-keep-connected")],
+    )
     if old or "subentry_id" in speaker:
         updated = dict(speaker)
         updated.pop("subentry_id", None)
@@ -186,6 +194,36 @@ def reconcile(runtime):
             link(runtime, sid)
 
 
+def keep_connected(speaker, bid):
+    if not speaker.get("keep_connected", True):
+        return False
+    return len({*speaker["routes"], bid}) <= 1 or speaker.get("fixed") == bid
+
+
+def mismatched_keep(runtime, sid, speaker):
+    """Return route IDs whose online proxy reports a stale keep_connected value."""
+    key = speaker["device_key"]
+    revision = speaker["revision"]
+    out = {}
+    for bid, rid in speaker["routes"].items():
+        bridge = runtime.bridges.get(bid)
+        if not bridge or not bridge.last_update_success:
+            continue
+        remote = next(
+            (s for s in bridge.data["speakers"] if s["speaker_id"] == sid), None
+        )
+        if (
+            remote
+            and remote["route_id"] == rid
+            and remote["device_key"] == key
+            and remote["name_revision"] <= revision
+            and "keep_connected" in remote
+            and remote["keep_connected"] != keep_connected(speaker, bid)
+        ):
+            out[bid] = rid
+    return out
+
+
 async def purge(runtime, sid):
     """Stop a deleted speaker, then remove its routes. Called under the lock."""
     key = runtime.entry.data["speakers"][sid]["device_key"]
@@ -195,13 +233,13 @@ async def purge(runtime, sid):
         return  # The next refresh of that proxy tries again.
     try:
         if owner and owner["purpose"] == "playback":
-            await runtime.release(key, wait=True)
+            await runtime.release(key, wait=True, disconnect=True)
         if pending:
             pending["cancelled"] = True
             await runtime.save()
             await runtime.recover_pair(key)
         elif key in runtime.owners:
-            await runtime.release(key, wait=True)
+            await runtime.release(key, wait=True, disconnect=True)
     except BridgeError:
         return
     await synchronize(runtime, sid)
@@ -295,10 +333,14 @@ async def synchronize(runtime, sid):
     speaker = runtime.entry.data["speakers"][sid]
     key = speaker["device_key"]
     deleting = speaker.get("deleting")
-    pending = dict(speaker["routes"] if deleting else speaker.get("rename_pending", {}))
     routes = dict(speaker["routes"])
+    pending = dict(routes if deleting else speaker.get("rename_pending", {}))
     pending = {b: r for b, r in pending.items() if routes.get(b) == r}
+    if not deleting:
+        for bid, rid in mismatched_keep(runtime, sid, speaker).items():
+            pending.setdefault(bid, rid)
     owner = runtime.owners.get(key)
+    synced_revision = speaker["revision"]
     for bid, rid in list(pending.items()):
         bridge = runtime.bridges.get(bid)
         if not bridge or not bridge.last_update_success or routes.get(bid) != rid:
@@ -315,20 +357,34 @@ async def synchronize(runtime, sid):
                 await discard(bridge, sid, rid)
                 del routes[bid]
             else:
+                want_keep = keep_connected(speaker, bid)
+                keep_mismatch = bool(
+                    remote
+                    and "keep_connected" in remote
+                    and remote["keep_connected"] != want_keep
+                )
                 revision = speaker["revision"]
                 if remote and remote["name_revision"] > revision:
                     continue
+                if remote and remote["name_revision"] == revision and keep_mismatch:
+                    revision = remote["name_revision"] + 1
                 if (
                     not remote
                     or remote.get("display_name") != speaker["name"]
                     or remote["name_revision"] != revision
+                    or keep_mismatch
                 ):
                     await bridge.client.request(
                         "PATCH",
                         "speakers/" + sid,
-                        {"display_name": speaker["name"], "name_revision": revision},
+                        {
+                            "display_name": speaker["name"],
+                            "name_revision": revision,
+                            "keep_connected": want_keep,
+                        },
                         route=rid,
                     )
+                    synced_revision = max(synced_revision, revision)
             del pending[bid]
         except BridgeError:
             continue
@@ -351,13 +407,20 @@ async def synchronize(runtime, sid):
             )
         device = find_device(runtime, sid)
         entities = er.async_get(runtime.hass)
-        if entity_id := entities.async_get_entity_id("media_player", DOMAIN, sid):
-            entities.async_remove(entity_id)
+        for domain, uid in (
+            ("media_player", sid),
+            ("switch", sid + "-keep-connected"),
+        ):
+            if entity_id := entities.async_get_entity_id(domain, DOMAIN, uid):
+                entities.async_remove(entity_id)
         if device:
             registry.async_remove_device(device.id)
     else:
         updated = dict(
-            speaker, routes=routes, rename_pending={} if deleting else pending
+            speaker,
+            routes=routes,
+            revision=synced_revision,
+            rename_pending={} if deleting else pending,
         )
         for field in ("preferred", "fixed"):
             if updated.get(field) and updated[field] not in routes:
@@ -413,7 +476,9 @@ def schedule_sync(runtime):
             )
     for sid, s in runtime.entry.data["speakers"].items():
         if (
-            s.get("deleting") or s.get("rename_pending")
+            s.get("deleting")
+            or s.get("rename_pending")
+            or mismatched_keep(runtime, sid, s)
         ) and sid not in runtime.syncing:
             runtime.syncing.add(sid)
             runtime.entry.async_create_background_task(
