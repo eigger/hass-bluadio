@@ -14,7 +14,7 @@
 | 구현 담당 / 자체·독립 리뷰 방식·선택 근거 | Codex / GOV-05 독립 리뷰 · TASKS.md |
 | 중앙 현황표 반영일 / 기록 | 미등록 — 공통 리포 docs/adoption-status.md에 갱신 |
 | 변경 전 지원 최소 HA / 근거 파일(hacs.json·manifest·README) | 신규 |
-| 유지·변경할 지원 최소 / 변경 시 실제 비호환 근거·명시적 승인 | 2026.7.0 |
+| 유지·변경할 지원 최소 / 변경 시 실제 비호환 근거·명시적 승인 | 2026.7.0 · HA의 치명적 XSS 수정, 소유자 위임 결정 |
 | current 테스트 HA / 호환 Python·플러그인 | 2026.10.4 / 3.14.7 / 0.13.375 |
 | 최소 테스트 HA / 호환 Python·플러그인 | 2026.7.0 / 3.14.7 / 0.13.344 |
 | profile / 테스트 경로 | integration / ha / tests/components/bluadio |
