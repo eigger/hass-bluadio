@@ -187,10 +187,16 @@ async def test_proxy(tmp_path):
                 raise web.HTTPServiceUnavailable()
             return response
 
+        scan_time = None
+
         async def scan(self, a, observe):
             if extended:
                 observe({"name": "Desk", "address": "12:34:56:78:90:AC", "sink": True})
-            await super().scan(a, observe)
+            try:
+                async with asyncio.timeout(self.scan_time):
+                    await super().scan(a, observe)
+            except TimeoutError:
+                pass  # Ends early, as a real scan does when BlueZ stops it.
 
         async def command(self, sid, a, address, cmd, args, valid, report):
             if cmd == "play_url":
@@ -256,7 +262,9 @@ async def test_proxy(tmp_path):
 
         async def add():
             form = await flow.async_init(speaker, context={"source": "user"})
-            assert form["step_id"] == "pick", form
+            assert form["step_id"] == "user", form
+            form = await configure(form["flow_id"], {})
+            assert form["step_id"] == "pick" and not form["errors"], form
             return form["flow_id"]
 
         async def configure(fid, values):
@@ -295,8 +303,10 @@ async def test_proxy(tmp_path):
             assert result.get("reason") == "added", result
             await hass.async_block_till_done()
 
-        # A manual scan runs on every proxy and returns to the list.
+        # A manual scan runs its full time on every proxy and returns to the list.
         fid = await add()
+        for fake, _, _, _ in peers.values():
+            fake.scan_time = 1
         result = await configure(fid, {"candidate": "scan"})
         assert result["step_id"] == "pick" and not result["errors"], result
         flow.async_abort(fid)

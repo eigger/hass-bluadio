@@ -381,3 +381,13 @@ async def test_earlier_finds_are_not_offered(hass, rig):  # noqa: F811
     fid, result = await add(hass, entry)
     assert result["step_id"] == "user" and not peer.count("POST", "scans")
     assert choices(await submit(hass, fid, {})) and peer.count("POST", "scans") == 1
+
+
+async def test_nothing_is_paired_without_a_choice(hass, rig):  # noqa: F811
+    entry, peer = rig
+    fid, result = await show(hass, entry)
+    (field,) = result["data_schema"].schema
+    assert isinstance(field, vol.Optional) and field.default is vol.UNDEFINED
+    result = await submit(hass, fid, {})
+    assert choices(result) and result["errors"]["base"] == "choose"
+    assert not peer.count("POST", "leases") and not peer.count("POST", "pairings")

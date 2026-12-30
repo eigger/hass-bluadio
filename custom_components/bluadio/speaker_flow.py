@@ -88,10 +88,12 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         self.prior = {s["device_key"]: sid for sid, s in self.speakers.items()}
         options[SCAN_AGAIN] = self.text("Scan again", "다시 검색")
         default = SCAN_AGAIN if reason in GONE else vol.UNDEFINED
+        # Home Assistant selects the first item of a required list by itself. Then
+        # submitting without looking would pair, for example, the television.
         return self.async_show_form(
             step_id="pick",
             data_schema=vol.Schema(
-                {vol.Required("candidate", default=default): vol.In(options)}
+                {vol.Optional("candidate", default=default): vol.In(options)}
             ),
             errors=errors,
             description_placeholders={"code": self.pair_code or ""},
@@ -211,9 +213,10 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         """Submitting a choice is the approval. Nothing connects before that."""
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
-        if not user_input:
+        if user_input is None:
             return self.choose()
-        pick = user_input["candidate"]
+        if not (pick := user_input.get("candidate")):
+            return self.choose("choose")
         if pick == SCAN_AGAIN:
             return await self.async_step_scan()
         if pick not in self.options():

@@ -146,7 +146,8 @@
         "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
         "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
         "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
-        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again."
+        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
+        "choose": "Choose a speaker first."
       },
       "abort": {
         "added": "Speaker added.",
