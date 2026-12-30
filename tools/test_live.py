@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -118,12 +119,17 @@ async def prepare(tmp_path):
             Path(__file__).resolve().parents[1] / "custom_components",
             config / "custom_components",
         )
+    # The repository has a custom_components package too. It would hide the ZIP.
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != root]
     hass = core.HomeAssistant(str(config))
     loader.async_setup(hass)
     hass.config.skip_pip = True
     hass.config.internal_url = "http://ha.example:8123"
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     await loader.async_get_custom_components(hass)
+    integration = await loader.async_get_integration(hass, "bluadio")
+    assert integration.file_path.is_relative_to(config)
     await bootstrap.async_load_base_functionality(hass)
     from homeassistant.auth import auth_manager_from_config
     from homeassistant.components.network import async_get_network
@@ -181,10 +187,16 @@ async def test_proxy(tmp_path):
                 raise web.HTTPServiceUnavailable()
             return response
 
+        scan_time = None
+
         async def scan(self, a, observe):
             if extended:
                 observe({"name": "Desk", "address": "12:34:56:78:90:AC", "sink": True})
-            await super().scan(a, observe)
+            try:
+                async with asyncio.timeout(self.scan_time):
+                    await super().scan(a, observe)
+            except TimeoutError:
+                pass  # Ends early, as a real scan does when BlueZ stops it.
 
         async def command(self, sid, a, address, cmd, args, valid, report):
             if cmd == "play_url":
@@ -245,13 +257,30 @@ async def test_proxy(tmp_path):
             await hass.async_block_till_done()
         rt = entry.runtime_data
         assert len(rt.bridges) == 3
-        flow = hass.config_entries.options
+        flow = hass.config_entries.subentries
+        speaker = (entry.entry_id, "speaker")
 
-        async def menu(step):
-            fid = (await flow.async_init(entry.entry_id))["flow_id"]
-            form = await flow.async_configure(fid, {"next_step_id": step})
-            assert form["type"] == "form", form.get("reason")
-            return fid
+        async def add():
+            form = await flow.async_init(speaker, context={"source": "user"})
+            assert form["step_id"] == "user", form
+            form = await configure(form["flow_id"], {})
+            assert form["step_id"] == "pick" and not form["errors"], form
+            return form["flow_id"]
+
+        async def configure(fid, values):
+            result = await flow.async_configure(fid, values)
+            async with asyncio.timeout(40):
+                while result["type"] == "progress":
+                    await asyncio.sleep(0.05)
+                    result = await flow.async_configure(fid)
+            return result
+
+        async def edit(sid, **values):
+            (sub,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+            context = {"source": "reconfigure", "subentry_id": sub.subentry_id}
+            form = await flow.async_init(speaker, context=context)
+            result = await flow.async_configure(form["flow_id"], values)
+            assert result["reason"] == "reconfigure_successful", result
 
         async with asyncio.timeout(10):
             while not all(b.data["candidates"] for b in rt.bridges.values()):
@@ -268,23 +297,22 @@ async def test_proxy(tmp_path):
             candidate = next(
                 c for c in b.data["candidates"] if not extended or c["name"] == name
             )
-            fid = await menu("approve")
-            result = await flow.async_configure(
-                fid,
-                {
-                    "candidate": "/".join(
-                        [bid, candidate["adapter_id"], candidate["device_key"]]
-                    )
-                },
-            )
-            async with asyncio.timeout(10):
-                while result["type"] == "progress":
-                    await asyncio.sleep(0.05)
-                    result = await flow.async_configure(fid)
-            assert result["type"] == "create_entry", result.get("reason")
+            fid = await add()
+            pick = "/".join([bid, candidate["adapter_id"], candidate["device_key"]])
+            result = await configure(fid, {"candidate": pick})
+            assert result.get("reason") == "added", result
             await hass.async_block_till_done()
 
-        first = await acceptance.race_approval(hass, rt, peers, menu) if joint else None
+        # A manual scan runs its full time on every proxy and returns to the list.
+        fid = await add()
+        for fake, _, _, _ in peers.values():
+            fake.scan_time = 1
+        result = await configure(fid, {"candidate": "scan"})
+        assert result["step_id"] == "pick" and not result["errors"], result
+        flow.async_abort(fid)
+        assert not any(f.pairs or f.plays for f, _, _, _ in peers.values())
+
+        first = await acceptance.race_approval(hass, rt, peers, add) if joint else None
         for bid in peers:
             if bid != first:
                 await approve(bid, "Room")
@@ -294,13 +322,10 @@ async def test_proxy(tmp_path):
         assert len(entry.data["speakers"][sid]["routes"]) == 3
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
         target = list(peers)[1]
-        fid = await menu("manage")
-        await flow.async_configure(fid, {"speaker": sid})
         settings = {"name": "Studio", "proxy": target}
         if extended:
             settings.update(proxy="auto", preferred=target)
-        result = await flow.async_configure(fid, settings)
-        assert result["type"] == "create_entry"
+        await edit(sid, **settings)
         b = rt.bridges[target]
         fake, api, _, _ = peers[target]
         if extended:
@@ -363,17 +388,30 @@ async def test_proxy(tmp_path):
             output = er.async_get(hass).async_get_entity_id(
                 "media_player", "bluadio", dest
             )
-            lease = api.proxy.book.live()[0]["lease_id"]
-            switched = await flow.async_configure(
-                await menu("switch"), {"target": f"{lease}/{dest}"}
-            )
-            assert switched["type"] == "create_entry", switched.get("reason")
+            # Changing speakers is a stop and a new request, never implicit.
+            for entity, action, data in (
+                (player.entity_id, "media_stop", {}),
+                (
+                    output,
+                    "play_media",
+                    {
+                        "media_content_type": "music",
+                        "media_content_id": f"{hass.config.internal_url}/next.wav",
+                    },
+                ),
+            ):
+                await hass.services.async_call(
+                    "media_player",
+                    action,
+                    {"entity_id": entity, **data},
+                    blocking=True,
+                )
             async with asyncio.timeout(5):
-                while len(fake.connections) < 2:
+                while len(fake.connections) < 2 or len(fake.plays) < 2:
                     await asyncio.sleep(0.05)
             assert fake.connections[-1] == ("onboard", "12:34:56:78:90:AC")
             assert sum(len(p[0].connections) for p in peers.values()) == 2
-            assert sum(len(p[0].plays) for p in peers.values()) == 1
+            assert sum(len(p[0].plays) for p in peers.values()) == 2
             (active,) = api.proxy.book.live()
             assert active["speaker_id"] == dest
             assert sum(len(p[1].proxy.book.live()) for p in peers.values()) == 1
@@ -385,8 +423,7 @@ async def test_proxy(tmp_path):
             await verify_partition(hass, player.entity_id, rt, peers, target)
         other = next(iter(peers))
         rid = entry.data["speakers"][sid]["routes"][other]
-        result = await flow.async_configure(await menu("remove_route"), {"route": rid})
-        assert result["type"] == "create_entry"
+        await edit(sid, remove_route=other)
         assert len(entry.data["speakers"][sid]["routes"]) == 2
         if joint:
             await approve(other, "Room")
@@ -404,6 +441,20 @@ async def test_proxy(tmp_path):
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
         assert len(hass.states.async_all("media_player")) == (2 if extended else 1)
+        # Delete the speaker as the integration page does. Every proxy forgets it.
+        (sub,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+        hass.config_entries.async_remove_subentry(entry, sub.subentry_id)
+        async with asyncio.timeout(10):
+            while sid in entry.data["speakers"]:
+                await asyncio.sleep(0.05)
+        rt = entry.runtime_data
+        await asyncio.gather(*(x.async_refresh() for x in rt.bridges.values()))
+        assert not any(
+            r["speaker_id"] == sid
+            for x in rt.bridges.values()
+            for r in x.data["speakers"]
+        )
+        assert not er.async_get(hass).async_get(player.entity_id)
         await hass.config_entries.async_remove(entry.entry_id)
         if joint:
             assert all(
@@ -517,7 +568,7 @@ async def verify_partition(hass, entity_id, rt, peers, target):
                 blocking=True,
             )
         async with asyncio.timeout(5):
-            while len(fake.plays) != 2:
+            while len(fake.plays) != 3:
                 await asyncio.sleep(0.05)
         (key,) = rt.owners
         assert fake.lookups == 1 and key in rt.uncertain
@@ -525,7 +576,8 @@ async def verify_partition(hass, entity_id, rt, peers, target):
         await bridge.async_refresh()
         assert not bridge.last_update_success
         fake.elapsed += 3600
-        async with asyncio.timeout(10):
+        # Renewals are repeated until the 15-second lease has surely ended.
+        async with asyncio.timeout(20):
             while api.proxy.book.live() or key in rt.renewals:
                 await asyncio.sleep(0.1)
         assert key in rt.uncertain and rt.owners[key]["bridge_id"] == target
@@ -540,7 +592,7 @@ async def verify_partition(hass, entity_id, rt, peers, target):
         while key in rt.owners or key in rt.uncertain:
             await bridge.async_refresh()
             await asyncio.sleep(0.1)
-    assert sum(len(p[0].plays) for p in peers.values()) == 2
+    assert sum(len(p[0].plays) for p in peers.values()) == 3
     assert sum(len(p[0].connections) for p in peers.values()) == 3
 
 

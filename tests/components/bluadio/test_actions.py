@@ -9,6 +9,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.registry import set_title
+
+from .peer import delete, edit, finish, search, settled
 
 
 @pytest.fixture
@@ -52,6 +55,10 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
         if path.startswith("speakers/"):
             assert kw["route"] == speaker["route_id"]
             return {}
+        if path == "scans":
+            return {"scan_id": "scan"}
+        if path == "scans/scan":
+            return {"status": "completed"}
         raise AssertionError(path)
 
     monkeypatch.setattr(Client, "request", request)
@@ -62,23 +69,15 @@ async def rig(hass, contract, mock_config_entry, monkeypatch):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert all(method == "GET" for method, _, _ in calls)
-    flow = hass.config_entries.options
-    result = await flow.async_init(entry.entry_id)
-    fid = result["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "approve"})
-    result = await flow.async_configure(
-        fid,
-        {
-            "candidate": "/".join(
-                (state["bridge_id"], candidate["adapter_id"], candidate["device_key"])
-            )
-        },
+    fid, _ = await search(hass, entry)
+    pick = "/".join(
+        (state["bridge_id"], candidate["adapter_id"], candidate["device_key"])
     )
-    async with asyncio.timeout(10):
-        while result["type"] == "progress":
-            await asyncio.sleep(0.01)
-            result = await flow.async_configure(fid)
-    assert result["type"] == "create_entry", result
+    flow = hass.config_entries.subentries
+    result = await finish(
+        hass, fid, await flow.async_configure(fid, {"candidate": pick})
+    )
+    assert result["reason"] == "added", result
     await hass.async_block_till_done()
     (player,) = hass.states.async_all("media_player")
     return entry, calls, player.entity_id
@@ -112,34 +111,20 @@ async def test_play_and_lost_response(hass, rig):
     assert not entry.runtime_data.owners
 
 
-async def test_manage(hass, rig):
-    entry, _, entity = rig
-    flow = hass.config_entries.options
+async def test_edit_and_delete(hass, rig):
+    entry, calls, entity = rig
     (sid,) = entry.data["speakers"]
-    for remove in (False, True):
-        fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "manage"})
-        form = await flow.async_configure(fid, {"speaker": sid})
-        (bid,) = entry.runtime_data.bridges
-        labels = form["data_schema"].schema["proxy"].container
-        assert labels == {"auto": "auto", bid: "https://bridge"}
-        result = await flow.async_configure(
-            fid,
-            {
-                "name": "Room",
-                "proxy": "auto",
-                "preferred": next(iter(entry.runtime_data.bridges)),
-                "remove": remove,
-            },
-        )
-        assert result["type"] == "create_entry"
-        await hass.async_block_till_done()
-        assert (hass.states.get(entity) is None) == remove
-        if not remove:
-            assert (
-                entry.data["speakers"][sid]["preferred"] in entry.runtime_data.bridges
-            )
-    assert not entry.data["speakers"]
+    (subentry,) = entry.subentries.values()
+    result = await edit(hass, entry, sid, name="Room")
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data["speakers"][sid]["name"] == "Room"
+    assert entry.subentries[subentry.subentry_id].title == "Room"
+    assert hass.states.get(entity)
+    delete(hass, entry, sid)
+    await settled(hass, entry)
+    assert not hass.states.get(entity) and not entry.data["speakers"]
+    assert any(m == "DELETE" and p == "speakers/" + sid for m, p, _ in calls)
 
 
 async def test_unconfirmed_restart(hass, rig, monkeypatch):
@@ -200,15 +185,15 @@ async def test_pending_recovery(hass, rig, monkeypatch):
 async def test_stale_approval(hass, rig):
     from unittest.mock import PropertyMock, patch
 
-    from custom_components.bluadio.options import Options
+    from custom_components.bluadio.speaker_flow import SpeakerFlow
 
     entry, calls, _ = rig
-    flow = Options()
+    flow = SpeakerFlow()
     flow.prior = {}
     calls.clear()
     with (
         patch.object(
-            Options, "config_entry", new_callable=PropertyMock, return_value=entry
+            SpeakerFlow, "entry", new_callable=PropertyMock, return_value=entry
         ),
         pytest.raises(BridgeError, match="Registration changed"),
     ):
@@ -276,19 +261,17 @@ async def test_offline_edits(hass, rig, remove):
     (sid,) = entry.data["speakers"]
     (b,) = rt.bridges.values()
     b.last_update_success = False
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "manage"})
-    await flow.async_configure(fid, {"speaker": sid})
     calls.clear()
-    result = await flow.async_configure(
-        fid, {"name": "New", "remove": remove, "proxy": "auto"}
-    )
-    assert result["reason"] == "deferred" and not calls
+    if remove:
+        delete(hass, entry, sid)
+        await settled(hass, entry)
+        assert entry.data["speakers"][sid]["deleting"]
+        assert not hass.states.get(entity)
+    else:
+        assert (await edit(hass, entry, sid, name="New"))["reason"] == "deferred"
+    assert not calls
     await b.async_refresh()
-    for _ in range(5):
-        await asyncio.sleep(0)
-    await hass.async_block_till_done()
+    await settled(hass, entry)
     assert any(m == ("DELETE" if remove else "PATCH") for m, _, _ in calls)
     assert (sid not in entry.data["speakers"]) == remove
     if not remove:
@@ -304,74 +287,29 @@ async def test_same_name_players_isolated(hass, rig):
     speaker = entry.data["speakers"][sid]
     speakers = {
         **entry.data["speakers"],
-        other: dict(speaker, device_key="other", routes={}),
+        other: dict(speaker, device_key="other", routes={}, subentry_id=None),
     }
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": speakers}
     )
+    await hass.async_block_till_done()
     rt.add(other)
     await hass.async_block_till_done()
     states = hass.states.async_all("media_player")
     assert len(states) == 2
     (second,) = [s.entity_id for s in states if s.entity_id != entity]
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "manage"})
-    await flow.async_configure(fid, {"speaker": sid})
-    await flow.async_configure(fid, {"name": "Room", "remove": True, "proxy": "auto"})
-    await hass.async_block_till_done()
+    delete(hass, entry, sid)
+    await settled(hass, entry)
     assert hass.states.get(second) and not hass.states.get(entity)
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     found = {value for d in devices for _, value in d.identifiers}
     assert other in found and sid not in found and set(rt.bridges) <= found
 
 
-async def test_switch_requires_confirmed_release(hass, rig, monkeypatch):
-    entry, _, _ = rig
-    rt = entry.runtime_data
-    sid, speaker = next(iter(entry.data["speakers"].items()))
-    bid, rid = next(iter(speaker["routes"].items()))
-    key = speaker["device_key"]
-    b = rt.bridges[bid]
-    original = b.data["speakers"][0]
-    adapter = original["adapter_id"]
-    target = dict(speaker, device_key="other", routes={bid: "next"})
-    speakers = {**entry.data["speakers"], "other": target}
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, "speakers": speakers}
-    )
-    b.data["speakers"].append(
-        dict(original, device_key="other", speaker_id="other", route_id="next")
-    )
-    monkeypatch.setattr(b, "async_refresh", AsyncMock())
-    owner = await rt.acquire(key, sid, bid, adapter, rid)
-    calls = []
-
-    async def request(method, path, body=None, **kwargs):
-        calls.append((method, path))
-        if method == "POST" and path.endswith("/commands"):
-            assert body["command"] == "switch_to"
-            return {"request_id": body["request_id"]}
-        return dict(owner, status="draining", termination_confirmed=False)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(rt, "confirm_timeout", 0.3)
-        patch.setattr(b.client, "request", request)
-        with pytest.raises(BridgeError):
-            await rt.switch(key, owner["lease_id"], "other")
-    assert ("POST", "leases") not in calls
-    assert key in rt.owners and "other" not in rt.owners
-    await rt.release(key)
-    owner = await rt.acquire(key, sid, bid, adapter, rid)
-    await rt.switch(key, owner["lease_id"], "other")
-    assert list(rt.owners) == ["other"]
-    await rt.release("other")
-
-
 async def test_cancel_while_saving_never_posts_pair(hass, rig, monkeypatch, contract):
     from unittest.mock import PropertyMock, patch
 
-    from custom_components.bluadio.options import Options
+    from custom_components.bluadio.speaker_flow import SpeakerFlow
 
     entry, calls, _ = rig
     rt = entry.runtime_data
@@ -380,7 +318,7 @@ async def test_cancel_while_saving_never_posts_pair(hass, rig, monkeypatch, cont
         contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0],
         device_key="another",
     )
-    flow = Options()
+    flow = SpeakerFlow()
     flow.prior = {}
     save = rt.save
 
@@ -394,7 +332,7 @@ async def test_cancel_while_saving_never_posts_pair(hass, rig, monkeypatch, cont
     calls.clear()
     with (
         patch.object(
-            Options, "config_entry", new_callable=PropertyMock, return_value=entry
+            SpeakerFlow, "entry", new_callable=PropertyMock, return_value=entry
         ),
         pytest.raises(BridgeError),
     ):
@@ -414,8 +352,8 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
     candidate = dict(
         contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0],
         device_key="another",
+        expires_in_s=600,
     )
-    rt.bridges[bid].data["candidates"] = [candidate]
     original = Client.request
     polled = asyncio.Event()
 
@@ -428,13 +366,17 @@ async def test_interrupt_running_pair(hass, rig, monkeypatch, contract, interrup
             polled.set()
             ended = any(m == "DELETE" and p.startswith("leases/") for m, p, _ in calls)
             return {"status": "cancelled" if ended else "pending", "speaker_id": None}
+        if path == "state":
+            return {
+                **await original(self, method, path, body, **kw),
+                "candidates": [candidate],
+            }
         return await original(self, method, path, body, **kw)
 
     monkeypatch.setattr(Client, "request", request)
     calls.clear()
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "approve"})
+    flow = hass.config_entries.subentries
+    fid, _ = await search(hass, entry)
     pick = "/".join((bid, candidate["adapter_id"], candidate["device_key"]))
     result = await flow.async_configure(fid, {"candidate": pick})
     assert result["type"] == "progress"
@@ -464,24 +406,22 @@ async def test_reload_during_route_edit(hass, rig, monkeypatch):
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": {sid: updated}}
     )
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
     rt = entry.runtime_data
     rt.bridges["second"] = rt.bridges[bid]
     # The request below awaits the reload, which waits for the request.
     monkeypatch.setattr(rt, "close_timeout", 0.05)
-    await flow.async_configure(fid, {"next_step_id": "remove_route"})
 
     async def delayed(*args, **kwargs):
-        del rt.bridges["second"]
+        rt.bridges.pop("second", None)
         await hass.config_entries.async_reload(entry.entry_id)
+        set_title(entry.runtime_data, sid, "Renamed")
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, "speakers": {sid: dict(updated, name="Renamed")}}
         )
 
     monkeypatch.setattr(rt.bridges[bid].client, "request", delayed)
-    result = await flow.async_configure(fid, {"route": "route2"})
-    assert result["reason"] == "expired"
+    result = await edit(hass, entry, sid, remove_route="second")
+    assert result["errors"]["base"] == "changed"
     assert entry.data["speakers"][sid]["name"] == "Renamed"
 
 

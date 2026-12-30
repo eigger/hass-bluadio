@@ -19,6 +19,7 @@ class BridgeError(HomeAssistantError):
 
     update_rejected = False
     status = None  # HTTP status. None means the outcome is unknown.
+    code = None  # The service's error_code, if it sent one.
 
 
 class Client:
@@ -55,6 +56,10 @@ class Client:
                         f"Bluadio HTTP {response.status}. Refresh bridge state."
                     )
                     err.status = response.status
+                    if isinstance(data, dict) and isinstance(
+                        data.get("error_code"), str
+                    ):
+                        err.code = data["error_code"]
                     if method == "POST" and path == "update" and isinstance(data, dict):
                         err.update_rejected = (
                             response.status,

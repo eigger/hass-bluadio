@@ -20,12 +20,14 @@ class Peer:
         self.state = http["GET /v1/state"]["response"]
         self.template = self.state["speakers"].pop()
         self.candidate = http["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
+        self.candidate["expires_in_s"] = 600  # Seen just now.
         self.state["candidates"] = [self.candidate]
         self.update = http["GET /v1/update"]["response"]
         self.calls = []
         self.lease = {}
         self.job = None
         self.finish = True
+        self.scan_starts = "completed"
         self.fault = {}
         self.drains = 0
         self.gates = {}
@@ -75,6 +77,16 @@ class Peer:
             if method == "DELETE" and self.job["status"] == "pending":
                 self.job["status"] = "cancelled"
             return self.job
+        if path == "scans":
+            self.scan = self.scan_starts
+            return {"scan_id": "scan"}
+        if path == "scans/scan":
+            return {"status": self.scan}
+        if path == "discovery":
+            self.state["discovery_enabled"] = body["enabled"]
+            return {}
+        if path == "session":
+            return None
         if path.startswith("requests/"):
             return missing(404)
         if path.startswith("speakers/") and method == "DELETE":
@@ -90,12 +102,28 @@ class Peer:
         self.state["speakers"] = [dict(self.template, speaker_id=sid)]
 
 
+async def add(hass, entry):
+    """Open "Add speaker". The first screen explains and asks to scan."""
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "speaker"), context={"source": "user"}
+    )
+    return result.get("flow_id"), result
+
+
+async def search(hass, entry):
+    """Open "Add speaker" and let the scan finish."""
+    fid, result = await add(hass, entry)
+    if fid is None or result["type"] != "form":
+        return fid, result
+    flow = hass.config_entries.subentries
+    return fid, await finish(hass, fid, await flow.async_configure(fid, {}))
+
+
 async def approve(hass, entry, peer):
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "approve"})
+    fid, _ = await search(hass, entry)
     c = peer.candidate
     pick = "/".join((peer.state["bridge_id"], c["adapter_id"], c["device_key"]))
+    flow = hass.config_entries.subentries
     return fid, await flow.async_configure(fid, {"candidate": pick})
 
 
@@ -103,11 +131,35 @@ async def finish(hass, fid, result):
     async with asyncio.timeout(5):
         while result["type"] == "progress":
             await asyncio.sleep(0.01)
-            result = await hass.config_entries.options.async_configure(fid)
+            result = await hass.config_entries.subentries.async_configure(fid)
     return result
+
+
+async def edit(hass, entry, sid, **values):
+    """Reconfigure a speaker. Unset fields keep the form's defaults."""
+    (subentry,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+    flow = hass.config_entries.subentries
+    form = await flow.async_init(
+        (entry.entry_id, "speaker"),
+        context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
+    )
+    return await flow.async_configure(form["flow_id"], values)
+
+
+def delete(hass, entry, sid):
+    """What Home Assistant does when the user deletes a speaker."""
+    (subentry,) = [s for s in entry.subentries.values() if s.unique_id == sid]
+    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
 
 
 async def until(check):
     async with asyncio.timeout(5):
         while not check():
             await asyncio.sleep(0.01)
+
+
+async def settled(hass, entry):
+    """Wait for update listeners and the cleanup they start."""
+    await hass.async_block_till_done()
+    await until(lambda: not entry.runtime_data.syncing)
+    await hass.async_block_till_done()

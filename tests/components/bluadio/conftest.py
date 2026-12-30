@@ -12,9 +12,11 @@ import json
 from pathlib import Path
 
 import pytest
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bluadio.api import Client
+from custom_components.bluadio.registry import find_device
 
 
 @pytest.fixture
@@ -52,3 +54,22 @@ def mock_config_entry(contract):
             "scopes": {key: ["control", "update"]},
         },
     )
+
+
+@pytest.fixture
+def remove(hass_ws_client):
+    """Delete a device the way its page in Home Assistant does."""
+
+    async def run(hass, entry, ident):
+        assert await async_setup_component(hass, "config", {})
+        client = await hass_ws_client(hass)
+        await client.send_json_auto_id(
+            {
+                "type": "config/device_registry/remove_config_entry",
+                "config_entry_id": entry.entry_id,
+                "device_id": find_device(entry.runtime_data, ident).id,
+            }
+        )
+        return await client.receive_json()
+
+    return run

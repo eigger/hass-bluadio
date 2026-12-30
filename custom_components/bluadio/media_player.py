@@ -18,7 +18,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
 
     def add(key):
-        async_add_entities([Player(key, sessions)])
+        speaker = entry.data["speakers"][key]
+        if speaker.get("deleting") or speaker["subentry_id"] not in entry.subentries:
+            return  # Deleted while this platform was being set up.
+        async_add_entities(
+            [Player(key, sessions)],
+            config_subentry_id=speaker["subentry_id"],
+        )
 
     sessions.add = add
     for key in entry.data["speakers"]:
@@ -94,6 +100,7 @@ class Player(MediaPlayerEntity):
                 fixed
                 and fixed != bid
                 or not b
+                or bid in self.sessions.removing
                 or not b.last_update_success
                 or b.data.get("maintenance", True)
             ):
@@ -159,6 +166,14 @@ class Player(MediaPlayerEntity):
     @property
     def available(self):
         return bool(self.route() or self.key in self.sessions.owners)
+
+    @property
+    def extra_state_attributes(self):
+        """The connection belongs to a session, so it is state, not a setting."""
+        owner = self.sessions.owners.get(self.key)
+        return {
+            "proxy": self.sessions.proxy_name(owner["bridge_id"]) if owner else None
+        }
 
     @property
     def state(self):

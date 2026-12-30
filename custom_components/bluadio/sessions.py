@@ -8,10 +8,13 @@ from uuid import uuid4
 
 from homeassistant.components import persistent_notification
 from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
+from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
+from .registry import link, mark_deleted
 
 
 def newer_records():
@@ -51,6 +54,9 @@ class Records(Store):
 
 class Sessions:
     renew_interval = 5
+    renew_timeout = 3
+    renew_retry = 1
+    lease_time = 15  # The service ends a lease this long after the last renewal.
     confirm_timeout = 10  # The service allows 8 seconds for a disconnect.
     close_timeout = 15
 
@@ -64,6 +70,7 @@ class Sessions:
         self.renewals = {}
         self.uncertain = set()
         self.syncing = set()
+        self.removing = set()  # Proxies being removed. Nothing may start there.
         self.unchecked = set(bridges)
         self.seen = set()
         self.closed = False
@@ -81,7 +88,7 @@ class Sessions:
         now = self.hass.loop.time()
         found = {}
         for bid, b in self.bridges.items():
-            if not b.last_update_success:
+            if not b.last_update_success or bid in self.removing:
                 continue
             for c in b.data["candidates"]:
                 if (
@@ -97,21 +104,32 @@ class Sessions:
                 found[key] = bid, latest
         return found
 
+    def proxy_name(self, bid):
+        """The name the user gave the proxy, or its address."""
+        devices = dr.async_get(self.hass)
+        device = devices.async_get_device(identifiers={(DOMAIN, bid)})
+        if device and device.name_by_user:
+            return device.name_by_user
+        bridge = self.bridges.get(bid)
+        if not bridge:
+            return bid[:8]
+        url = URL(bridge.client.base)
+        return url.host if url.port == 8787 else f"{url.host}:{url.port}"
+
     def stop_notifications(self):
         if self.expiration:
             self.expiration.cancel()
         persistent_notification.async_dismiss(self.hass, DOMAIN)
 
     def notify(self):
-        registered = {s["device_key"] for s in self.entry.data["speakers"].values()}
         if self.expiration:
             self.expiration.cancel()
-        # Announce confirmed speakers only. Other audio devices nearby, such as
-        # televisions and headsets, are listed when approving a pairing.
+        # Announce confirmed speakers only, and only until the first one is added.
+        # Neighbours' devices would otherwise keep raising notifications.
         candidates = [
             (bid, c)
             for bid, c in self.candidates().values()
-            if c["capability"] == "a2dp_sink"
+            if c["capability"] == "a2dp_sink" and not self.entry.data["speakers"]
         ]
         if candidates:
             deadline = min(
@@ -119,17 +137,15 @@ class Sessions:
                 for bid, c in candidates
             )
             self.expiration = self.hass.loop.call_at(deadline, self.notify)
-        fresh = (
-            {c["device_key"] for _, c in candidates} - registered - self.ignored.keys()
-        )
+        fresh = {c["device_key"] for _, c in candidates} - self.ignored.keys()
         if fresh == self.notified:
             return
         self.notified = fresh
         if fresh:
             message = (
-                f"스피커 {len(fresh)}개를 발견했습니다. Bluadio 구성에서 페어링 승인을 여세요."
+                f"스피커 {len(fresh)}개를 발견했습니다. 설정 → 기기 및 서비스 → Bluadio에서 스피커 추가를 선택하세요."
                 if self.hass.config.language == "ko"
-                else f"Found {len(fresh)} speakers. Open Bluadio configuration and select Approve pairing."
+                else f"Found {len(fresh)} speakers. Open Settings → Devices & services → Bluadio and select Add speaker."
             )
             persistent_notification.async_create(
                 self.hass, message, title="Bluadio", notification_id=DOMAIN
@@ -154,7 +170,8 @@ class Sessions:
         # Without records, a proxy that has not answered yet may still be playing.
         held = self.bridges if lost else self.data.get("held", [])
         self.data["held"] = sorted(set(held) & self.bridges.keys())
-        if self.adopt() or lost:
+        # Deleted while not running. Decide before a pairing could be confirmed.
+        if any((self.adopt(), mark_deleted(self), lost)):
             await self.save()
         # An unreachable bridge keeps its records until a refresh succeeds.
         await self.cleanup(k for k, o in self.owners.items() if self.online(o))
@@ -292,6 +309,7 @@ class Sessions:
                 pending["route_id"] = job["route_id"]
             elif job["status"] not in ("failed", "cancelled", "unknown"):
                 raise BridgeError("Pairing is unresolved.")
+        mark_deleted(self)
         if pending.get("cancelled") and pending.get("route_id"):
             await client.request("DELETE", "speakers/" + sid, route=pending["route_id"])
             self.check_open()
@@ -320,6 +338,7 @@ class Sessions:
             self.hass.config_entries.async_update_entry(
                 self.entry, data={**self.entry.data, "speakers": speakers}
             )
+            link(self, sid)
             if first and hasattr(self, "add"):
                 self.add(sid)
         del self.data["pending"][key]
@@ -443,23 +462,40 @@ class Sessions:
             )
         )
 
-    async def renew(self, key, owner):
-        try:
-            while self.owners.get(key) is owner:
-                await asyncio.sleep(self.renew_interval)
-                path = "leases/" + owner["lease_id"]
-                result = await self.client(owner).request(
-                    "PUT",
-                    path,
-                    {
-                        k: owner[k]
-                        for k in ("controller_id", "device_key", "generation")
-                    },
-                )
-                if not self.matches(owner, result) or result.get("status") != "active":
+    async def renew(self, key, owner, until):
+        """Extend the lease. One late or lost reply must not end the playback.
+
+        The lease outlives a few failed attempts, counted from the last request
+        that is known to have arrived. Renewing twice is safe. A clear refusal or
+        the end of the lease goes to release, never to a new lease.
+        """
+        path = "leases/" + owner["lease_id"]
+        body = {k: owner[k] for k in ("controller_id", "device_key", "generation")}
+        clock = self.hass.loop.time
+        # A slow grant leaves little time. Always try before the lease ends.
+        left = until - clock() - self.renew_timeout
+        delay = max(0, min(self.renew_interval, left))
+        while self.owners.get(key) is owner:
+            await asyncio.sleep(delay)
+            start = clock()
+            if start >= until:
+                break
+            # A reply may be slow every time. Wait for the last one to the end.
+            left = until - start
+            limit = left if left < 2 * self.renew_timeout else self.renew_timeout
+            try:
+                async with asyncio.timeout(limit):
+                    result = await self.client(owner).request("PUT", path, body)
+            except (BridgeError, TimeoutError) as err:
+                status = getattr(err, "status", None)
+                if status and status < 500:
                     break
-        except BridgeError:
-            pass
+                delay = self.renew_retry
+                continue
+            if not self.matches(owner, result) or result.get("status") != "active":
+                break
+            until = start + self.lease_time
+            delay = self.renew_interval
         if self.owners.get(key) is owner:
             self.uncertain.add(key)
             async with self.locks[key]:
@@ -471,7 +507,7 @@ class Sessions:
                         pass
 
     async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
-        if self.closed or key in self.owners:
+        if self.closed or key in self.owners or bridge_id in self.removing:
             raise BridgeError.translated("stop_first")
         self.check_held(speaker_id)
         # Services reject any generation they have already seen. The clock keeps
@@ -498,6 +534,7 @@ class Sessions:
         owner["accepted"] = False
         self.uncertain.add(key)
         await self.save()
+        until = self.hass.loop.time() + self.lease_time
         result = await self.client(owner).request(
             "POST", "leases", {k: v for k, v in owner.items() if k != "accepted"}
         )
@@ -513,54 +550,9 @@ class Sessions:
         await self.save()
         self.uncertain.discard(key)
         self.renewals[key] = self.entry.async_create_background_task(
-            self.hass, self.renew(key, owner), "Bluadio lease"
+            self.hass, self.renew(key, owner, until), "Bluadio lease"
         )
         return owner
-
-    async def switch(self, old_key, lease_id, target_id):
-        target = self.entry.data["speakers"].get(target_id)
-        if not target or target["device_key"] == old_key:
-            raise BridgeError("Select another speaker.")
-        key = target["device_key"]
-        first, second = sorted((key, old_key))
-        async with self.locks[first], self.locks[second]:
-            owner = self.owners.get(old_key)
-            if (
-                not owner
-                or owner["lease_id"] != lease_id
-                or key in self.owners
-                or key in self.data["pending"]
-                or self.entry.data["speakers"].get(target_id) != target
-                or target.get("deleting")
-            ):
-                raise BridgeError("Output changed. Select the speakers again.")
-            self.check_held(target_id)
-            bid = owner["bridge_id"]
-            bridge = self.bridges[bid]
-            await bridge.async_refresh()
-            route = target["routes"].get(bid)
-            if (
-                not route
-                or not bridge.last_update_success
-                or bridge.data["maintenance"]
-                or target.get("fixed") not in (None, bid)
-                or not any(
-                    s["speaker_id"] == target_id
-                    and s["device_key"] == key
-                    and s["route_id"] == route
-                    and s["adapter_id"] == owner["adapter_id"]
-                    and s["bond_state"] == "paired"
-                    for s in bridge.data["speakers"]
-                )
-            ):
-                raise BridgeError("Check the target route.")
-            await self.command(
-                old_key, "switch_to", {"expected_active_id": owner["speaker_id"]}
-            )
-            await self.release(old_key, wait=True)
-            await self.acquire(key, target_id, bid, owner["adapter_id"], route)
-            await self.command(key, "connect", {})
-            await bridge.async_refresh()
 
     async def command(self, key, command, args):
         owner = self.owners[key]

@@ -8,6 +8,7 @@ from uuid import uuid4
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from yarl import URL
@@ -15,7 +16,8 @@ from yarl import URL
 from . import revoke
 from .api import BridgeError, Client
 from .const import DOMAIN
-from .options import Options
+from .registry import SPEAKER
+from .speaker_flow import SpeakerFlow
 
 
 def origin(value):
@@ -36,10 +38,10 @@ def origin(value):
 class Flow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
-    @staticmethod
+    @classmethod
     @callback
-    def async_get_options_flow(config_entry):
-        return Options()
+    def async_get_supported_subentry_types(cls, config_entry):
+        return {SPEAKER: SpeakerFlow}
 
     address = ""
     expected = None
@@ -63,11 +65,25 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return await self.async_step_user()
 
-    async def async_step_reauth(self, entry_data):
-        entry = self._get_reauth_entry()
+    async def async_step_reconfigure(self, user_input=None):
+        """Register one of the proxies again, for example after a new address."""
+        entry = self._get_reconfigure_entry()
+        bridges = entry.data["bridges"]
+        if user_input is None and len(bridges) > 1:
+            devices = dr.async_get(self.hass)
+            names = {}
+            for bid, config in bridges.items():
+                names[bid] = URL(config["address"]).host
+                device = devices.async_get_device(identifiers={(DOMAIN, bid)})
+                if device and device.name_by_user:
+                    names[bid] = f"{device.name_by_user} ({names[bid]})"
+            return self.async_show_form(
+                step_id="reconfigure",
+                data_schema=vol.Schema({vol.Required("bridge"): vol.In(names)}),
+            )
         self.replacing = True
-        self.expected = self.context["bridge_id"]
-        self.address = entry.data["bridges"][self.expected]["address"]
+        self.expected = user_input["bridge"] if user_input else next(iter(bridges))
+        self.address = bridges[self.expected]["address"]
         return await self.async_step_user()
 
     async def async_step_user(self, user_input=None):
@@ -163,7 +179,9 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_update_entry(entry, data=data)
                 committed = True
                 self.hass.config_entries.async_schedule_reload(entry.entry_id)
-                return self.async_abort(reason="added")
+                return self.async_abort(
+                    reason="reconfigure_successful" if self.replacing else "added"
+                )
             self._abort_if_unique_id_configured()
             result = self.async_create_entry(title="Bluadio", data=data)
             committed = True

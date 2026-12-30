@@ -9,6 +9,13 @@
           "fingerprint": "Certificate fingerprint",
           "code": "One-time code"
         }
+      },
+      "reconfigure": {
+        "title": "Register a proxy again",
+        "description": "Speakers and settings are kept.",
+        "data": {
+          "bridge": "Proxy"
+        }
       }
     },
     "error": {
@@ -18,114 +25,8 @@
     "abort": {
       "already_configured": "Already registered.",
       "added": "Proxy added.",
-      "unsupported": "Unsupported API."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "menu_options": {
-          "scan": "Scan now",
-          "discovery": "Automatic discovery",
-          "approve": "Approve pairing",
-          "manage": "Manage speaker",
-          "proxy": "Reauthenticate or remove proxy",
-          "ignore": "Ignore on all proxies",
-          "restore": "Show ignored speaker again",
-          "cancel": "Cancel pairing",
-          "remove_route": "Remove one route",
-          "switch": "Switch output"
-        }
-      },
-      "scan": {
-        "title": "Scan now",
-        "data": {
-          "bridge": "Proxy"
-        }
-      },
-      "discovery": {
-        "title": "Automatic discovery",
-        "data": {
-          "bridge": "Proxy",
-          "enabled": "Enabled"
-        }
-      },
-      "approve": {
-        "title": "Approve pairing",
-        "data": {
-          "candidate": "Speaker and route",
-          "name": "Speaker name"
-        }
-      },
-      "manage": {
-        "title": "Manage speaker",
-        "data": {
-          "speaker": "Speaker"
-        }
-      },
-      "edit": {
-        "title": "Manage speaker",
-        "data": {
-          "name": "Speaker name",
-          "preferred": "Preferred proxy in automatic mode (auto for no preference)",
-          "proxy": "Proxy",
-          "remove": "Remove speaker and all routes"
-        }
-      },
-      "proxy": {
-        "title": "Reauthenticate or remove proxy",
-        "data": {
-          "bridge": "Proxy",
-          "remove": "Remove instead of reauthenticating"
-        }
-      },
-      "ignore": {
-        "title": "Ignore on all proxies",
-        "data": {
-          "speaker": "Speaker and route"
-        }
-      },
-      "restore": {
-        "title": "Show ignored speaker again",
-        "data": {
-          "speaker": "Speaker and route"
-        }
-      },
-      "cancel": {
-        "title": "Cancel pairing",
-        "data": {
-          "job": "Speaker and route"
-        }
-      },
-      "remove_route": {
-        "title": "Remove one route",
-        "data": {
-          "route": "Speaker and route"
-        }
-      },
-      "switch": {
-        "title": "Switch output",
-        "description": "Stop playback and connect another speaker on this adapter. Select media again after switching.",
-        "data": {
-          "target": "Current output → New output"
-        }
-      }
-    },
-    "abort": {
-      "failed": "Check the bridge and pairing state before trying again.",
-      "expired": "No valid candidate. Put the speaker in pairing mode and scan again.",
-      "scanning": "Scan started. Return to Approve pairing.",
-      "busy": "Run the media_player.media_stop action and check pending operations. Select automatic before removing a pinned route.",
-      "reauth": "Open the reauthentication card in Devices & services.",
-      "in_use": "Remove routes first. For the last proxy remove the integration.",
-      "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
-      "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
-      "not_loaded": "Bluadio is loading. Open this menu again shortly.",
-      "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
-      "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device."
-    },
-    "progress": {
-      "pair": "Pairing the speaker. Close this dialog to cancel."
+      "unsupported": "Unsupported API.",
+      "reconfigure_successful": "Proxy registered again."
     }
   },
   "exceptions": {
@@ -170,6 +71,99 @@
     },
     "newer_records": {
       "message": "Saved records come from a newer Bluadio version. Update Bluadio or restore a matching backup."
+    },
+    "proxy_busy": {
+      "message": "Stop all speakers and finish pairing before removing a proxy."
+    },
+    "last_proxy": {
+      "message": "This is the only proxy. Add another one first, or delete the Bluadio integration."
+    },
+    "proxy_pinned": {
+      "message": "A speaker is set to play only through this proxy. Reconfigure that speaker first."
+    },
+    "proxy_offline": {
+      "message": "The proxy did not confirm the removal. Bring it online and try again."
+    },
+    "not_loaded": {
+      "message": "Bluadio is not loaded. Try again shortly."
+    },
+    "proxy_refused": {
+      "message": "The proxy cannot remove this now. Wait until playback and updates have finished, then try again."
+    }
+  },
+  "config_subentries": {
+    "speaker": {
+      "entry_type": "Speaker",
+      "initiate_flow": {
+        "user": "Add speaker",
+        "reconfigure": "Change speaker settings"
+      },
+      "step": {
+        "user": {
+          "title": "Add speaker",
+          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first, then submit to scan. This takes up to 30 seconds."
+        },
+        "pick": {
+          "title": "Choose a speaker",
+          "description": "Submitting pairs the selected speaker. Keep it in pairing mode.",
+          "data": {
+            "candidate": "Speaker"
+          }
+        },
+        "reconfigure": {
+          "title": "Speaker settings",
+          "data": {
+            "name": "Name",
+            "proxy": "Play through",
+            "preferred": "Preferred proxy when automatic",
+            "remove_route": "Remove the connection through this proxy"
+          },
+          "data_description": {
+            "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
+            "remove_route": "The speaker stays connected through its other proxies."
+          }
+        }
+      },
+      "progress": {
+        "scan": "Scanning for speakers. This takes up to 30 seconds.",
+        "pair": "Pairing. Close this window to cancel."
+      },
+      "error": {
+        "nothing_found": "No new speaker found. Check that it is in pairing mode, near the proxy and disconnected from other devices, then try again. Speakers that are already added are not listed.",
+        "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
+        "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
+        "scan_failed": "The scan did not finish. Try again. If it keeps failing, restart the Bluadio service on the proxy.",
+        "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
+        "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device.",
+        "expired": "That speaker is no longer visible. Put it in pairing mode and scan again.",
+        "failed": "That did not work. Check that the speaker is in pairing mode and the proxy responds, then try again.",
+        "busy": "This speaker is in use. Stop it with the media_player.media_stop action, then try again.",
+        "cleaning": "This speaker was deleted, but a proxy has not confirmed the removal yet. Bring all proxies online and try again shortly.",
+        "changed": "The speaker changed in the meantime. Check the values and submit again.",
+        "name": "Enter a name.",
+        "pinned": "Pick another proxy to play through before removing this one.",
+        "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
+        "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
+        "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
+        "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
+        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
+        "choose": "Choose a speaker first."
+      },
+      "abort": {
+        "added": "Speaker added.",
+        "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
+        "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
+        "gone": "This speaker is no longer registered. You can delete it here.",
+        "not_loaded": "Bluadio is loading. Try again shortly.",
+        "reconfigure_successful": "Settings saved."
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "automatic_scan": {
+        "name": "Automatic speaker scan"
+      }
     }
   }
 }
