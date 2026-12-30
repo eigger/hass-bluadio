@@ -115,7 +115,7 @@
       "failed": "프록시와 페어링 상태를 확인하세요.",
       "expired": "유효한 후보가 없습니다. 다시 검색하세요.",
       "scanning": "검색을 시작했습니다. 페어링 승인을 다시 여세요.",
-      "busy": "재생을 중지하고 대기 작업을 확인하세요. 고정 경로를 지우려면 자동으로 바꾸세요.",
+      "busy": "media_player.media_stop 액션으로 정지하고 대기 작업을 확인하세요. 고정 경로를 지우려면 자동으로 바꾸세요.",
       "reauth": "기기 및 서비스에서 재인증 카드를 여세요.",
       "in_use": "먼저 경로를 제거하세요. 마지막 프록시는 통합을 삭제하세요.",
       "deferred": "변경을 저장했습니다. 나머지 경로에는 프록시가 응답하고 재생이 끝나면 적용합니다.",
@@ -128,7 +128,7 @@
   },
   "exceptions": {
     "update_blocked": {
-      "message": "재생을 중지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
+      "message": "media_player.media_stop 액션으로 정지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
     },
     "update_review": {
       "message": "업데이트를 다시 보내지 않았습니다. 프록시에서 이전 요청 결과와 설치 버전을 확인하세요."
@@ -143,13 +143,13 @@
       "message": "재생할 미디어를 먼저 선택하세요."
     },
     "stop_first": {
-      "message": "먼저 이전 재생을 중지하세요."
+      "message": "먼저 media_player.media_stop 액션으로 이전 재생을 정지하세요."
     },
     "lease": {
-      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 정지를 누르세요."
+      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 media_player.media_stop 액션을 실행하세요."
     },
     "restore": {
-      "message": "이전 프록시를 다시 연결한 후 정지를 누르세요."
+      "message": "이전 프록시를 다시 연결한 후 media_player.media_stop 액션을 실행하세요."
     },
     "switch_timeout": {
       "message": "기존 출력이 중지됐는지 확인한 후 전환하세요."
@@ -158,7 +158,7 @@
       "message": "출력 종료를 확인하지 못했습니다. 이전 프록시를 다시 연결하세요."
     },
     "unknown_command": {
-      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 정지를 누르세요."
+      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 media_player.media_stop 액션을 실행하세요."
     },
     "connection": {
       "message": "프록시 연결과 인증서 지문을 확인하세요."

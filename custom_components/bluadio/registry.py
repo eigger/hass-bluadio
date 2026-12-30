@@ -19,6 +19,19 @@ def save_speaker(runtime, sid, speaker):
     )
 
 
+def find_device(runtime, identifier):
+    """Look only at this entry's devices, which works on every supported HA."""
+    devices = dr.async_get(runtime.hass)
+    return next(
+        (
+            d
+            for d in dr.async_entries_for_config_entry(devices, runtime.entry.entry_id)
+            if (DOMAIN, identifier) in d.identifiers
+        ),
+        None,
+    )
+
+
 async def synchronize(runtime, sid):
     """Called under the device lock. A failed route cannot block its peers."""
     speaker = runtime.entry.data["speakers"][sid]
@@ -68,7 +81,7 @@ async def synchronize(runtime, sid):
     ):
         return False
     registry = dr.async_get(runtime.hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, sid)})
+    device = find_device(runtime, sid)
     if deleting and not routes:
         runtime.ignored[key] = speaker["name"]
         await runtime.save()

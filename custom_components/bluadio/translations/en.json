@@ -115,7 +115,7 @@
       "failed": "Check the bridge and pairing state before trying again.",
       "expired": "No valid candidate. Scan again.",
       "scanning": "Scan started. Return to Approve pairing.",
-      "busy": "Stop playback and check pending operations. Select automatic before removing a pinned route.",
+      "busy": "Run the media_player.media_stop action and check pending operations. Select automatic before removing a pinned route.",
       "reauth": "Open the reauthentication card in Devices & services.",
       "in_use": "Remove routes first. For the last proxy remove the integration.",
       "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
@@ -128,7 +128,7 @@
   },
   "exceptions": {
     "update_blocked": {
-      "message": "Stop playback, wait for maintenance to finish and check installed versions and API compatibility."
+      "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
     },
     "update_review": {
       "message": "No update was repeated. Check the previous result and installed version on the proxy."
@@ -143,13 +143,13 @@
       "message": "Choose media before resuming playback."
     },
     "stop_first": {
-      "message": "Stop the previous session first."
+      "message": "Run the media_player.media_stop action for the previous session first."
     },
     "lease": {
-      "message": "Lease was not confirmed. Stop before trying again."
+      "message": "Lease was not confirmed. Run the media_player.media_stop action before trying again."
     },
     "restore": {
-      "message": "Restore the previous bridge and stop the session."
+      "message": "Restore the previous bridge and run the media_player.media_stop action."
     },
     "switch_timeout": {
       "message": "Check the original output before switching."
@@ -158,7 +158,7 @@
       "message": "Output termination is unconfirmed. Restore the previous bridge."
     },
     "unknown_command": {
-      "message": "Command outcome unknown. Stop before trying again."
+      "message": "Command outcome unknown. Run the media_player.media_stop action before trying again."
     },
     "connection": {
       "message": "Check bridge connectivity and certificate fingerprint."

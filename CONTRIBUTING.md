@@ -24,13 +24,13 @@ Use an isolated Linux environment without host Bluetooth or audio devices. The f
 export BLUADIO_SOURCE=/path/to/isolated/service-copy
 target=$(mktemp -d)
 python -m pip install --no-deps --target "$target" "$BLUADIO_SOURCE"
-PYTHONPATH="$target" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 BLUADIO_H4=1 \
+PYTHONPATH="$target" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 BLUADIO_H4=1 BLUADIO_H5=1 \
   BLUADIO_ZIP=dist/bluadio.zip python -B -m pytest -p pytest_asyncio.plugin tools/test_live.py
 ```
 
-Omit BLUADIO_ZIP to test the checkout. Omit BLUADIO_H4 for the basic CLI and simulated radio tests. The extended suite uses local TLS proxies, the HA speech endpoint and MPV’s null output. To measure virtual outputs separately, follow the service’s audio smoke test instructions.
+BLUADIO_H5 adds discovery records, two approvals submitted at once, pairing longer than a lease, an automation that speaks, and request counts per proxy. It needs a network interface for mDNS and a free port 8123. An internal container network is enough. Omit BLUADIO_ZIP to test the checkout. Omit BLUADIO_H4 for the basic CLI and simulated radio tests. The extended suite uses local TLS proxies, the HA speech endpoint and MPV’s null output. To measure virtual outputs separately, follow the service’s audio smoke test instructions.
 
-BLUADIO_ZIP을 생략하면 현재 소스에서 시험합니다. BLUADIO_H4를 생략하면 기본 CLI·모의 무선 시험만 실행합니다. 확장 시험은 로컬 TLS 프록시, HA 음성 엔드포인트와 MPV의 무음 출력을 사용합니다. 가상 출력 측정은 서비스 저장소의 오디오 시험 안내를 따릅니다.
+BLUADIO_H5는 발견 정보, 동시 승인 두 건, 임대보다 긴 페어링, 음성 자동화와 프록시별 요청 횟수를 추가로 확인합니다. mDNS용 네트워크 인터페이스와 비어 있는 8123 포트가 필요하며 외부와 차단된 컨테이너 네트워크면 충분합니다. BLUADIO_ZIP을 생략하면 현재 소스에서 시험합니다. BLUADIO_H4를 생략하면 기본 CLI·모의 무선 시험만 실행합니다. 확장 시험은 로컬 TLS 프록시, HA 음성 엔드포인트와 MPV의 무음 출력을 사용합니다. 가상 출력 측정은 서비스 저장소의 오디오 시험 안내를 따릅니다.
 
 ## Pull requests · 변경 제안
 
