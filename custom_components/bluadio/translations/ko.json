@@ -108,6 +108,12 @@
     },
     "seek_range": {
       "message": "프록시가 아직 받지 않았거나 이미 버린 구간입니다. 잠시 후 다시 시도하거나 현재 위치에 가까운 곳을 고르세요."
+    },
+    "proxy_in_use": {
+      "message": "스피커 재생을 정지하고 페어링이 끝난 뒤 프록시를 바꾸세요."
+    },
+    "proxy_changed": {
+      "message": "스피커 등록이 바뀌었습니다. 페이지를 새로고침한 뒤 다시 선택하세요."
     }
   },
   "config_subentries": {
@@ -221,6 +227,77 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "bluetooth": {
+        "name": "블루투스 연결",
+        "state_attributes": {
+          "proxy": {
+            "name": "프록시"
+          }
+        }
+      },
+      "status": {
+        "name": "동작 상태"
+      }
+    },
+    "select": {
+      "proxy": {
+        "name": "프록시",
+        "state": {
+          "auto": "자동"
+        }
+      }
+    },
+    "sensor": {
+      "active": {
+        "name": "사용 중인 스피커",
+        "state": {
+          "none": "없음"
+        }
+      },
+      "adapter": {
+        "name": "블루투스 어댑터",
+        "state": {
+          "ok": "정상",
+          "powered_off": "꺼짐",
+          "unavailable": "사용 불가"
+        },
+        "state_attributes": {
+          "adapters": {
+            "name": "어댑터"
+          }
+        }
+      },
+      "address": {
+        "name": "주소"
+      },
+      "error": {
+        "name": "마지막 오류",
+        "state": {
+          "none": "없음",
+          "adapter_unavailable": "블루투스 어댑터 사용 불가",
+          "bond_missing": "페어링 정보 없음",
+          "disconnected": "연결 끊김",
+          "lease_expired": "세션 만료",
+          "media_unauthorized": "미디어 접근 거부",
+          "origin_denied": "허용되지 않은 미디어 주소",
+          "playback_failed": "재생 실패",
+          "sink_missing": "오디오 출력 없음",
+          "timeout": "시간 초과",
+          "unsupported_media": "지원하지 않는 미디어",
+          "unsupported_profile": "오디오 스피커 아님",
+          "other": "기타"
+        },
+        "state_attributes": {
+          "code": {
+            "name": "코드"
+          },
+          "proxy": {
+            "name": "프록시"
+          }
+        }
+      }
+    },
     "switch": {
       "keep_connected": {
         "name": "블루투스 연결 유지"

@@ -62,6 +62,7 @@ async def async_setup_entry(hass, entry):
     entry.async_on_unload(entry.add_update_listener(updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     reconcile(entry.runtime_data)  # Something may have been deleted meanwhile.
+    entry.runtime_data.refresh_selects()
     schedule_sync(entry.runtime_data)
     for bridge in bridges.values():
         entry.async_on_unload(
@@ -82,12 +83,18 @@ async def updated(hass, entry):
         if not group(entry, PROXY):
             setup_proxies(rt)
             rt.add_updates()
+            for bid in rt.bridges:
+                for add in rt.adders[PROXY]:
+                    add(bid)
         missing = not group(entry, SPEAKER)
         reconcile(rt)
         if missing:
             for sid in entry.data["speakers"]:
                 rt.add(sid)
                 rt.add_switch(sid)
+                for add in rt.adders[SPEAKER]:
+                    add(sid)
+        rt.refresh_selects()
 
 
 async def async_remove_config_entry_device(hass, entry, device):

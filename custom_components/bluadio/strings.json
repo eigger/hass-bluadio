@@ -108,6 +108,12 @@
     },
     "seek_range": {
       "message": "The proxy does not hold this part of the track. Try again shortly, or choose a position closer to the current one."
+    },
+    "proxy_in_use": {
+      "message": "Stop the speaker and let pairing finish before changing its proxy."
+    },
+    "proxy_changed": {
+      "message": "The speaker's registration changed. Refresh the page and choose again."
     }
   },
   "config_subentries": {
@@ -221,6 +227,77 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "bluetooth": {
+        "name": "Bluetooth connection",
+        "state_attributes": {
+          "proxy": {
+            "name": "Proxy"
+          }
+        }
+      },
+      "status": {
+        "name": "Status"
+      }
+    },
+    "select": {
+      "proxy": {
+        "name": "Proxy",
+        "state": {
+          "auto": "Automatic"
+        }
+      }
+    },
+    "sensor": {
+      "active": {
+        "name": "Speaker in use",
+        "state": {
+          "none": "None"
+        }
+      },
+      "adapter": {
+        "name": "Bluetooth adapter",
+        "state": {
+          "ok": "OK",
+          "powered_off": "Off",
+          "unavailable": "Unavailable"
+        },
+        "state_attributes": {
+          "adapters": {
+            "name": "Adapters"
+          }
+        }
+      },
+      "address": {
+        "name": "Address"
+      },
+      "error": {
+        "name": "Last error",
+        "state": {
+          "none": "None",
+          "adapter_unavailable": "Bluetooth adapter unavailable",
+          "bond_missing": "Pairing missing",
+          "disconnected": "Disconnected",
+          "lease_expired": "Session expired",
+          "media_unauthorized": "Media access denied",
+          "origin_denied": "Media address not allowed",
+          "playback_failed": "Playback failed",
+          "sink_missing": "No audio output",
+          "timeout": "Timed out",
+          "unsupported_media": "Unsupported media",
+          "unsupported_profile": "Not an audio speaker",
+          "other": "Other"
+        },
+        "state_attributes": {
+          "code": {
+            "name": "Code"
+          },
+          "proxy": {
+            "name": "Proxy"
+          }
+        }
+      }
+    },
     "switch": {
       "keep_connected": {
         "name": "Keep Bluetooth connected"

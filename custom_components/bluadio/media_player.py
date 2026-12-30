@@ -15,14 +15,12 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.components.media_player.browse_media import SearchMedia
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.network import get_url
 from homeassistant.util import dt as dt_util
 from yarl import URL
 
 from .api import BridgeError
-from .const import DOMAIN
-from .registry import SPEAKER, group
+from .registry import SPEAKER, group, speaker_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,9 +94,7 @@ class Player(MediaPlayerEntity):
         self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
             key, [0.25, False]
         )
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, key)}, name=self.speaker["name"]
-        )
+        self._attr_device_info = speaker_device(sessions, key)
 
     @property
     def speaker(self):

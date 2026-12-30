@@ -1,0 +1,55 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "bluetooth": {
+        "default": "mdi:bluetooth-off",
+        "state": {
+          "on": "mdi:bluetooth-audio"
+        }
+      },
+      "status": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "on": "mdi:lan-connect"
+        }
+      }
+    },
+    "select": {
+      "proxy": {
+        "default": "mdi:router-wireless"
+      }
+    },
+    "sensor": {
+      "active": {
+        "default": "mdi:speaker-play",
+        "state": {
+          "none": "mdi:speaker-off"
+        }
+      },
+      "adapter": {
+        "default": "mdi:bluetooth",
+        "state": {
+          "powered_off": "mdi:bluetooth-off",
+          "unavailable": "mdi:alert-circle-outline"
+        }
+      },
+      "address": {
+        "default": "mdi:ip-network"
+      },
+      "error": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "none": "mdi:check-circle-outline"
+        }
+      }
+    },
+    "switch": {
+      "keep_connected": {
+        "default": "mdi:bluetooth-connect",
+        "state": {
+          "off": "mdi:bluetooth-off"
+        }
+      }
+    }
+  }
+}
