@@ -327,3 +327,11 @@ M1–M5 검증 기록
 - [x] Linux Docker(`python:3.14-slim`, HA 2026.10.4)에서 `uv pip check`, `pytest -q tests/components/bluadio` **302개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 및 `ko.json` 키 일치 통과.
 - [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다(`cm.__aexit__` 예외 정보 전달, `watch()`의 `break` 시 `aclose()`, 추가 엣지 테스트는 비차단 메모로 유지).
 - [ ] 실기기에서 어댑터 점유 중 다른 스피커 상태 표시, HA·서비스 재시작 후 복구를 확인한다.
+
+## 업데이트 엔티티 진행률(`update_percentage`) 표시
+
+- [x] `Service.update_percentage`를 구현해 `in_progress`(`pending`/`installing`) 동안 `report["progress"]`가 유효한 숫자(0..100, `bool`/`NaN` 제외)일 때 진행률을 표시하고, 미지원 구버전(0.6.0 이하)이나 유휴·종료 상태에서는 `None`을 반환한다.
+- [x] `tests/components/bluadio/fixtures/v1.json`을 서비스 `tests/fixtures/v1.json`과 바이트 단위로 일치시켰다.
+- [x] Linux Docker(`python:3.14-slim`, HA 2026.10.4)에서 `uv pip check`, `pytest -q tests/components/bluadio` **315개 통과**(직전 동시 실행 시 타이밍 테스트 1건 일시 실패 후 단독 재실행 통과), `ruff check`/`format` 통과.
+- [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다(명시적 `null` 및 `inf`/`float` 경계 테스트 보강은 비차단 메모로 유지).
+- [ ] 실기기에서 업데이트 엔티티 진행률 표시를 확인한다.
