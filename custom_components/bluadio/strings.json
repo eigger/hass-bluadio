@@ -317,6 +317,16 @@
           "fallback": "Using default settings",
           "restore_failed": "Output settings restore failed"
         }
+      },
+      "delay_reporting": {
+        "name": "Bluetooth delay reporting",
+        "state": {
+          "confirmed": "Confirmed",
+          "unconfirmed": "Unconfirmed"
+        }
+      },
+      "bluetooth_delay": {
+        "name": "Reported Bluetooth delay"
       }
     },
     "switch": {

@@ -317,6 +317,16 @@
           "fallback": "기본 출력 설정 사용",
           "restore_failed": "출력 설정 복원 실패"
         }
+      },
+      "delay_reporting": {
+        "name": "Bluetooth 지연 보고 지원",
+        "state": {
+          "confirmed": "지원 확인",
+          "unconfirmed": "미확인"
+        }
+      },
+      "bluetooth_delay": {
+        "name": "Bluetooth 보고 지연"
       }
     },
     "switch": {

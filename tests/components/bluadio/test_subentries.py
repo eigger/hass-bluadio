@@ -898,6 +898,14 @@ async def test_output_preference_and_report(hass, old, kind, field, choice, expe
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
     state = old.peer.state["speakers"][0]
+    if kind:
+        for suffix in ("delay_reporting", "bluetooth_delay"):
+            assert (
+                er.async_get(hass).async_get_entity_id(
+                    "sensor", "bluadio", f"{SID}-{suffix}"
+                )
+                is None
+            )
     state.update(output_preferences=1, output_options=[choice])
     await entry.runtime_data.bridges[old.bid].async_refresh()
     result = await edit(hass, entry, SID, **{field: choice})
@@ -985,3 +993,35 @@ def test_compare_24bit_packing(fmt):
     audio = {"requested": "48000/" + fmt, "rate": 48000}
     assert compare_output({**audio, "format": fmt}, "USB DAC") == "match"
     assert compare_output({**audio, "format": "S32LE"}, "USB DAC") == "mismatch"
+
+
+async def test_delay_reports(hass, old):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    state = old.peer.state["speakers"][0]
+    registry = er.async_get(hass)
+    support = registry.async_get_entity_id(
+        "sensor", "bluadio", SID + "-delay_reporting"
+    )
+    delay = registry.async_get_entity_id("sensor", "bluadio", SID + "-bluetooth_delay")
+    assert hass.states.get(support).state == "unconfirmed"
+    assert hass.states.get(delay).state == "unknown"
+    state.update(
+        connection="connected", a2dp_delay={"reporting": "available", "current_ms": 0}
+    )
+    await bridge.async_refresh()
+    assert hass.states.get(support).state == "confirmed"
+    assert float(hass.states.get(delay).state) == 0
+    assert hass.states.get(delay).attributes["unit_of_measurement"] == "ms"
+    state["a2dp_delay"]["current_ms"] = 125.3
+    await bridge.async_refresh()
+    assert float(hass.states.get(delay).state) == 125.3
+    state["a2dp_delay"]["current_ms"] = None
+    await bridge.async_refresh()
+    assert hass.states.get(support).state == "confirmed"
+    assert hass.states.get(delay).state == "unknown"
+    state.update(connection="disconnected")
+    await bridge.async_refresh()
+    assert hass.states.get(support).state == "unconfirmed"
