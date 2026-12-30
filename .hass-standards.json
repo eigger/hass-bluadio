@@ -29,9 +29,13 @@
   "repository": "eigger/hass-bluadio",
   "standards": {
     "kind": "release",
-    "resolved_sha": "fea0ccb1a8457672a21750ed84c27fb1875742f5",
-    "tag": "v1.4.0"
+    "tag": "v1.4.0",
+    "resolved_sha": "fea0ccb1a8457672a21750ed84c27fb1875742f5"
   },
   "tests_workflow": "tests.yml",
-  "validate_workflow": "validate.yml"
+  "validate_workflow": "validate.yml",
+  "standards_update": {
+    "provider": "dependabot",
+    "workflow": "update_standards.yml"
+  }
 }

@@ -14,7 +14,6 @@ jobs:
   current:
     uses: eigger/hass-repo-standards/.github/workflows/python-tests.yml@v1.4.0
     with:
-      standards-ref: fea0ccb1a8457672a21750ed84c27fb1875742f5
       domain: bluadio
       python-versions: '["3.14"]'
       requirements: requirements_test.txt
@@ -23,7 +22,6 @@ jobs:
   minimum:
     uses: eigger/hass-repo-standards/.github/workflows/python-tests.yml@v1.4.0
     with:
-      standards-ref: fea0ccb1a8457672a21750ed84c27fb1875742f5
       domain: bluadio
       python-versions: '["3.14"]'
       requirements: requirements_test_min.txt
