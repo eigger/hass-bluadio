@@ -1,10 +1,20 @@
-"""Apply user-approved changes only to the original speaker routes."""
+"""Keep speaker records, their subentries and the proxies in step.
 
+The records in entry.data are the only source of routes. Home Assistant drops a
+subentry and its data without asking the integration, so a subentry holds nothing
+that is needed to clean up a proxy.
+"""
+
+from types import MappingProxyType
+
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
 from .const import DOMAIN
+
+SPEAKER = "speaker"
 
 
 def save_speaker(runtime, sid, speaker):
@@ -17,6 +27,184 @@ def save_speaker(runtime, sid, speaker):
     runtime.hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": speakers}
     )
+
+
+def find_subentry(entry, sid):
+    return next(
+        (
+            s
+            for s in entry.subentries.values()
+            if s.subentry_type == SPEAKER and s.unique_id == sid
+        ),
+        None,
+    )
+
+
+def set_title(runtime, sid, name):
+    subentry = find_subentry(runtime.entry, sid)
+    if subentry and subentry.title != name:
+        runtime.hass.config_entries.async_update_subentry(
+            runtime.entry, subentry, title=name
+        )
+
+
+def link(runtime, sid):
+    """Show a recorded speaker as a subentry. Safe to repeat after any step."""
+    entry = runtime.entry
+    speaker = entry.data["speakers"][sid]
+    if not (subentry := find_subentry(entry, sid)):
+        subentry = ConfigSubentry(
+            data=MappingProxyType({}),
+            subentry_type=SPEAKER,
+            title=speaker["name"],
+            unique_id=sid,
+        )
+        runtime.hass.config_entries.async_add_subentry(entry, subentry)
+    target = subentry.subentry_id
+    if speaker.get("subentry_id") != target:
+        save_speaker(runtime, sid, dict(speaker, subentry_id=target))
+    # Move the entity first. Home Assistant deletes entities that still belong to
+    # a subentry their device has left.
+    entities = er.async_get(runtime.hass)
+    entity_id = entities.async_get_entity_id("media_player", DOMAIN, sid)
+    if entity_id and entities.async_get(entity_id).config_subentry_id != target:
+        entities.async_update_entity(entity_id, config_subentry_id=target)
+    if device := find_device(runtime, sid):
+        devices = dr.async_get(runtime.hass)
+        owned = device.config_entries_subentries[entry.entry_id]
+        if target not in owned:
+            devices.async_update_device(
+                device.id,
+                add_config_entry_id=entry.entry_id,
+                add_config_subentry_id=target,
+            )
+        for old in owned - {target}:
+            devices.async_update_device(
+                device.id,
+                remove_config_entry_id=entry.entry_id,
+                remove_config_subentry_id=old,
+            )
+
+
+def reconcile(runtime):
+    """Apply what the user did to subentries on the integration page.
+
+    A record without a subentry_id has never been shown, so it is linked. Only a
+    record whose own subentry has disappeared was deleted by the user. A subentry
+    without a record is left alone.
+    """
+    if runtime.closed:
+        return
+    entry = runtime.entry
+    deleted = False
+    for sid, speaker in list(entry.data["speakers"].items()):
+        if speaker.get("deleting"):
+            continue
+        subentry = find_subentry(entry, sid)
+        if speaker.get("subentry_id") and not subentry:
+            save_speaker(runtime, sid, dict(speaker, deleting=True))
+            if pending := runtime.data["pending"].get(speaker["device_key"]):
+                pending["cancelled"] = True
+            deleted = True
+            continue
+        link(runtime, sid)
+        if subentry and subentry.title != speaker["name"]:
+            entry.async_create_background_task(
+                runtime.hass, rename(runtime, sid), "Bluadio rename"
+            )
+    if deleted:
+        schedule_sync(runtime)
+
+
+async def rename(runtime, sid):
+    """Take over a title changed on the integration page."""
+    entry = runtime.entry
+    async with runtime.locks[entry.data["speakers"][sid]["device_key"]]:
+        speaker = entry.data["speakers"].get(sid)
+        subentry = find_subentry(entry, sid)
+        if runtime.closed or not speaker or speaker.get("deleting") or not subentry:
+            return
+        name = subentry.title.strip()
+        if not name:
+            set_title(runtime, sid, speaker["name"])
+        elif name != speaker["name"]:
+            speaker = dict(
+                speaker,
+                name=name,
+                revision=speaker["revision"] + 1,
+                rename_pending=speaker["routes"],
+            )
+            save_speaker(runtime, sid, speaker)
+            set_title(runtime, sid, name)
+            await synchronize(runtime, sid)
+
+
+async def purge(runtime, sid):
+    """Stop a deleted speaker, then remove its routes. Called under the lock."""
+    key = runtime.entry.data["speakers"][sid]["device_key"]
+    pending = runtime.data["pending"].get(key)
+    owner = runtime.owners.get(key)
+    if any(record and not runtime.online(record) for record in (pending, owner)):
+        return  # The next refresh of that proxy tries again.
+    try:
+        if owner and owner["purpose"] == "playback":
+            await runtime.release(key, wait=True)
+        if pending:
+            pending["cancelled"] = True
+            await runtime.save()
+            await runtime.recover_pair(key)
+        elif key in runtime.owners:
+            await runtime.release(key, wait=True)
+    except BridgeError:
+        return
+    await synchronize(runtime, sid)
+
+
+async def remove_proxy(runtime, bid):
+    """Forget one proxy and only its own routes. Speakers stay registered."""
+    hass, entry = runtime.hass, runtime.entry
+    bridge = runtime.bridges[bid]
+    if runtime.owners or runtime.data["pending"]:
+        raise BridgeError.translated("proxy_busy")
+    if len(entry.data["bridges"]) == 1:
+        raise BridgeError.translated("last_proxy")
+    speakers = entry.data["speakers"]
+    if any(s.get("fixed") == bid and len(s["routes"]) > 1 for s in speakers.values()):
+        raise BridgeError.translated("proxy_pinned")
+
+    async def discard(path, route=None):
+        try:
+            await bridge.client.request("DELETE", path, route=route)
+        except BridgeError as err:
+            # The proxy was reset or revoked locally, or has no such route.
+            if err.status not in (401, 404):
+                raise BridgeError.translated("proxy_offline") from None
+
+    for sid in list(speakers):
+        speaker = entry.data["speakers"].get(sid)
+        if not speaker or bid not in speaker["routes"]:
+            continue
+        async with runtime.locks[speaker["device_key"]]:
+            if speaker["device_key"] in runtime.owners:
+                raise BridgeError.translated("proxy_busy")
+            await discard("speakers/" + sid, speaker["routes"][bid])
+            if not (current := entry.data["speakers"].get(sid)):
+                continue
+            fields = {
+                k: {b: r for b, r in current.get(k, {}).items() if b != bid}
+                for k in ("routes", "rename_pending")
+            }
+            for k in ("fixed", "preferred"):
+                fields[k] = None if current.get(k) == bid else current.get(k)
+            save_speaker(runtime, sid, {**current, **fields})
+    if any(o["bridge_id"] == bid for o in runtime.owners.values()):
+        raise BridgeError.translated("proxy_busy")
+    await discard("session")
+    data = dict(entry.data)
+    for field in ("bridges", "scopes"):
+        data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
+    hass.config_entries.async_update_entry(entry, data=data)
+    hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 def find_device(runtime, identifier):
@@ -86,6 +274,11 @@ async def synchronize(runtime, sid):
         runtime.ignored[key] = speaker["name"]
         await runtime.save()
         save_speaker(runtime, sid, None)
+        if subentry := find_subentry(runtime.entry, sid):
+            runtime.hass.config_entries.async_remove_subentry(
+                runtime.entry, subentry.subentry_id
+            )
+        device = find_device(runtime, sid)
         entities = er.async_get(runtime.hass)
         if entity_id := entities.async_get_entity_id("media_player", DOMAIN, sid):
             entities.async_remove(entity_id)
@@ -112,15 +305,12 @@ def schedule_sync(runtime):
     async def resume(sid, key):
         try:
             async with runtime.locks[key]:
-                if (
-                    not runtime.closed
-                    and sid in runtime.entry.data["speakers"]
-                    and (
-                        key not in runtime.owners
-                        or not runtime.entry.data["speakers"][sid].get("deleting")
-                    )
-                    and key not in runtime.data["pending"]
-                ):
+                speaker = runtime.entry.data["speakers"].get(sid)
+                if runtime.closed or not speaker:
+                    return
+                if speaker.get("deleting"):
+                    await purge(runtime, sid)
+                elif key not in runtime.data["pending"]:
                     await synchronize(runtime, sid)
         finally:
             runtime.syncing.discard(sid)

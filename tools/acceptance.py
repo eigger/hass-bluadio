@@ -55,11 +55,11 @@ async def enroll(hass, server, api, bid, pin):
     return await flow.async_configure(form["flow_id"], values)
 
 
-async def race_approval(hass, rt, peers, menu):
+async def race_approval(hass, rt, peers, add):
     """Two forms opened before either submission. Keep pairing past a full TTL."""
     bids = list(peers)[:2]
-    flow = hass.config_entries.options
-    forms = [await menu("approve") for _ in bids]
+    flow = hass.config_entries.subentries
+    forms = [await add() for _ in bids]
     for bid in bids:
         peers[bid][0].gate.clear()
 
@@ -88,7 +88,15 @@ async def race_approval(hass, rt, peers, menu):
         finally:
             for bid in bids:
                 peers[bid][0].gate.set()
-    assert sorted(j.result()["type"] for j in jobs) == ["abort", "create_entry"]
+    # The second approval is refused in its own dialog, which stays open.
+    assert sorted(j.result()["type"] for j in jobs) == ["abort", "form"]
+    for fid, job in zip(forms, jobs, strict=True):
+        result = job.result()
+        if result["type"] == "form":
+            assert result["errors"]["base"] == "failed"
+            flow.async_abort(fid)
+        else:
+            assert result["reason"] == "added"
     await hass.async_block_till_done()
     assert sum(len(p[0].pairs) for p in peers.values()) == 1
     assert (
@@ -134,5 +142,5 @@ def check_counts(peers):
         assert fake.counts["delete_session"] == 1
     assert totals["pairings"] == 6
     assert totals["leases"] == 9
-    assert totals["command"] == 6
-    assert sum(len(p[0].plays) for p in peers.values()) == 2
+    assert totals["command"] == 5
+    assert sum(len(p[0].plays) for p in peers.values()) == 3

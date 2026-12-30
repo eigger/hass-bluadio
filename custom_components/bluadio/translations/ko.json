@@ -9,6 +9,13 @@
           "fingerprint": "인증서 지문",
           "code": "일회용 코드"
         }
+      },
+      "reconfigure": {
+        "title": "프록시 다시 등록",
+        "description": "스피커와 설정은 그대로 유지합니다.",
+        "data": {
+          "bridge": "프록시"
+        }
       }
     },
     "error": {
@@ -18,114 +25,8 @@
     "abort": {
       "already_configured": "이미 등록했습니다.",
       "added": "프록시를 추가했습니다.",
-      "unsupported": "지원하지 않는 API입니다."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "menu_options": {
-          "scan": "즉시 검색",
-          "discovery": "자동 검색",
-          "approve": "페어링 승인",
-          "manage": "스피커 관리",
-          "proxy": "프록시 재인증 또는 제거",
-          "ignore": "모든 프록시에서 무시",
-          "restore": "무시한 스피커 다시 표시",
-          "cancel": "페어링 취소",
-          "remove_route": "경로 하나 제거",
-          "switch": "출력 전환"
-        }
-      },
-      "scan": {
-        "title": "즉시 검색",
-        "data": {
-          "bridge": "프록시"
-        }
-      },
-      "discovery": {
-        "title": "자동 검색",
-        "data": {
-          "bridge": "프록시",
-          "enabled": "사용"
-        }
-      },
-      "approve": {
-        "title": "페어링 승인",
-        "data": {
-          "candidate": "스피커 및 경로",
-          "name": "스피커 이름"
-        }
-      },
-      "manage": {
-        "title": "스피커 관리",
-        "data": {
-          "speaker": "스피커"
-        }
-      },
-      "edit": {
-        "title": "스피커 관리",
-        "data": {
-          "name": "스피커 이름",
-          "preferred": "자동 모드 선호 프록시 (auto는 선호 없음)",
-          "proxy": "프록시",
-          "remove": "스피커와 모든 경로 제거"
-        }
-      },
-      "proxy": {
-        "title": "프록시 재인증 또는 제거",
-        "data": {
-          "bridge": "프록시",
-          "remove": "재인증 대신 제거"
-        }
-      },
-      "ignore": {
-        "title": "모든 프록시에서 무시",
-        "data": {
-          "speaker": "스피커 및 경로"
-        }
-      },
-      "restore": {
-        "title": "무시한 스피커 다시 표시",
-        "data": {
-          "speaker": "스피커 및 경로"
-        }
-      },
-      "cancel": {
-        "title": "페어링 취소",
-        "data": {
-          "job": "스피커 및 경로"
-        }
-      },
-      "remove_route": {
-        "title": "경로 하나 제거",
-        "data": {
-          "route": "스피커 및 경로"
-        }
-      },
-      "switch": {
-        "title": "출력 전환",
-        "description": "현재 재생을 중지하고 같은 어댑터의 다른 스피커를 연결합니다. 미디어는 직접 다시 선택하세요.",
-        "data": {
-          "target": "기존 출력 → 새 출력"
-        }
-      }
-    },
-    "abort": {
-      "failed": "프록시와 페어링 상태를 확인하세요.",
-      "expired": "유효한 후보가 없습니다. 스피커를 페어링 모드로 두고 다시 검색하세요.",
-      "scanning": "검색을 시작했습니다. 페어링 승인을 다시 여세요.",
-      "busy": "media_player.media_stop 액션으로 정지하고 대기 작업을 확인하세요. 고정 경로를 지우려면 자동으로 바꾸세요.",
-      "reauth": "기기 및 서비스에서 재인증 카드를 여세요.",
-      "in_use": "먼저 경로를 제거하세요. 마지막 프록시는 통합을 삭제하세요.",
-      "deferred": "변경을 저장했습니다. 나머지 경로에는 프록시가 응답하고 재생이 끝나면 적용합니다.",
-      "confirming": "페어링은 끝났지만 프록시가 결과를 확인해 주지 않았습니다. 프록시가 응답하면 자동으로 정리합니다. 다시 시도하기 전에 스피커 목록을 확인하세요.",
-      "not_loaded": "Bluadio를 불러오는 중입니다. 잠시 후 메뉴를 다시 여세요.",
-      "adapter_off": "프록시에 사용할 수 있는 Bluetooth 어댑터가 없습니다. 꺼져 있을 수 있습니다. 프록시에서 `sudo rfkill unblock bluetooth`, `bluetoothctl power on`을 차례로 실행하고 다시 검색하세요. 이미 켜져 있으면 `systemctl status bluetooth`로 서비스를 확인하고, 어댑터가 Bluetooth Classic을 지원하는지 확인하세요.",
-      "unsupported": "Bluadio의 소리를 재생할 수 없는 기기입니다. 스피커를 추가하지 않았습니다. 다른 기기를 선택하세요."
-    },
-    "progress": {
-      "pair": "페어링 중입니다. 취소하려면 이 창을 닫으세요."
+      "unsupported": "지원하지 않는 API입니다.",
+      "reconfigure_successful": "프록시를 다시 등록했습니다."
     }
   },
   "exceptions": {
@@ -170,6 +71,80 @@
     },
     "newer_records": {
       "message": "더 새로운 Bluadio에서 저장한 기록입니다. Bluadio를 업데이트하거나 호환되는 백업을 복원하세요."
+    },
+    "proxy_busy": "프록시를 제거하려면 먼저 모든 스피커를 정지하고 페어링을 마치세요.",
+    "last_proxy": "하나뿐인 프록시입니다. 다른 프록시를 먼저 추가하거나 Bluadio 통합을 삭제하세요.",
+    "proxy_pinned": "이 프록시로만 재생하도록 설정한 스피커가 있습니다. 먼저 해당 스피커를 재구성하세요.",
+    "proxy_offline": "프록시가 제거를 확인해 주지 않았습니다. 프록시를 켜고 연결한 뒤 다시 시도하세요.",
+    "not_loaded": "Bluadio를 불러오지 않은 상태입니다. 잠시 후 다시 시도하세요."
+  },
+  "config_subentries": {
+    "speaker": {
+      "entry_type": "스피커",
+      "initiate_flow": {
+        "user": "스피커 추가",
+        "reconfigure": "스피커 설정 변경"
+      },
+      "step": {
+        "user": {
+          "title": "스피커 추가",
+          "description": "스피커를 **페어링 모드**로 두세요. 전원만 켜서는 찾지 못하는 경우가 많습니다. 휴대폰이나 TV와 연결되어 있으면 먼저 끊으세요. 확인을 누르면 최대 30초 동안 검색합니다."
+        },
+        "pick": {
+          "title": "스피커 선택",
+          "description": "확인을 누르면 선택한 스피커를 페어링합니다. 스피커를 페어링 모드로 유지하세요.",
+          "data": {
+            "candidate": "스피커"
+          }
+        },
+        "reconfigure": {
+          "title": "스피커 설정",
+          "data": {
+            "name": "이름",
+            "proxy": "재생할 프록시",
+            "preferred": "자동일 때 선호하는 프록시",
+            "remove_route": "이 프록시로의 연결 제거"
+          },
+          "data_description": {
+            "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
+            "remove_route": "다른 프록시로의 연결은 유지합니다."
+          }
+        }
+      },
+      "progress": {
+        "scan": "스피커를 검색하고 있습니다. 최대 30초 걸립니다.",
+        "pair": "페어링 중입니다. 취소하려면 이 창을 닫으세요."
+      },
+      "error": {
+        "nothing_found": "새 스피커를 찾지 못했습니다. 페어링 모드인지, 프록시와 가까운지, 다른 기기와 연결이 끊겼는지 확인하고 다시 시도하세요. 이미 추가한 스피커는 목록에 나오지 않습니다.",
+        "offline": "응답하지 않는 프록시가 있습니다. 전원과 네트워크를 확인하고 다시 시도하세요.",
+        "scan_busy": "프록시가 지금은 검색할 수 없습니다. 이 프록시의 재생을 정지하고 다시 시도하세요.",
+        "scan_failed": "검색을 마치지 못했습니다. 다시 시도하세요. 계속 실패하면 프록시에서 Bluadio 서비스를 다시 시작하세요.",
+        "adapter_off": "프록시에 사용할 수 있는 Bluetooth 어댑터가 없습니다. 꺼져 있을 수 있습니다. 프록시에서 `sudo rfkill unblock bluetooth`, `bluetoothctl power on`을 차례로 실행하고 다시 검색하세요. 이미 켜져 있으면 `systemctl status bluetooth`로 서비스를 확인하고, 어댑터가 Bluetooth Classic을 지원하는지 확인하세요.",
+        "unsupported": "Bluadio의 소리를 재생할 수 없는 기기입니다. 스피커를 추가하지 않았습니다. 다른 기기를 선택하세요.",
+        "expired": "선택한 스피커가 더 이상 보이지 않습니다. 페어링 모드로 두고 다시 검색하세요.",
+        "failed": "완료하지 못했습니다. 스피커가 페어링 모드인지, 프록시가 응답하는지 확인하고 다시 시도하세요.",
+        "busy": "사용 중인 스피커입니다. media_player.media_stop 액션으로 정지하고 다시 시도하세요.",
+        "cleaning": "삭제한 스피커를 아직 정리하고 있습니다. 모든 프록시가 응답하는지 확인하고 잠시 후 다시 시도하세요.",
+        "changed": "그사이 스피커 설정이 바뀌었습니다. 값을 확인하고 다시 제출하세요.",
+        "name": "이름을 입력하세요.",
+        "pinned": "재생할 프록시로 고정한 연결입니다. 먼저 다른 프록시나 자동을 선택하세요."
+      },
+      "abort": {
+        "added": "스피커를 추가했습니다.",
+        "confirming": "페어링은 끝났지만 프록시가 결과를 확인해 주지 않았습니다. 프록시가 응답하면 자동으로 정리합니다. 다시 시도하기 전에 스피커 목록을 확인하세요.",
+        "deferred": "변경을 저장했습니다. 나머지 경로에는 프록시가 응답하고 재생이 끝나면 적용합니다.",
+        "gone": "등록되어 있지 않은 스피커입니다. 이 항목은 삭제해도 됩니다.",
+        "not_loaded": "Bluadio를 불러오는 중입니다. 잠시 후 다시 시도하세요.",
+        "reconfigure_successful": "설정을 저장했습니다."
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "automatic_scan": {
+        "name": "스피커 자동 검색"
+      }
     }
   }
 }

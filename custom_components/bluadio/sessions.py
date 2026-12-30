@@ -8,10 +8,13 @@ from uuid import uuid4
 
 from homeassistant.components import persistent_notification
 from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
+from yarl import URL
 
 from .api import BridgeError
 from .const import DOMAIN
+from .registry import link
 
 
 def newer_records():
@@ -97,21 +100,29 @@ class Sessions:
                 found[key] = bid, latest
         return found
 
+    def proxy_name(self, bid):
+        """The name the user gave the proxy, or its address."""
+        devices = dr.async_get(self.hass)
+        device = devices.async_get_device(identifiers={(DOMAIN, bid)})
+        if device and device.name_by_user:
+            return device.name_by_user
+        bridge = self.bridges.get(bid)
+        return URL(bridge.client.base).host if bridge else bid[:8]
+
     def stop_notifications(self):
         if self.expiration:
             self.expiration.cancel()
         persistent_notification.async_dismiss(self.hass, DOMAIN)
 
     def notify(self):
-        registered = {s["device_key"] for s in self.entry.data["speakers"].values()}
         if self.expiration:
             self.expiration.cancel()
-        # Announce confirmed speakers only. Other audio devices nearby, such as
-        # televisions and headsets, are listed when approving a pairing.
+        # Announce confirmed speakers only, and only until the first one is added.
+        # Neighbours' devices would otherwise keep raising notifications.
         candidates = [
             (bid, c)
             for bid, c in self.candidates().values()
-            if c["capability"] == "a2dp_sink"
+            if c["capability"] == "a2dp_sink" and not self.entry.data["speakers"]
         ]
         if candidates:
             deadline = min(
@@ -119,17 +130,15 @@ class Sessions:
                 for bid, c in candidates
             )
             self.expiration = self.hass.loop.call_at(deadline, self.notify)
-        fresh = (
-            {c["device_key"] for _, c in candidates} - registered - self.ignored.keys()
-        )
+        fresh = {c["device_key"] for _, c in candidates} - self.ignored.keys()
         if fresh == self.notified:
             return
         self.notified = fresh
         if fresh:
             message = (
-                f"스피커 {len(fresh)}개를 발견했습니다. Bluadio 구성에서 페어링 승인을 여세요."
+                f"스피커 {len(fresh)}개를 발견했습니다. 설정 → 기기 및 서비스 → Bluadio에서 스피커 추가를 선택하세요."
                 if self.hass.config.language == "ko"
-                else f"Found {len(fresh)} speakers. Open Bluadio configuration and select Approve pairing."
+                else f"Found {len(fresh)} speakers. Open Settings → Devices & services → Bluadio and select Add speaker."
             )
             persistent_notification.async_create(
                 self.hass, message, title="Bluadio", notification_id=DOMAIN
@@ -320,6 +329,7 @@ class Sessions:
             self.hass.config_entries.async_update_entry(
                 self.entry, data={**self.entry.data, "speakers": speakers}
             )
+            link(self, sid)
             if first and hasattr(self, "add"):
                 self.add(sid)
         del self.data["pending"][key]
@@ -516,51 +526,6 @@ class Sessions:
             self.hass, self.renew(key, owner), "Bluadio lease"
         )
         return owner
-
-    async def switch(self, old_key, lease_id, target_id):
-        target = self.entry.data["speakers"].get(target_id)
-        if not target or target["device_key"] == old_key:
-            raise BridgeError("Select another speaker.")
-        key = target["device_key"]
-        first, second = sorted((key, old_key))
-        async with self.locks[first], self.locks[second]:
-            owner = self.owners.get(old_key)
-            if (
-                not owner
-                or owner["lease_id"] != lease_id
-                or key in self.owners
-                or key in self.data["pending"]
-                or self.entry.data["speakers"].get(target_id) != target
-                or target.get("deleting")
-            ):
-                raise BridgeError("Output changed. Select the speakers again.")
-            self.check_held(target_id)
-            bid = owner["bridge_id"]
-            bridge = self.bridges[bid]
-            await bridge.async_refresh()
-            route = target["routes"].get(bid)
-            if (
-                not route
-                or not bridge.last_update_success
-                or bridge.data["maintenance"]
-                or target.get("fixed") not in (None, bid)
-                or not any(
-                    s["speaker_id"] == target_id
-                    and s["device_key"] == key
-                    and s["route_id"] == route
-                    and s["adapter_id"] == owner["adapter_id"]
-                    and s["bond_state"] == "paired"
-                    for s in bridge.data["speakers"]
-                )
-            ):
-                raise BridgeError("Check the target route.")
-            await self.command(
-                old_key, "switch_to", {"expected_active_id": owner["speaker_id"]}
-            )
-            await self.release(old_key, wait=True)
-            await self.acquire(key, target_id, bid, owner["adapter_id"], route)
-            await self.command(key, "connect", {})
-            await bridge.async_refresh()
 
     async def command(self, key, command, args):
         owner = self.owners[key]

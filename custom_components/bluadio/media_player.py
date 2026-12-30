@@ -18,11 +18,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
 
     def add(key):
-        async_add_entities([Player(key, sessions)])
+        async_add_entities(
+            [Player(key, sessions)],
+            config_subentry_id=entry.data["speakers"][key]["subentry_id"],
+        )
 
     sessions.add = add
-    for key in entry.data["speakers"]:
-        add(key)
+    for key, speaker in entry.data["speakers"].items():
+        if not speaker.get("deleting"):
+            add(key)
 
 
 class Player(MediaPlayerEntity):
@@ -159,6 +163,14 @@ class Player(MediaPlayerEntity):
     @property
     def available(self):
         return bool(self.route() or self.key in self.sessions.owners)
+
+    @property
+    def extra_state_attributes(self):
+        """The connection belongs to a session, so it is state, not a setting."""
+        owner = self.sessions.owners.get(self.key)
+        return {
+            "proxy": self.sessions.proxy_name(owner["bridge_id"]) if owner else None
+        }
 
     @property
     def state(self):

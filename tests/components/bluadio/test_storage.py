@@ -366,20 +366,6 @@ async def test_malformed_leases_are_ignored(hass, proxies):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_switch_to_held_speaker_keeps_current_output(hass, proxies):
-    entry, one, two = proxies
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    rt = entry.runtime_data
-    await play(hass, one)
-    one.calls.clear()
-    rt.data["held"] = [two.id]
-    with pytest.raises(BridgeError, match="Reconnect"):
-        await rt.switch(one.key, rt.owners[one.key]["lease_id"], two.sid)
-    assert not one.count("POST", "") and not one.count("DELETE", "")
-    assert one.speaker["playback"] == "playing"
-
-
 async def test_old_backup_releases_session_of_returning_proxy(
     hass, proxies, hass_storage
 ):

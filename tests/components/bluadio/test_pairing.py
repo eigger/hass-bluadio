@@ -7,9 +7,9 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.bluadio.api import BridgeError, Client
-from custom_components.bluadio.registry import synchronize
+from custom_components.bluadio.registry import set_title, synchronize
 
-from .peer import Peer, approve, finish, missing, until
+from .peer import Peer, add, approve, delete, edit, finish, missing, settled, until
 
 
 @pytest.fixture
@@ -35,12 +35,12 @@ async def test_rejected_post_leaves_nothing_pending(hass, rig, status):
     entry, peer = rig
     peer.fault["POST", "pairings"] = missing(status)
     result = await finish(hass, *await approve(hass, entry, peer))
-    assert result["reason"] == "failed"
+    assert result["errors"]["base"] == "failed"
     rt = entry.runtime_data
     assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]
     peer.fault.clear()
     result = await finish(hass, *await approve(hass, entry, peer))
-    assert result["type"] == "create_entry"
+    assert result["reason"] == "added"
     assert len(entry.data["speakers"]) == 1
 
 
@@ -79,12 +79,12 @@ async def test_close_dialog_at_every_step(hass, rig, point):
     fid, result = await approve(hass, entry, peer)
     assert result["type"] == "progress"
     await asyncio.wait_for(reached.wait(), 2)
-    hass.config_entries.options.async_abort(fid)
+    hass.config_entries.subentries.async_abort(fid)
     await asyncio.sleep(0)
     resume.set()
     rt = entry.runtime_data
     await until(lambda: not rt.data["pending"])
-    await hass.config_entries.options.async_init(entry.entry_id)
+    await add(hass, entry)
     await hass.async_block_till_done()
     assert not entry.data["speakers"] and not rt.owners
     assert not peer.state["speakers"]
@@ -102,7 +102,7 @@ async def test_slow_release_resolves_on_refresh(hass, rig, monkeypatch, cancel):
     fid, result = await approve(hass, entry, peer)
     await asyncio.wait_for(reached.wait(), 2)
     if cancel:
-        hass.config_entries.options.async_abort(fid)
+        hass.config_entries.subentries.async_abort(fid)
     resume.set()
     if not cancel:
         assert (await finish(hass, fid, result))["reason"] == "confirming"
@@ -159,7 +159,7 @@ async def test_close_then_reload_unresponsive_bridge(hass, rig, monkeypatch):
     reached, _ = peer.pause("GET", "pairings/")
     fid, _ = await approve(hass, entry, peer)
     await asyncio.wait_for(reached.wait(), 2)
-    hass.config_entries.options.async_abort(fid)
+    hass.config_entries.subentries.async_abort(fid)
     assert await hass.config_entries.async_unload(entry.entry_id)
     peer.gates.clear()
     peer.succeed()
@@ -175,7 +175,7 @@ async def test_cancellation_is_saved_at_once(hass, rig, hass_storage):
     reached, resume = peer.pause("GET", "pairings/")
     fid, _ = await approve(hass, entry, peer)
     await asyncio.wait_for(reached.wait(), 2)
-    hass.config_entries.options.async_abort(fid)
+    hass.config_entries.subentries.async_abort(fid)
 
     def saved():
         data = hass_storage[f"bluadio.{entry.entry_id}"]["data"]["pending"]
@@ -253,7 +253,7 @@ async def test_service_restart_during_pairing(hass, rig):
     await asyncio.wait_for(reached.wait(), 2)
     peer.job["status"] = "unknown"
     resume.set()
-    assert (await finish(hass, fid, result))["reason"] == "failed"
+    assert (await finish(hass, fid, result))["errors"]["base"] == "failed"
     rt = entry.runtime_data
     assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]
 
@@ -267,7 +267,7 @@ async def test_malformed_reply_still_releases(hass, rig, monkeypatch):
 
     monkeypatch.setattr(peer, "respond", respond)
     result = await finish(hass, *await approve(hass, entry, peer))
-    assert result["reason"] == "failed"
+    assert result["errors"]["base"] == "failed"
     assert not entry.runtime_data.owners and not entry.runtime_data.data["pending"]
 
 
@@ -322,8 +322,7 @@ async def test_menu_recovery_and_reload(hass, rig):
     peer.job = {"speaker_id": "other"}
     peer.succeed()
     reached, resume = peer.pause("GET", "pairings/")
-    flow = hass.config_entries.options
-    menu = hass.async_create_task(flow.async_init(entry.entry_id))
+    menu = hass.async_create_task(add(hass, entry))
     await asyncio.wait_for(reached.wait(), 2)
     reload = hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
     await asyncio.sleep(0.05)
@@ -352,7 +351,7 @@ async def test_menu_during_load(hass, rig):
     reached, resume = peer.pause("GET", "pairings/")
     setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
     await asyncio.wait_for(reached.wait(), 2)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    _, result = await add(hass, entry)
     assert result["reason"] == "not_loaded"
     resume.set()
     assert await setup
@@ -367,24 +366,15 @@ async def test_two_menus_recover_once(hass, rig):
         pending(rt, key)
     peer.job = {"status": "cancelled", "speaker_id": "one"}
     reached, resume = peer.pause("GET", "pairings/")
-    flow = hass.config_entries.options
-    first = hass.async_create_task(flow.async_init(entry.entry_id))
+    first = hass.async_create_task(add(hass, entry))
     await asyncio.wait_for(reached.wait(), 2)
     peer.gates.clear()
     # The second menu resolves the job that the first one has yet to reach.
-    assert (await flow.async_init(entry.entry_id))["type"] == "menu"
+    assert (await add(hass, entry))[1]["type"] == "form"
     assert list(rt.data["pending"]) == ["one"]
     resume.set()
-    assert (await first)["type"] == "menu"
+    assert (await first)[1]["type"] == "form"
     assert not rt.data["pending"]
-
-
-async def edit(hass, entry, sid, **values):
-    flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {"next_step_id": "manage"})
-    await flow.async_configure(fid, {"speaker": sid})
-    return await flow.async_configure(fid, {"name": "Room", "proxy": "auto", **values})
 
 
 async def test_rename_while_playing(hass, rig):
@@ -398,9 +388,8 @@ async def test_rename_while_playing(hass, rig):
     await rt.acquire(key, sid, bid, peer.template["adapter_id"], rid)
     (player,) = hass.states.async_all("media_player")
     peer.calls.clear()
-    assert (await edit(hass, entry, sid, remove=True))["reason"] == "busy"
-    assert (await edit(hass, entry, sid, proxy=bid))["reason"] == "busy"
-    assert (await edit(hass, entry, sid))["type"] == "create_entry"
+    result = await edit(hass, entry, sid, name="Room")
+    assert result["reason"] == "reconfigure_successful"
     assert entry.data["speakers"][sid]["name"] == "Room"
     assert peer.count("PATCH", "speakers/") == 1
     assert not peer.count("DELETE", "") and key in rt.owners
@@ -417,16 +406,13 @@ async def test_rename_while_playing(hass, rig):
     assert not await synchronize(rt, sid)
     assert entry.data["speakers"][sid]["rename_pending"] == {"other": "second"}
     assert peer.count("PATCH", "speakers/") == 1
-    # A deletion saved earlier is not carried out under a running session.
-    record = dict(entry.data["speakers"][sid], deleting=True)
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, "speakers": {sid: record}}
-    )
+    # Settings that would interrupt playback are refused, and the form stays.
+    for change in ({"proxy": bid}, {"remove_route": bid}):
+        result = await edit(hass, entry, sid, **change)
+        assert result["errors"]["base"] == "busy"
     del rt.bridges["other"]
-    await rt.bridges[bid].async_refresh()
-    await hass.async_block_till_done()
-    assert not peer.count("DELETE", "speakers/")
     assert hass.states.async_all("media_player")[0].entity_id == player.entity_id
+    assert key in rt.owners
     await rt.release(key)
 
 
@@ -463,7 +449,11 @@ async def test_failed_proxy_does_not_block_peer(hass, rig, monkeypatch, remove):
         },
     )
     peer.calls.clear()
-    assert (await edit(hass, entry, sid, remove=remove))["reason"] == "deferred"
+    if remove:
+        delete(hass, entry, sid)
+        await settled(hass, entry)
+    else:
+        assert (await edit(hass, entry, sid, name="Room"))["reason"] == "deferred"
     method = "DELETE" if remove else "PATCH"
     assert sent == [(method, "second")]
     assert peer.count(method, "speakers/") == 1
@@ -479,6 +469,7 @@ async def test_stale_sync_never_overwrites_new_edit(hass, rig):
     await finish(hass, *await approve(hass, entry, peer))
     await hass.async_block_till_done()
     ((sid, speaker),) = entry.data["speakers"].items()
+    set_title(entry.runtime_data, sid, "Old")
     stale = dict(speaker, name="Old", revision=2, rename_pending=speaker["routes"])
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": {sid: stale}}
@@ -487,9 +478,12 @@ async def test_stale_sync_never_overwrites_new_edit(hass, rig):
     sync = hass.async_create_task(synchronize(entry.runtime_data, sid))
     await asyncio.wait_for(reached.wait(), 2)
     newer = dict(stale, name="New", revision=3)
+    set_title(entry.runtime_data, sid, "New")
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, "speakers": {sid: newer}}
     )
     resume.set()
     assert await sync is False
-    assert entry.data["speakers"][sid] == newer
+    # The next refresh may already have delivered the newer name.
+    saved = entry.data["speakers"][sid]
+    assert dict(saved, rename_pending=newer["rename_pending"]) == newer

@@ -11,6 +11,8 @@ from homeassistant.helpers import device_registry as dr
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.sessions import Sessions
 
+from .peer import add
+
 
 async def test_simultaneous_discovery(hass, contract, monkeypatch):
     hass.config.internal_url = "https://ha.example"
@@ -81,15 +83,18 @@ async def test_visibility_expiry_and_restart(hass, contract, mock_config_entry):
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     key = candidate["device_key"]
-    flow = hass.config_entries.options
-    for step in ("ignore", "restore"):
-        rt = entry.runtime_data
-        assert (key in rt.notified) == (step == "ignore")
-        fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": step})
-        result = await flow.async_configure(fid, {"speaker": key})
-        assert result["type"] == "create_entry"
+    # A device ignored with 0.1.0 raises no notification but can still be added.
+    rt = entry.runtime_data
+    for ignored in (True, False):
+        rt.ignored.clear()
+        if ignored:
+            rt.ignored[key] = "Demo"
+        await rt.save()
         await hass.config_entries.async_reload(entry.entry_id)
+        rt = entry.runtime_data
+        assert (key in rt.notified) != ignored
+        _, result = await add(hass, entry)
+        assert result["step_id"] == "pick"
     rt = entry.runtime_data
     assert rt.notified == {key}
     b = next(iter(rt.bridges.values()))
@@ -145,7 +150,7 @@ async def test_cancel_race_compensates_only_new_route(
     assert not entry.data["speakers"]
 
 
-async def test_reauthenticate_and_remove_proxy(hass, contract, monkeypatch):
+async def test_reconfigure_and_remove_proxy(hass, contract, monkeypatch, remove):
     hass.config.internal_url = "https://ha.example"
     originals = contract["http"]
 
@@ -168,23 +173,18 @@ async def test_reauthenticate_and_remove_proxy(hass, contract, monkeypatch):
         data=dict(values, address="two.local", fingerprint="cd" * 32),
     )
     await hass.async_block_till_done()
-    options = hass.config_entries.options
-    for remove in (False, True):
-        fid = (await options.async_init(entry.entry_id))["flow_id"]
-        await options.async_configure(fid, {"next_step_id": "proxy"})
-        result = await options.async_configure(
-            fid, {"bridge": "one.local", "remove": remove}
-        )
-        await hass.async_block_till_done()
-        if not remove:
-            assert result["reason"] == "reauth"
-            (progress,) = flow.async_progress_by_handler("bluadio")
-            result = await flow.async_configure(
-                progress["flow_id"], dict(values, fingerprint="ef" * 32)
-            )
-            assert result["reason"] == "added"
-            await hass.async_block_till_done()
-            assert entry.data["bridges"]["one.local"]["fingerprint"] == "ef" * 32
+    form = await flow.async_init(
+        "bluadio", context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    form = await flow.async_configure(form["flow_id"], {"bridge": "one.local"})
+    result = await flow.async_configure(
+        form["flow_id"], dict(values, fingerprint="ef" * 32)
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data["bridges"]["one.local"]["fingerprint"] == "ef" * 32
+    assert (await remove(hass, entry, "one.local"))["success"]
+    await hass.async_block_till_done()
     assert entry.data["controller_id"] == controller
     assert list(entry.runtime_data.bridges) == ["two.local"]
     assert (
@@ -192,7 +192,7 @@ async def test_reauthenticate_and_remove_proxy(hass, contract, monkeypatch):
     )
 
 
-async def test_proxy_removal_survives_a_reload(hass, contract, monkeypatch):
+async def test_proxy_removal_survives_a_reload(hass, contract, monkeypatch, remove):
     hass.config.internal_url = "https://ha.example"
     originals = contract["http"]
     unload = None
@@ -214,13 +214,9 @@ async def test_proxy_removal_survives_a_reload(hass, contract, monkeypatch):
         )
         await hass.async_block_till_done()
     (entry,) = hass.config_entries.async_entries("bluadio")
-    options = hass.config_entries.options
-    fid = (await options.async_init(entry.entry_id))["flow_id"]
-    await options.async_configure(fid, {"next_step_id": "proxy"})
     unload = partial(hass.config_entries.async_unload, entry.entry_id)
-    result = await options.async_configure(fid, {"bridge": "one.local", "remove": True})
+    assert (await remove(hass, entry, "one.local"))["success"]
     unload = None
-    assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert list(entry.runtime_data.bridges) == ["two.local"]
     (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)

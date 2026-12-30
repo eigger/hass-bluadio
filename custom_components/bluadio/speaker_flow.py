@@ -1,0 +1,456 @@
+"""Add speakers and change their settings from the integration page."""
+
+import asyncio
+from uuid import uuid4
+
+import voluptuous as vol
+from homeassistant import config_entries
+from homeassistant.core import callback
+
+from .api import BridgeError
+from .registry import save_speaker, set_title, synchronize
+
+SCAN_AGAIN = "scan"
+
+
+class SpeakerFlow(config_entries.ConfigSubentryFlow):
+    scan_interval = 1
+    scan_timeout = 60  # Manual scans end within 30 seconds.
+    scan_task = None
+    pair_task = None
+    pair_work = None
+
+    def __init__(self):
+        self.scans = {}
+        self.prior = {}
+
+    @property
+    def entry(self):
+        return self._get_entry()
+
+    @property
+    def runtime(self):
+        return self.entry.runtime_data
+
+    @property
+    def speakers(self):
+        return self.entry.data["speakers"]
+
+    @property
+    def loaded(self):
+        return self.entry.state is config_entries.ConfigEntryState.LOADED
+
+    def text(self, english, korean):
+        return korean if self.hass.config.language == "ko" else english
+
+    async def async_step_user(self, user_input=None):
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        if user_input is not None:
+            return await self.async_step_scan()
+        rt = self.runtime
+        for key in list(rt.data["pending"]):
+            if not rt.locks[key].locked():
+                await rt.settle(key)
+        if rt.closed:
+            return self.async_abort(reason="not_loaded")
+        return self.choose()
+
+    def choose(self, reason=None):
+        """List what was found, or explain how to find it and offer a scan."""
+        errors = {"base": reason} if reason else {}
+        if not (options := self.options()):
+            return self.async_show_form(
+                step_id="user", data_schema=vol.Schema({}), errors=errors
+            )
+        self.prior = {s["device_key"]: sid for sid, s in self.speakers.items()}
+        options[SCAN_AGAIN] = self.text("Scan again", "다시 검색")
+        return self.async_show_form(
+            step_id="pick",
+            data_schema=vol.Schema({vol.Required("candidate"): vol.In(options)}),
+            errors=errors,
+        )
+
+    def options(self):
+        """Name each choice by what the user can tell apart, nothing more."""
+        rt = self.runtime
+        online = [b for b in rt.bridges.values() if b.last_update_success]
+        known = {s["device_key"]: s for s in self.speakers.values()}
+        options = {}
+        for key, (bid, c) in rt.candidates().items():
+            speaker = known.get(c["device_key"])
+            if speaker and bid in speaker["routes"]:
+                continue
+            label = f"{c['name']} ({c['address_suffix']})"
+            if c["capability"] != "a2dp_sink":
+                label += self.text(
+                    " [not confirmed as a speaker]", " [스피커인지 미확인]"
+                )
+            adapters = rt.bridges[bid].data["adapters"]
+            place = [rt.proxy_name(bid)] if len(online) > 1 else []
+            if len(adapters) > 1:
+                place += [
+                    a.get("name") or a["adapter_id"]
+                    for a in adapters
+                    if a["adapter_id"] == c["adapter_id"]
+                ]
+            if place:
+                label += " — " + " / ".join(place)
+            if speaker:
+                name = speaker["name"]
+                label += self.text(
+                    f" · also connect {name} through this proxy",
+                    f" · {name}: 이 프록시로도 연결",
+                )
+            options[key] = label
+        return options
+
+    async def async_step_scan(self, user_input=None):
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        if self.scan_task is None:
+            self.scan_task = self.entry.async_create_background_task(
+                self.hass, self.scan(), "Bluadio scan"
+            )
+        if not self.scan_task.done():
+            return self.async_show_progress(
+                step_id="scan", progress_action="scan", progress_task=self.scan_task
+            )
+        return self.async_show_progress_done(next_step_id="found")
+
+    async def async_step_found(self, user_input=None):
+        task, self.scan_task = self.scan_task, None
+        if not self.loaded or task is None or task.cancelled():
+            return self.async_abort(reason="not_loaded")
+        reason = task.result()
+        return self.choose(None if self.options() else reason)
+
+    async def scan(self):
+        """Scan on every responding proxy. Return why nothing may be listed."""
+        bridges = [b for b in self.runtime.bridges.values() if b.last_update_success]
+        if not bridges:
+            return "offline"
+        reasons = await asyncio.gather(*(self.scan_one(b) for b in bridges))
+        return next((r for r in reasons if r), "nothing_found")
+
+    async def scan_one(self, bridge):
+        reason = None
+        try:
+            # The service may first switch on an adapter, which takes a while.
+            reply = await bridge.client.request("POST", "scans", {})
+            path = "scans/" + reply["scan_id"]
+            self.scans[path] = bridge
+            async with asyncio.timeout(self.scan_timeout):
+                while True:
+                    result = await bridge.client.request("GET", path)
+                    if result["status"] != "running":
+                        break
+                    await asyncio.sleep(self.scan_interval)
+            del self.scans[path]
+            if result["status"] != "completed":
+                reason = "scan_failed"
+        except BridgeError as err:
+            reason = "scan_failed"
+            if err.code == "adapter_unavailable":
+                reason = "adapter_off"
+            elif err.status == 409:
+                reason = "scan_busy"
+        except (KeyError, TypeError, TimeoutError):
+            reason = "scan_failed"
+        await bridge.async_refresh()
+        if not bridge.last_update_success:
+            return "offline"
+        # Service 0.1.0 reports a disabled adapter as busy.
+        if reason and not any(
+            a.get("available", a.get("powered")) for a in bridge.data["adapters"]
+        ):
+            return "adapter_off"
+        return reason
+
+    async def async_step_pick(self, user_input=None):
+        """Submitting a choice is the approval. Nothing connects before that."""
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        if not user_input:
+            return self.choose()
+        pick = user_input["candidate"]
+        if pick == SCAN_AGAIN:
+            return await self.async_step_scan()
+        if pick not in self.options():
+            return self.choose("expired")
+        bid, c = self.runtime.candidates()[pick]
+        self.pair_task = self.entry.async_create_background_task(
+            self.hass, self.run_pair(bid, c, c["name"]), "Bluadio pairing"
+        )
+        return await self.async_step_pairing()
+
+    async def run_pair(self, bid, c, name):
+        """Show progress while the job runs separately and always cleans up."""
+        rt = self.runtime
+        job = self.pair_job = {}
+
+        async def attempt():
+            try:
+                await self.pair(bid, c, name, job)
+            except BridgeError as err:
+                if rt.data["pending"].get(c["device_key"]) is job:
+                    return "confirming"
+                return getattr(err, "reason", "failed")
+            return None
+
+        self.pair_runtime = rt
+        self.pair_work = self.entry.async_create_background_task(
+            self.hass, attempt(), "Bluadio pairing job"
+        )
+        return await asyncio.shield(self.pair_work)
+
+    @callback
+    def async_remove(self):
+        """Cancel when the user closes the dialog, but not when HA stops."""
+        if self.scan_task and not self.scan_task.done():
+            self.scan_task.cancel()
+
+        async def stop(path, bridge):
+            try:
+                await bridge.client.request("DELETE", path)
+            except BridgeError:
+                pass  # The scan ends by itself.
+
+        for path, bridge in self.scans.items():
+            self.hass.async_create_background_task(
+                stop(path, bridge), "Bluadio scan cancellation"
+            )
+        if self.pair_work is None or self.pair_work.done():
+            return
+        self.pair_job["cancelled"] = True
+
+        async def remember():
+            # The job may be waiting on the network when Home Assistant stops.
+            try:
+                await self.pair_runtime.save()
+            except BridgeError:
+                pass  # Closing this runtime has already saved it.
+
+        self.hass.async_create_task(remember())
+
+    async def async_step_pairing(self, user_input=None):
+        if not self.pair_task.done():
+            return self.async_show_progress(
+                step_id="pairing", progress_action="pair", progress_task=self.pair_task
+            )
+        return self.async_show_progress_done(next_step_id="finish_pair")
+
+    async def async_step_finish_pair(self, user_input=None):
+        if self.pair_task.cancelled() or not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        reason = self.pair_task.result()
+        # The runtime adds the subentry together with its record. That way a
+        # pairing confirmed after this dialog has closed is not lost.
+        if reason in (None, "confirming"):
+            return self.async_abort(reason=reason or "added")
+        return self.choose(reason)
+
+    async def pair(self, bid, c, name, pending=None):
+        rt = self.runtime
+        entry = rt.entry
+        key = c["device_key"]
+        pending = {} if pending is None else pending
+
+        def check():
+            rt.check_open()
+            if pending.get("cancelled"):
+                raise BridgeError("Pairing cancelled.")
+
+        async with rt.locks[key]:
+            check()
+            speakers = entry.data["speakers"]
+            sid = next(
+                (i for i, s in speakers.items() if s["device_key"] == key),
+                str(uuid4()),
+            )
+            if self.prior.get(key) != (sid if sid in speakers else None):
+                raise BridgeError("Registration changed. Review the new route.")
+            speaker = speakers.get(
+                sid, {"name": name, "device_key": key, "routes": {}, "revision": 1}
+            )
+            if speaker.get("deleting"):
+                err = BridgeError("The previous registration is still being removed.")
+                err.reason = "cleaning"
+                raise err
+            if bid in speaker["routes"]:
+                return
+            if key in rt.data["pending"] or key in rt.owners:
+                err = BridgeError("Resolve the previous operation first.")
+                err.reason = "busy"
+                raise err
+            pending.update(
+                speaker_id=sid,
+                bridge_id=bid,
+                name=speaker["name"],
+                request_id=str(uuid4()),
+            )
+            rt.data["pending"][key] = pending
+            client = rt.bridges[bid].client
+            failure = BridgeError("Pairing failed.")
+            try:
+                await rt.save()
+                owner = await rt.acquire(key, sid, bid, c["adapter_id"])
+                check()
+                pending["submitted"] = True
+                await rt.save()
+                try:
+                    check()
+                except BridgeError:
+                    pending["submitted"] = False
+                    await rt.save()
+                    raise
+                job = await client.request(
+                    "POST",
+                    "pairings",
+                    {
+                        "scan_id": c["scan_id"],
+                        "candidate_id": c["candidate_id"],
+                        "device_key": key,
+                        "speaker_id": sid,
+                        "lease_id": owner["lease_id"],
+                        "generation": owner["generation"],
+                        "request_id": pending["request_id"],
+                        "name_revision": speaker["revision"],
+                        "display_name": speaker["name"],
+                    },
+                )
+                pending["job_id"] = job["job_id"]
+                await rt.save()
+                async with asyncio.timeout(45):
+                    while True:
+                        result = await client.request(
+                            "GET", "pairings/" + job["job_id"]
+                        )
+                        if result["status"] != "pending":
+                            break
+                        check()
+                        await asyncio.sleep(1)
+                if result.get("error_code") == "unsupported_profile":
+                    failure.reason = "unsupported"
+            except TimeoutError:
+                pending["cancelled"] = True
+            except BridgeError as err:
+                failure = err
+            except (KeyError, TypeError):
+                failure = BridgeError("Check the bridge version. Reply not understood.")
+            # Unload releases the lease. The next load resolves the saved job.
+            rt.check_open()
+            if pending.get("cancelled"):
+                await rt.save()
+                if job_id := pending.get("job_id"):
+                    try:
+                        await client.request("DELETE", "pairings/" + job_id)
+                    except BridgeError:
+                        pass
+            await rt.release(key, wait=True)
+            await rt.recover_pair(key)
+            if bid not in entry.data["speakers"].get(sid, {}).get("routes", {}):
+                raise failure
+            await rt.bridges[bid].async_refresh()
+            rt.notify()
+
+    async def async_step_reconfigure(self, user_input=None):
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        self.sid = self._get_reconfigure_subentry().unique_id
+        speaker = self.speakers.get(self.sid)
+        if not speaker or speaker.get("deleting"):
+            return self.async_abort(reason="gone")
+        reason = None
+        if user_input is None:
+            self.original = speaker
+        else:
+            async with self.runtime.locks[speaker["device_key"]]:
+                reason, synced = await self.edit(user_input)
+            if not reason:
+                return self.async_abort(
+                    reason="reconfigure_successful" if synced else "deferred"
+                )
+            speaker = self.original = self.speakers.get(self.sid)
+            if not speaker:
+                return self.async_abort(reason="gone")
+        fields = {vol.Required("name", default=speaker["name"]): str}
+        if len(speaker["routes"]) > 1:
+            names = {bid: self.runtime.proxy_name(bid) for bid in speaker["routes"]}
+            auto = {"auto": self.text("Automatic", "자동"), **names}
+            none = {"auto": self.text("No preference", "선호 없음"), **names}
+            fields |= {
+                vol.Required("proxy", default=speaker.get("fixed") or "auto"): vol.In(
+                    auto
+                ),
+                vol.Required(
+                    "preferred", default=speaker.get("preferred") or "auto"
+                ): vol.In(none),
+                vol.Optional("remove_route"): vol.In(names),
+            }
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(fields),
+            errors={"base": reason} if reason else {},
+        )
+
+    async def edit(self, values):
+        """Called under the device lock. Return a refusal, or whether it synced."""
+        rt, sid, s = self.runtime, self.sid, self.original
+        key = s["device_key"]
+        if self.speakers.get(sid) != s:
+            return "changed", False
+        name = values["name"].strip()
+        if not name:
+            return "name", False
+        fixed, preferred = (
+            None if v == "auto" else v
+            for v in (
+                values.get("proxy", s.get("fixed")),
+                values.get("preferred", s.get("preferred")),
+            )
+        )
+        drop = values.get("remove_route")
+        # Renaming never interrupts playback. Other edits need Stop first.
+        if key in rt.data["pending"] or (
+            key in rt.owners and (drop or fixed != s.get("fixed"))
+        ):
+            return "busy", False
+        routes = s["routes"]
+        if drop:
+            if drop == fixed:
+                return "pinned", False
+            bridge = rt.bridges.get(drop)
+            try:
+                if not bridge:
+                    raise BridgeError("Unknown proxy.")
+                await bridge.client.request(
+                    "DELETE", "speakers/" + sid, route=routes[drop]
+                )
+            except BridgeError:
+                return "failed", False
+            if rt.closed or self.entry.runtime_data is not rt:
+                return "changed", False
+            if self.speakers.get(sid) != s:
+                return "changed", False
+            routes = {b: r for b, r in routes.items() if b != drop}
+        renamed = name != s["name"]
+        waiting = routes if renamed else s.get("rename_pending", {})
+        save_speaker(
+            rt,
+            sid,
+            dict(
+                s,
+                name=name,
+                fixed=fixed,
+                preferred=None if preferred == drop else preferred,
+                revision=s["revision"] + int(renamed),
+                routes=routes,
+                rename_pending={b: r for b, r in waiting.items() if b in routes},
+            ),
+        )
+        set_title(rt, sid, name)
+        synced = await synchronize(rt, sid)
+        if drop:
+            await bridge.async_refresh()
+        return None, synced
