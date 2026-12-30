@@ -119,6 +119,7 @@ def setup_proxies(runtime):
             config_entry_id=runtime.entry.entry_id,
             config_subentry_id=target,
             identifiers={(DOMAIN, bid)},
+            model="Proxy",
             name=proxy_label(runtime.entry.data["bridges"][bid]["address"]),
         )
 
@@ -173,7 +174,9 @@ def home(speaker):
 def speaker_device(runtime, sid):
     """Describe a speaker's device, below its proxy if only one can play it."""
     speaker = runtime.entry.data["speakers"][sid]
-    info = DeviceInfo(identifiers={(DOMAIN, sid)}, name=speaker["name"])
+    info = DeviceInfo(
+        model="Speaker", identifiers={(DOMAIN, sid)}, name=speaker["name"]
+    )
     if (bid := home(speaker)) and (proxy := find_device(runtime, bid)):
         info["via_device_id"] = proxy.id
     return info

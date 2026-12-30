@@ -441,129 +441,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         return self.form(reason)
 
     async def pair(self, bid, c, name, pending=None):
-        rt = self.runtime
-        entry = rt.entry
-        key = c["device_key"]
-        pending = {} if pending is None else pending
-
-        def check():
-            rt.check_open()
-            if pending.get("cancelled"):
-                raise BridgeError("Pairing cancelled.")
-
-        async with rt.locks[key]:
-            check()
-            speakers = entry.data["speakers"]
-            sid = next(
-                (i for i, s in speakers.items() if s["device_key"] == key),
-                str(uuid4()),
-            )
-            shown = self.prior if self.approved is None else self.approved
-            if shown.get(key) != (sid if sid in speakers else None):
-                raise BridgeError("Registration changed. Review the new route.")
-            speaker = speakers.get(
-                sid,
-                {
-                    "name": name,
-                    "device_key": key,
-                    "routes": {},
-                    "revision": 1,
-                    "keep_connected": not c.get("output_type"),
-                },
-            )
-            if bid in rt.removing:
-                raise BridgeError("The proxy is being removed.")
-            if speaker.get("deleting"):
-                err = BridgeError("The previous registration is still being removed.")
-                err.reason = "cleaning"
-                raise err
-            if bid in speaker["routes"]:
-                return
-            if key in rt.data["pending"] or key in rt.owners:
-                err = BridgeError("Resolve the previous operation first.")
-                err.reason = "busy"
-                raise err
-            pending.update(
-                speaker_id=sid,
-                bridge_id=bid,
-                name=speaker["name"],
-                request_id=str(uuid4()),
-            )
-            if c.get("output_type"):
-                pending["output_type"] = c["output_type"]
-            rt.data["pending"][key] = pending
-            client = rt.bridges[bid].client
-            failure = BridgeError("Pairing failed.")
-            try:
-                await rt.save()
-                owner = await rt.acquire(key, sid, bid, c["adapter_id"])
-                check()
-                pending["submitted"] = True
-                await rt.save()
-                try:
-                    check()
-                except BridgeError:
-                    pending["submitted"] = False
-                    await rt.save()
-                    raise
-                job = await client.request(
-                    "POST",
-                    "pairings",
-                    {
-                        "scan_id": c["scan_id"],
-                        "candidate_id": c["candidate_id"],
-                        "device_key": key,
-                        "speaker_id": sid,
-                        "lease_id": owner["lease_id"],
-                        "generation": owner["generation"],
-                        "request_id": pending["request_id"],
-                        "name_revision": speaker["revision"],
-                        "display_name": speaker["name"],
-                        "keep_connected": keep_connected(speaker, bid),
-                    },
-                )
-                pending["job_id"] = job["job_id"]
-                await rt.save()
-                async with asyncio.timeout(60):
-                    while True:
-                        try:
-                            result = await client.request(
-                                "GET", "pairings/" + job["job_id"]
-                            )
-                        except BridgeError as err:
-                            # Asking again is safe. The job runs on the proxy.
-                            if err.status and err.status < 500:
-                                raise
-                        else:
-                            if result["status"] != "pending":
-                                break
-                        check()
-                        await asyncio.sleep(1)
-                # Services report a cancelled job as if the speaker had refused.
-                if result["status"] == "failed":
-                    code = result.get("error_code")
-                    failure.code = code if isinstance(code, str) else None
-            except TimeoutError:
-                pending["cancelled"] = True
-                failure.code = "timeout"
-            except BridgeError as err:
-                failure = err
-            except (KeyError, TypeError):
-                failure = BridgeError("Check the bridge version. Reply not understood.")
-            # Unload releases the lease. The next load resolves the saved job.
-            rt.check_open()
-            if pending.get("cancelled"):
-                await rt.save()
-                if job_id := pending.get("job_id"):
-                    try:
-                        await client.request("DELETE", "pairings/" + job_id)
-                    except BridgeError:
-                        pass
-            await rt.release(key, wait=True)
-            await rt.recover_pair(key)
-            if bid not in entry.data["speakers"].get(sid, {}).get("routes", {}):
-                raise failure
-            await rt.bridges[bid].async_refresh()
+        shown = self.prior if self.approved is None else self.approved
+        await pair_candidate(self.runtime, bid, c, name, shown, pending)
 
     async def async_step_reconfigure(self, user_input=None):
         if not self.loaded:
@@ -701,3 +580,128 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         if drop:
             await bridge.async_refresh()
         return None, synced
+
+
+async def pair_candidate(rt, bid, c, name, shown, pending=None):
+    """Pair only if the registration still matches the approved selection."""
+    entry = rt.entry
+    key = c["device_key"]
+    pending = {} if pending is None else pending
+
+    def check():
+        rt.check_open()
+        if pending.get("cancelled"):
+            raise BridgeError("Pairing cancelled.")
+
+    async with rt.locks[key]:
+        check()
+        speakers = entry.data["speakers"]
+        sid = next(
+            (i for i, s in speakers.items() if s["device_key"] == key),
+            str(uuid4()),
+        )
+        if shown.get(key) != (sid if sid in speakers else None):
+            raise BridgeError("Registration changed. Review the new route.")
+        speaker = speakers.get(
+            sid,
+            {
+                "name": name,
+                "device_key": key,
+                "routes": {},
+                "revision": 1,
+                "keep_connected": not c.get("output_type"),
+            },
+        )
+        if bid in rt.removing:
+            raise BridgeError("The proxy is being removed.")
+        if speaker.get("deleting"):
+            err = BridgeError("The previous registration is still being removed.")
+            err.reason = "cleaning"
+            raise err
+        if bid in speaker["routes"]:
+            return
+        if key in rt.data["pending"] or key in rt.owners:
+            err = BridgeError("Resolve the previous operation first.")
+            err.reason = "busy"
+            raise err
+        pending.update(
+            speaker_id=sid,
+            bridge_id=bid,
+            name=speaker["name"],
+            request_id=str(uuid4()),
+        )
+        if c.get("output_type"):
+            pending["output_type"] = c["output_type"]
+        rt.data["pending"][key] = pending
+        client = rt.bridges[bid].client
+        failure = BridgeError("Pairing failed.")
+        try:
+            await rt.save()
+            owner = await rt.acquire(key, sid, bid, c["adapter_id"])
+            check()
+            pending["submitted"] = True
+            await rt.save()
+            try:
+                check()
+            except BridgeError:
+                pending["submitted"] = False
+                await rt.save()
+                raise
+            job = await client.request(
+                "POST",
+                "pairings",
+                {
+                    "scan_id": c["scan_id"],
+                    "candidate_id": c["candidate_id"],
+                    "device_key": key,
+                    "speaker_id": sid,
+                    "lease_id": owner["lease_id"],
+                    "generation": owner["generation"],
+                    "request_id": pending["request_id"],
+                    "name_revision": speaker["revision"],
+                    "display_name": speaker["name"],
+                    "keep_connected": keep_connected(speaker, bid),
+                },
+            )
+            pending["job_id"] = job["job_id"]
+            await rt.save()
+            async with asyncio.timeout(60):
+                while True:
+                    try:
+                        result = await client.request(
+                            "GET", "pairings/" + job["job_id"]
+                        )
+                    except BridgeError as err:
+                        # Asking again is safe. The job runs on the proxy.
+                        if err.status and err.status < 500:
+                            raise
+                    else:
+                        if result["status"] != "pending":
+                            break
+                    check()
+                    await asyncio.sleep(1)
+            # Services report a cancelled job as if the speaker had refused.
+            if result["status"] == "failed":
+                code = result.get("error_code")
+                failure.code = code if isinstance(code, str) else None
+        except TimeoutError:
+            pending["cancelled"] = True
+            failure.code = "timeout"
+        except BridgeError as err:
+            failure = err
+        except (KeyError, TypeError):
+            failure = BridgeError("Check the bridge version. Reply not understood.")
+        # Unload releases the lease. The next load resolves the saved job.
+        rt.check_open()
+        if pending.get("cancelled"):
+            await rt.save()
+            if job_id := pending.get("job_id"):
+                try:
+                    await client.request("DELETE", "pairings/" + job_id)
+                except BridgeError:
+                    pass
+        await rt.release(key, wait=True)
+        await rt.recover_pair(key)
+        if bid not in entry.data["speakers"].get(sid, {}).get("routes", {}):
+            raise failure
+        await rt.bridges[bid].async_refresh()

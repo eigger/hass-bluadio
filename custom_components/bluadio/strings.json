@@ -303,5 +303,71 @@
         "name": "Keep Bluetooth connected"
       }
     }
+  },
+  "services": {
+    "scan": {
+      "name": "Scan for speakers",
+      "description": "Return available candidates and their IDs.",
+      "fields": {
+        "device_id": {
+          "name": "Proxy",
+          "description": "Select the Bluadio proxy."
+        }
+      }
+    },
+    "pair": {
+      "name": "Pair speaker",
+      "description": "Register the selected scan result on this proxy.",
+      "fields": {
+        "device_id": {
+          "name": "Proxy",
+          "description": "Select the Bluadio proxy."
+        },
+        "candidate_id": {
+          "name": "Candidate ID",
+          "description": "Use the candidate_id returned by scan on this proxy."
+        }
+      }
+    },
+    "list_speakers": {
+      "name": "List speakers",
+      "description": "Return speakers registered on this proxy.",
+      "fields": {
+        "device_id": {
+          "name": "Proxy",
+          "description": "Select the Bluadio proxy."
+        }
+      }
+    },
+    "diagnose": {
+      "name": "Diagnose proxy",
+      "description": "Refresh connectivity, adapter status and error codes.",
+      "fields": {
+        "device_id": {
+          "name": "Proxy",
+          "description": "Select the Bluadio proxy."
+        }
+      }
+    },
+    "test": {
+      "name": "Play test tone",
+      "description": "Play a two-second tone at the current volume.",
+      "fields": {
+        "device_id": {
+          "name": "Speaker",
+          "description": "Select the Bluadio speaker."
+        }
+      }
+    },
+    "remove": {
+      "name": "Remove speaker",
+      "description": "Remove this speaker from all proxies and request unpairing.",
+      "fields": {
+        "device_id": {
+          "name": "Speaker",
+          "description": "Select the Bluadio speaker."
+        }
+      }
+    }
   }
 }

@@ -76,6 +76,26 @@ Lower the volume first. On the **Media** page, select the speaker at the bottom 
 - **Service 0.5.0 or later:** `add`, `next`, repeat, shuffle, automatic advance, sound modes (Flat, Voice, Bass) and announcements (up to 120 seconds) that pause music and then restore it. Paused music stays paused. Volume, mute, pause or resume interrupts an announcement; stop or a new track cancels the restore.
 - **Switching speakers on one adapter:** stop the first, then play on the other.
 
+## Bluadio actions
+
+Admins can search for Bluadio in **Developer tools → Actions** and select one device. Use the HA device ID in scripts. Scan, list and diagnosis require a response variable.
+
+| Action | Device | Behavior |
+| --- | --- | --- |
+| `bluadio.scan` | Proxy | Returns `candidates` after about 30 seconds. |
+| `bluadio.pair` | Proxy | Verify the name and address suffix, then supply the `candidate_id` from that proxy’s scan. Scan again if it expires. |
+| `bluadio.list_speakers` | Proxy | Returns registered `speakers` with names and HA device IDs. |
+| `bluadio.diagnose` | Proxy | Returns `online` and, when connected, version, adapter status, speaker count and error codes. |
+| `bluadio.test` | Speaker | Requests a two-second tone at current volume. Active playback requires announcement support. |
+| `bluadio.remove` | Speaker | Requests removal and unpairing on **all proxies**. Offline routes are cleaned up on reconnect. Register again to restore the speaker. |
+
+```yaml
+action: bluadio.scan
+data:
+  device_id: "YOUR_PROXY_DEVICE_ID"
+response_variable: scan_result
+```
+
 ## Manage
 
 - **Rename, keep connected or pin:** toggle **Keep Bluetooth connected** under **Configuration** on the speaker's device page, or select the gear on **Speakers** and choose the speaker. **Keep Bluetooth connected** is on by default so idle speakers stay awake and respond faster; turn it off to disconnect and share the speaker with other devices. Multi-proxy speakers stay connected only when pinned to one proxy. A pinned speaker plays only when that proxy is available. The same form sets a preferred proxy or removes the connection through one proxy.
