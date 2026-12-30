@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 · 2026-12-30
+
+- Move within a track with the progress bar. This needs Bluadio service 0.4.0. If the proxy does not hold that part of a very long file, a message says so and playback continues.
+- Requires Home Assistant 2026.8.0. This replaces a function that Home Assistant 2027.8.0 removes and ends the warning about it in the log.
+
 ## 0.1.5 · 2026-12-30
 
 - Service updates can be installed from the update entity without registering the proxy again. This needs Bluadio service 0.3.1. Update an older service once with `bluadio update` on the proxy.

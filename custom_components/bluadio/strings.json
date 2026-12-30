@@ -92,6 +92,9 @@
     },
     "external_media": {
       "message": "Bluadio only plays media served by Home Assistant. Internet radio and other external sources are not supported."
+    },
+    "seek_range": {
+      "message": "The proxy does not hold this part of the track. Try again shortly, or choose a position closer to the current one."
     }
   },
   "config_subentries": {

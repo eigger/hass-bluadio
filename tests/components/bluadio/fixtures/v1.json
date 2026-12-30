@@ -73,7 +73,8 @@
             "generation": null,
             "command_seq": null,
             "position": null,
-            "duration": null
+            "duration": null,
+            "seekable": null
           }
         ],
         "discovery_enabled": true,
@@ -292,7 +293,8 @@
         "generation": null,
         "command_seq": null,
         "position": null,
-        "duration": null
+        "duration": null,
+        "seekable": null
       },
       "headers": {
         "If-Match": "\"00000000-0000-4000-8000-000000000004\""
@@ -411,7 +413,8 @@
             "generation": null,
             "command_seq": null,
             "position": null,
-            "duration": null
+            "duration": null,
+            "seekable": null
           }
         ],
         "discovery_enabled": true,
@@ -468,7 +471,8 @@
         "generation": null,
         "command_seq": null,
         "position": null,
-        "duration": null
+        "duration": null,
+        "seekable": null
       }
     },
     {
@@ -516,7 +520,8 @@
         "generation": null,
         "command_seq": null,
         "position": null,
-        "duration": null
+        "duration": null,
+        "seekable": null
       }
     }
   ],
@@ -570,7 +575,8 @@
             "generation": null,
             "command_seq": null,
             "position": null,
-            "duration": null
+            "duration": null,
+            "seekable": null
           }
         ],
         "discovery_enabled": true,

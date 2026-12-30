@@ -74,7 +74,9 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
             names = {}
             for bid, config in bridges.items():
                 names[bid] = URL(config["address"]).host
-                device = devices.async_get_device(identifiers={(DOMAIN, bid)})
+                device = devices.async_get_device_by_identifier(
+                    (DOMAIN, bid), entry.entry_id
+                )
                 if device and device.name_by_user:
                     names[bid] = f"{device.name_by_user} ({names[bid]})"
             return self.async_show_form(

@@ -107,7 +107,9 @@ class Sessions:
     def proxy_name(self, bid):
         """The name the user gave the proxy, or its address."""
         devices = dr.async_get(self.hass)
-        device = devices.async_get_device(identifiers={(DOMAIN, bid)})
+        device = devices.async_get_device_by_identifier(
+            (DOMAIN, bid), self.entry.entry_id
+        )
         if device and device.name_by_user:
             return device.name_by_user
         bridge = self.bridges.get(bid)

@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
@@ -717,3 +718,50 @@ async def test_progress(hass, proxies):
         blocking=True,
     )
     assert "media_position" not in entity(hass, one).attributes
+
+
+async def test_seek(hass, proxies):
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    bridge = entry.runtime_data.bridges[one.id]
+    sent = []
+    respond = one.respond
+
+    def record(method, path, body, route):
+        if path.endswith("/commands"):
+            sent.append((body["command"], body["args"]))
+        return respond(method, path, body, route)
+
+    one.respond = record
+
+    def supports(feature):
+        return bool(entity(hass, one).attributes["supported_features"] & feature)
+
+    async def call(name, **data):
+        await hass.services.async_call(
+            "media_player",
+            name,
+            {"entity_id": entity(hass, one).entity_id, **data},
+            blocking=True,
+        )
+
+    assert not supports(Feature.SEEK)
+    await play(hass, one)
+    # Services before 0.4.0 cannot seek.
+    one.speaker.pop("seekable", None)
+    await bridge.async_refresh()
+    assert not supports(Feature.SEEK)
+    one.speaker.update(position=10, duration=180, seekable=[0, 60])
+    await bridge.async_refresh()
+    assert supports(Feature.SEEK)
+    # More has arrived since the last report.
+    one.speaker["seekable"] = [0, 120]
+    await call("media_seek", seek_position=100)
+    assert sent[-1] == ("seek", {"position": 100})
+    with pytest.raises(BridgeError) as err:
+        await call("media_seek", seek_position=150)
+    assert err.value.translation_key == "seek_range" and len(sent) == 2
+    await bridge.async_refresh()
+    await call("media_stop")
+    assert entity(hass, one).state == "idle" and not supports(Feature.SEEK)
