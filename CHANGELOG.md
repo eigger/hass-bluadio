@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 · 2026-12-30
 
 - Only one Bluadio hub can be added. **Add integration** now points you to **Add proxy** on the Bluadio integration page. Discovered proxies still join the existing integration.
 - Fix discovery of other proxies after one discovered proxy was ignored.
