@@ -1,5 +1,6 @@
 """Exercise HA options and service actions against a stateful bridge."""
 
+import asyncio
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
@@ -140,7 +141,6 @@ async def test_unconfirmed_restart(hass, rig, monkeypatch):
 
 
 async def test_cancelled_command(hass, rig, monkeypatch):
-    import asyncio
 
     entry, _, _ = rig
     rt = entry.runtime_data
@@ -232,3 +232,115 @@ async def test_pair_recovery_never_stops_playback(hass, rig):
         await rt.recover_pair(key)
     assert not calls and rt.owners[key]["purpose"] == "playback"
     await rt.release(key)
+
+
+async def test_idle_settings_survive_reload(hass, rig):
+    entry, calls, entity = rig
+    calls.clear()
+    for name, attrs in (
+        ("volume_set", {"volume_level": 0.42}),
+        ("volume_mute", {"is_volume_muted": True}),
+    ):
+        await hass.services.async_call(
+            "media_player", name, dict(entity_id=entity, **attrs), blocking=True
+        )
+    assert not calls
+    await hass.config_entries.async_reload(entry.entry_id)
+    state = hass.states.get(entity)
+    assert state.attributes["volume_level"] == 0.42
+    assert state.attributes["is_volume_muted"]
+
+
+@pytest.mark.parametrize("remove", [True, False])
+async def test_offline_edits(hass, rig, remove):
+    entry, calls, entity = rig
+    rt = entry.runtime_data
+    (sid,) = entry.data["speakers"]
+    (b,) = rt.bridges.values()
+    b.last_update_success = False
+    flow = hass.config_entries.options
+    fid = (await flow.async_init(entry.entry_id))["flow_id"]
+    await flow.async_configure(fid, {"next_step_id": "manage"})
+    await flow.async_configure(fid, {"speaker": sid})
+    calls.clear()
+    result = await flow.async_configure(
+        fid, {"name": "New", "remove": remove, "proxy": "auto"}
+    )
+    assert result["reason"] == "deferred" and not calls
+    await b.async_refresh()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    assert any(m == ("DELETE" if remove else "PATCH") for m, _, _ in calls)
+    assert (sid not in entry.data["speakers"]) == remove
+    if not remove:
+        assert not entry.data["speakers"][sid]["rename_pending"]
+        assert hass.states.get(entity)
+
+
+async def test_same_name_players_isolated(hass, rig):
+    entry, _calls, entity = rig
+    rt = entry.runtime_data
+    (sid,) = entry.data["speakers"]
+    other = "other"
+    speaker = entry.data["speakers"][sid]
+    speakers = {
+        **entry.data["speakers"],
+        other: dict(speaker, device_key="other", routes={}),
+    }
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": speakers}
+    )
+    rt.add(other)
+    await hass.async_block_till_done()
+    states = hass.states.async_all("media_player")
+    assert len(states) == 2
+    (second,) = [s.entity_id for s in states if s.entity_id != entity]
+    flow = hass.config_entries.options
+    fid = (await flow.async_init(entry.entry_id))["flow_id"]
+    await flow.async_configure(fid, {"next_step_id": "manage"})
+    await flow.async_configure(fid, {"speaker": sid})
+    await flow.async_configure(fid, {"name": "Room", "remove": True, "proxy": "auto"})
+    await hass.async_block_till_done()
+    assert hass.states.get(second) and not hass.states.get(entity)
+
+
+async def test_switch_requires_confirmed_release(hass, rig, monkeypatch):
+    entry, _, _ = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, rid = next(iter(speaker["routes"].items()))
+    key = speaker["device_key"]
+    b = rt.bridges[bid]
+    original = b.data["speakers"][0]
+    adapter = original["adapter_id"]
+    target = dict(speaker, device_key="other", routes={bid: "next"})
+    speakers = {**entry.data["speakers"], "other": target}
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": speakers}
+    )
+    b.data["speakers"].append(
+        dict(original, device_key="other", speaker_id="other", route_id="next")
+    )
+    monkeypatch.setattr(b, "async_refresh", AsyncMock())
+    owner = await rt.acquire(key, sid, bid, adapter, rid)
+    calls = []
+
+    async def request(method, path, body=None, **kwargs):
+        calls.append((method, path))
+        if method == "POST" and path.endswith("/commands"):
+            assert body["command"] == "switch_to"
+            return {"request_id": body["request_id"]}
+        return dict(owner, status="draining", termination_confirmed=False)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(b.client, "request", request)
+        with pytest.raises(BridgeError):
+            await rt.switch(key, owner["lease_id"], "other")
+    assert ("POST", "leases") not in calls
+    assert key in rt.owners and "other" not in rt.owners
+    await rt.release(key)
+    owner = await rt.acquire(key, sid, bid, adapter, rid)
+    await rt.switch(key, owner["lease_id"], "other")
+    assert list(rt.owners) == ["other"]
+    await rt.release("other")

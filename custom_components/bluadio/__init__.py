@@ -10,6 +10,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from .api import BridgeError, Client
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
+from .registry import schedule_sync
 from .sessions import Sessions
 
 
@@ -43,9 +44,14 @@ async def async_setup_entry(hass, entry):
     await entry.runtime_data.load()
     for bridge in bridges.values():
         entry.async_on_unload(bridge.async_add_listener(entry.runtime_data.notify))
+    entry.async_on_unload(entry.runtime_data.stop_notifications)
     entry.runtime_data.notify()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    schedule_sync(entry.runtime_data)
     for bridge in bridges.values():
+        entry.async_on_unload(
+            bridge.async_add_listener(lambda: schedule_sync(entry.runtime_data))
+        )
         entry.async_create_background_task(hass, bridge.watch(), "Bluadio events")
     return True
 

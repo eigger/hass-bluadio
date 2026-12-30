@@ -6,10 +6,10 @@ from uuid import uuid4
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
 from .const import DOMAIN
+from .registry import save_speaker, synchronize
 
 
 class Options(config_entries.OptionsFlow):
@@ -21,16 +21,6 @@ class Options(config_entries.OptionsFlow):
     def speakers(self):
         return self.config_entry.data["speakers"]
 
-    def save(self, sid, speaker):
-        speakers = dict(self.speakers)
-        if speaker:
-            speakers[sid] = speaker
-        else:
-            del speakers[sid]
-        self.hass.config_entries.async_update_entry(
-            self.config_entry, data={**self.config_entry.data, "speakers": speakers}
-        )
-
     async def async_step_init(self, user_input=None):
         if self.runtime.data["pending"]:
             for key in list(self.runtime.data["pending"]):
@@ -40,9 +30,17 @@ class Options(config_entries.OptionsFlow):
                             await self.runtime.recover_pair(key)
                         except BridgeError:
                             pass
-        choices = ["approve", "scan", "discovery", "proxy"]
+        choices = ["approve", "scan", "discovery", "ignore", "proxy"]
+        if self.switches():
+            choices.append("switch")
+        if self.runtime.ignored:
+            choices.append("restore")
+        if self.runtime.data["pending"]:
+            choices.append("cancel")
         if self.speakers:
             choices.append("manage")
+            if any(len(s["routes"]) > 1 for s in self.speakers.values()):
+                choices.append("remove_route")
         return self.async_show_menu(step_id="init", menu_options=choices)
 
     def proxies(self):
@@ -134,12 +132,42 @@ class Options(config_entries.OptionsFlow):
 
     def candidates(self):
         return {
-            f"{bid}/{c['scan_id']}/{c['candidate_id']}": (bid, c)
-            for bid, b in self.runtime.bridges.items()
-            if b.last_update_success
-            for c in b.data["candidates"]
-            if c["expires_in_s"] > 0 and c["capability"] == "a2dp_sink"
+            k: (bid, c)
+            for k, (bid, c) in self.runtime.candidates().items()
+            if c["device_key"] not in self.runtime.ignored
         }
+
+    async def async_step_ignore(self, user_input=None):
+        options = {
+            c["device_key"]: f"{c['name']} · {c['address_suffix']}"
+            for _, c in self.candidates().values()
+            if not any(
+                s["device_key"] == c["device_key"] for s in self.speakers.values()
+            )
+        }
+        return await self.visibility("ignore", options, user_input)
+
+    async def async_step_restore(self, user_input=None):
+        return await self.visibility("restore", dict(self.runtime.ignored), user_input)
+
+    async def visibility(self, step, options, user_input):
+        if not options:
+            return self.async_abort(reason="expired")
+        if not user_input:
+            return self.async_show_form(
+                step_id=step,
+                data_schema=vol.Schema({vol.Required("speaker"): vol.In(options)}),
+            )
+        key = user_input["speaker"]
+        if key not in options:
+            return self.async_abort(reason="expired")
+        if step == "restore":
+            self.runtime.ignored.pop(key, None)
+        else:
+            self.runtime.ignored[key] = options[key]
+        await self.runtime.save()
+        self.runtime.notify()
+        return self.async_create_entry(data={})
 
     async def async_step_approve(self, user_input=None):
         candidates = self.candidates()
@@ -193,6 +221,8 @@ class Options(config_entries.OptionsFlow):
             client = rt.bridges[bid].client
             try:
                 owner = await rt.acquire(key, sid, bid, c["adapter_id"])
+                if pending.get("cancelled"):
+                    raise BridgeError("Pairing cancelled.")
                 pending["submitted"] = True
                 await rt.save()
                 job = await client.request(
@@ -217,17 +247,158 @@ class Options(config_entries.OptionsFlow):
                         result = await client.request(
                             "GET", "pairings/" + job["job_id"]
                         )
-                        if result["status"] != "pending":
+                        if result["status"] != "pending" or pending.get("cancelled"):
                             break
                         await asyncio.sleep(1)
                 if result["status"] != "succeeded" or result["speaker_id"] != sid:
                     raise BridgeError("Pairing failed.")
                 pending["route_id"] = result["route_id"]
                 await rt.save()
+            except (asyncio.CancelledError, TimeoutError):
+                pending["cancelled"] = True
+                await rt.save()
+                raise
             finally:
                 await rt.release(key)
             await rt.recover_pair(key)
             await rt.bridges[bid].async_refresh()
+            rt.notify()
+
+    def switches(self):
+        options = {}
+        for key, owner in self.runtime.owners.items():
+            if owner["purpose"] != "playback" or key in self.runtime.uncertain:
+                continue
+            source = self.speakers.get(owner["speaker_id"])
+            if not source:
+                continue
+            bid = owner["bridge_id"]
+            b = self.runtime.bridges[bid]
+            if not b.last_update_success:
+                continue
+            for sid, s in self.speakers.items():
+                if (
+                    s["device_key"] not in self.runtime.owners
+                    and s.get("fixed") in (None, bid)
+                    and any(
+                        r["speaker_id"] == sid
+                        and r["route_id"] == s["routes"].get(bid)
+                        and r["adapter_id"] == owner["adapter_id"]
+                        for r in b.data["speakers"]
+                    )
+                ):
+                    options[owner["lease_id"] + "/" + sid] = (
+                        key,
+                        f"{source['name']} → {s['name']} · {sid[:8]}",
+                    )
+        return options
+
+    async def async_step_switch(self, user_input=None):
+        choices = self.switches()
+        if not user_input:
+            return self.async_show_form(
+                step_id="switch",
+                data_schema=vol.Schema(
+                    {
+                        vol.Required("target"): vol.In(
+                            {i: label for i, (_, label) in choices.items()}
+                        )
+                    }
+                ),
+            )
+        pick = user_input["target"]
+        if pick not in choices:
+            return self.async_abort(reason="busy")
+        try:
+            await self.runtime.switch(choices[pick][0], *pick.split("/"))
+        except BridgeError:
+            return self.async_abort(reason="failed")
+        return self.async_create_entry(data={})
+
+    async def async_step_cancel(self, user_input=None):
+        pending = self.runtime.data["pending"]
+        if not user_input:
+            return self.async_show_form(
+                step_id="cancel",
+                data_schema=vol.Schema(
+                    {
+                        vol.Required("job"): vol.In(
+                            {p["request_id"]: p["name"] for p in pending.values()}
+                        )
+                    }
+                ),
+            )
+        for key, p in list(pending.items()):
+            if p["request_id"] != user_input["job"]:
+                continue
+            p["cancelled"] = True
+            await self.runtime.save()
+            try:
+                if p.get("job_id"):
+                    await self.runtime.bridges[p["bridge_id"]].client.request(
+                        "DELETE", "pairings/" + p["job_id"]
+                    )
+                async with self.runtime.locks[key]:
+                    if pending.get(key) is p:
+                        await self.runtime.recover_pair(key)
+            except BridgeError:
+                return self.async_abort(reason="failed")
+            return self.async_create_entry(data={})
+        return self.async_abort(reason="expired")
+
+    async def async_step_remove_route(self, user_input=None):
+        if not user_input:
+            self.removable = {
+                rid: (sid, bid)
+                for sid, s in self.speakers.items()
+                if len(s["routes"]) > 1
+                for bid, rid in s["routes"].items()
+            }
+            labels = {
+                rid: f"{self.speakers[sid]['name']} · {self.proxies()[bid]}"
+                for rid, (sid, bid) in self.removable.items()
+            }
+            return self.async_show_form(
+                step_id="remove_route",
+                data_schema=vol.Schema({vol.Required("route"): vol.In(labels)}),
+            )
+        rid = user_input["route"]
+        sid, bid = self.removable[rid]
+        speaker = self.speakers.get(sid)
+        if not speaker:
+            return self.async_abort(reason="expired")
+        key = speaker["device_key"]
+        async with self.runtime.locks[key]:
+            current = self.speakers.get(sid)
+            if (
+                not current
+                or current.get("deleting")
+                or len(current["routes"]) <= 1
+                or current["routes"].get(bid) != rid
+            ):
+                return self.async_abort(reason="expired")
+            if (
+                key in self.runtime.owners
+                or key in self.runtime.data["pending"]
+                or current.get("fixed") == bid
+            ):
+                return self.async_abort(reason="busy")
+            try:
+                await self.runtime.bridges[bid].client.request(
+                    "DELETE", "speakers/" + sid, route=rid
+                )
+            except BridgeError:
+                return self.async_abort(reason="failed")
+            save_speaker(
+                self.runtime,
+                sid,
+                dict(
+                    current,
+                    routes={b: r for b, r in current["routes"].items() if b != bid},
+                ),
+            )
+            await self.runtime.bridges[bid].async_refresh()
+            return self.async_create_entry(data={})
 
     async def async_step_manage(self, user_input=None):
         if user_input:
@@ -249,65 +420,42 @@ class Options(config_entries.OptionsFlow):
         if sid not in self.speakers:
             return self.async_abort(reason="expired")
         s = self.speakers[sid]
+        if not user_input:
+            self.original = s
         if user_input:
             key = s["device_key"]
             async with self.runtime.locks[key]:
-                if key in self.runtime.owners or self.speakers.get(sid) != s:
+                if (
+                    key in self.runtime.owners
+                    or key in self.runtime.data["pending"]
+                    or self.speakers.get(sid) != s
+                ):
+                    return self.async_abort(reason="busy")
+                if self.original != s:
                     return self.async_abort(reason="busy")
                 remove = user_input.get("remove", False)
                 if s.get("deleting") and not remove:
                     return self.async_abort(reason="busy")
+                name = user_input["name"].strip()
+                if not name:
+                    return self.async_abort(reason="failed")
+                changed = name != s["name"]
+                fixed = user_input["proxy"]
+                if fixed != "auto" and fixed not in s["routes"]:
+                    return self.async_abort(reason="expired")
                 updated = dict(
                     s,
-                    name=user_input["name"],
-                    fixed=user_input["proxy"]
-                    if user_input["proxy"] != "auto"
-                    else None,
-                    revision=s["revision"] + 1,
+                    name=name,
+                    fixed=None if fixed == "auto" else fixed,
+                    revision=s["revision"] + int(changed),
                     deleting=remove,
+                    rename_pending=s["routes"]
+                    if changed
+                    else s.get("rename_pending", {}),
                 )
-                self.save(sid, updated)
-                try:
-                    for bid, route in s["routes"].items():
-                        client = self.runtime.bridges[bid].client
-                        if remove:
-                            await client.request(
-                                "DELETE", "speakers/" + sid, route=route
-                            )
-                            updated = dict(
-                                updated,
-                                routes={
-                                    k: v
-                                    for k, v in updated["routes"].items()
-                                    if k != bid
-                                },
-                            )
-                            self.save(sid, updated)
-                        elif updated["name"] != s["name"]:
-                            await client.request(
-                                "PATCH",
-                                "speakers/" + sid,
-                                {
-                                    "display_name": updated["name"],
-                                    "name_revision": updated["revision"],
-                                },
-                                route=route,
-                            )
-                except BridgeError:
-                    return self.async_abort(reason="failed")
-                registry = dr.async_get(self.hass)
-                device = registry.async_get_device(identifiers={(DOMAIN, sid)})
-                if remove:
-                    self.save(sid, None)
-                    entities = er.async_get(self.hass)
-                    if entity_id := entities.async_get_entity_id(
-                        "media_player", DOMAIN, sid
-                    ):
-                        entities.async_remove(entity_id)
-                    if device:
-                        registry.async_remove_device(device.id)
-                elif device:
-                    registry.async_update_device(device.id, name=updated["name"])
+                save_speaker(self.runtime, sid, updated)
+                if not await synchronize(self.runtime, sid):
+                    return self.async_abort(reason="deferred")
                 return self.async_create_entry(data={})
         return self.async_show_form(
             step_id="edit",

@@ -44,6 +44,9 @@ class Player(MediaPlayerEntity):
         self.sessions = sessions
         self._attr_unique_id = key
         self.key = self.speaker["device_key"]
+        self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
+            key, [0.25, False]
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, key)}, name=self.speaker["name"]
         )
@@ -54,7 +57,17 @@ class Player(MediaPlayerEntity):
 
     async def async_added_to_hass(self):
         for bridge in self.sessions.bridges.values():
-            self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+            self.async_on_remove(bridge.async_add_listener(self._refresh_state))
+
+    def _refresh_state(self):
+        self.async_write_ha_state()
+        if self.state is not None and self.key in self.sessions.owners:
+            levels = [self.volume_level, self.is_volume_muted]
+            if levels != self.sessions.levels.get(self.unique_id):
+                self.sessions.levels[self.unique_id] = levels
+                self.sessions.entry.async_create_background_task(
+                    self.hass, self.sessions.save(), "Bluadio levels"
+                )
 
     def route(self):
         owner = self.sessions.owners.get(self.key)
@@ -129,6 +142,7 @@ class Player(MediaPlayerEntity):
         ):
             raise BridgeError("Use an HTTP or HTTPS media URL.")
         async with self.sessions.locks[self.key]:
+            await self.sessions.reconcile(self.key)
             if not (route := self.route()):
                 raise BridgeError("Check speaker power and the selected proxy.")
             bid, state = route
@@ -160,6 +174,12 @@ class Player(MediaPlayerEntity):
                 self._attr_is_volume_muted = args["muted"]
             else:
                 raise BridgeError("Choose media before resuming playback.")
+            if self.key not in self.sessions.owners:
+                self.sessions.levels[self.unique_id] = [
+                    self.volume_level,
+                    self.is_volume_muted,
+                ]
+                await self.sessions.save()
             self.async_write_ha_state()
 
     async def async_set_volume_level(self, volume):

@@ -145,51 +145,84 @@ async def test_proxy(tmp_path):
     from bluadio.api import Control
     from bluadio.runtime import Database, Runtime
     from bluadio.tls import server_context
+    from homeassistant.helpers import entity_registry as er
 
-    fake = runpy.run_path(
+    fake_type = runpy.run_path(
         str(Path(os.environ["BLUADIO_SOURCE"]) / "tests/test_proxy.py")
-    )["Fake"]()
-    db = Database(tmp_path / "proxy.db")
-    api = Control(Runtime(db, time.monotonic, fake, fake))
-    tls, pin = server_context(tmp_path, None)
-    server = TestServer(api.app())
-    await server.start_server(ssl=tls)
+    )["Fake"]
     hass = await prepare(tmp_path)
+    peers = {}
     try:
-        result = await hass.config_entries.flow.async_init(
-            "bluadio",
-            context={"source": "user"},
-            data={
-                "address": str(server.make_url("/")),
-                "fingerprint": pin,
-                "code": api.issue(),
-            },
-        )
-        assert result["type"] == "create_entry", result.get("errors")
-        entry = result["result"]
-        await hass.async_block_till_done()
-        (b,) = entry.runtime_data.bridges.values()
-        async with asyncio.timeout(8):
-            while not b.data["candidates"]:
-                await asyncio.sleep(0.1)
-                await b.async_refresh()
-        assert not fake.pairs and not fake.plays and not api.proxy.book.live()
-        candidate = b.data["candidates"][0]
+        for i in range(3):
+            folder = tmp_path / str(i)
+            folder.mkdir()
+            fake = fake_type()
+            db = Database(folder / "proxy.db")
+            api = Control(Runtime(db, time.monotonic, fake, fake))
+            tls, pin = server_context(folder, None)
+            server = TestServer(api.app())
+            await server.start_server(ssl=tls)
+            peers[db.identity()] = (fake, api, server, db)
+            result = await hass.config_entries.flow.async_init(
+                "bluadio",
+                context={"source": "user"},
+                data={
+                    "address": str(server.make_url("/")),
+                    "fingerprint": pin,
+                    "code": api.issue(),
+                },
+            )
+            if not i:
+                assert result["type"] == "create_entry"
+                entry = result["result"]
+            else:
+                assert result.get("reason") == "added"
+            await hass.async_block_till_done()
+        rt = entry.runtime_data
+        assert len(rt.bridges) == 3
         flow = hass.config_entries.options
-        fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "approve"})
-        result = await flow.async_configure(
-            fid,
-            {
-                "candidate": "/".join(
-                    [b.bridge_id, candidate["scan_id"], candidate["candidate_id"]]
-                )
-            },
+
+        async def menu(step):
+            fid = (await flow.async_init(entry.entry_id))["flow_id"]
+            form = await flow.async_configure(fid, {"next_step_id": step})
+            assert form["type"] == "form", form.get("reason")
+            return fid
+
+        async with asyncio.timeout(10):
+            while not all(b.data["candidates"] for b in rt.bridges.values()):
+                await asyncio.sleep(0.1)
+                await asyncio.gather(*(b.async_refresh() for b in rt.bridges.values()))
+        assert len(rt.notified) == 1
+        assert all(
+            not f.pairs and not f.plays and not a.proxy.book.live()
+            for f, a, _, _ in peers.values()
         )
-        assert result["type"] == "create_entry", result.get("reason")
-        await hass.async_block_till_done()
-        (player,) = hass.states.async_all("media_player")
-        assert len(fake.pairs) == 1 and not fake.plays
+        for bid in peers:
+            b = rt.bridges[bid]
+            candidate = b.data["candidates"][0]
+            fid = await menu("approve")
+            result = await flow.async_configure(
+                fid,
+                {
+                    "candidate": "/".join(
+                        [bid, candidate["scan_id"], candidate["candidate_id"]]
+                    )
+                },
+            )
+            assert result["type"] == "create_entry", result.get("reason")
+            await hass.async_block_till_done()
+            (player,) = hass.states.async_all("media_player")
+            assert len(peers[bid][0].pairs) == 1
+        (sid,) = entry.data["speakers"]
+        assert len(entry.data["speakers"][sid]["routes"]) == 3
+        assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
+        target = list(peers)[1]
+        fid = await menu("manage")
+        await flow.async_configure(fid, {"speaker": sid})
+        result = await flow.async_configure(fid, {"name": "Studio", "proxy": target})
+        assert result["type"] == "create_entry"
+        b = rt.bridges[target]
+        fake, api, _, _ = peers[target]
         await hass.services.async_call(
             "media_player",
             "play_media",
@@ -207,12 +240,23 @@ async def test_proxy(tmp_path):
         await asyncio.sleep(6)
         assert api.proxy.book.live()[0]["ttl_s"] >= 12
         assert len(fake.plays) == 1
+        assert sum(len(p[0].plays) for p in peers.values()) == 1
         await hass.services.async_call(
             "media_player", "media_stop", {"entity_id": player.entity_id}, blocking=True
         )
         assert not api.proxy.book.live()
+        other = next(iter(peers))
+        rid = entry.data["speakers"][sid]["routes"][other]
+        result = await flow.async_configure(await menu("remove_route"), {"route": rid})
+        assert result["type"] == "create_entry"
+        assert len(entry.data["speakers"][sid]["routes"]) == 2
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
+        assert len(hass.states.async_all("media_player")) == 1
         await hass.config_entries.async_remove(entry.entry_id)
     finally:
         await hass.async_stop(force=True)
-        await server.close()
-        db.db.close()
+        for _, _, server, db in peers.values():
+            await server.close()
+            db.db.close()

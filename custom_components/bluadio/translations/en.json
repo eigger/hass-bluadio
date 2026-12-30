@@ -29,7 +29,12 @@
           "discovery": "Automatic discovery",
           "approve": "Approve pairing",
           "manage": "Manage speaker",
-          "proxy": "Reauthenticate or remove proxy"
+          "proxy": "Reauthenticate or remove proxy",
+          "ignore": "Ignore on all proxies",
+          "restore": "Show ignored speaker again",
+          "cancel": "Cancel pairing",
+          "remove_route": "Remove one route",
+          "switch": "Switch output"
         }
       },
       "scan": {
@@ -72,15 +77,47 @@
           "bridge": "Proxy",
           "remove": "Remove instead of reauthenticating"
         }
+      },
+      "ignore": {
+        "title": "Ignore on all proxies",
+        "data": {
+          "speaker": "Speaker and route"
+        }
+      },
+      "restore": {
+        "title": "Show ignored speaker again",
+        "data": {
+          "speaker": "Speaker and route"
+        }
+      },
+      "cancel": {
+        "title": "Cancel pairing",
+        "data": {
+          "job": "Speaker and route"
+        }
+      },
+      "remove_route": {
+        "title": "Remove one route",
+        "data": {
+          "route": "Speaker and route"
+        }
+      },
+      "switch": {
+        "title": "Switch output",
+        "description": "Stop playback and connect another speaker on this adapter. Select media again after switching.",
+        "data": {
+          "target": "Current output → New output"
+        }
       }
     },
     "abort": {
       "failed": "Check the bridge and pairing state before trying again.",
       "expired": "No valid candidate. Scan again.",
       "scanning": "Scan started. Return to Approve pairing.",
-      "busy": "Stop playback and check pending operations.",
+      "busy": "Stop playback and check pending operations. Select automatic before removing a pinned route.",
       "reauth": "Open the reauthentication card in Devices & services.",
-      "in_use": "Remove routes first. For the last proxy remove the integration."
+      "in_use": "Remove routes first. For the last proxy remove the integration.",
+      "deferred": "Saved locally. Restore the proxy to synchronize the original routes."
     }
   }
 }

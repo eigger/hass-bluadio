@@ -27,12 +27,15 @@ class Bridge(DataUpdateCoordinator):
             update_interval=timedelta(seconds=30),
         )
         self.can_update = "update" in entry.data.get("scopes", {}).get(bridge_id, [])
+        self.observed_at = 0.0
         self.client = client
         self.bridge_id = bridge_id
 
     async def _async_update_data(self):
         try:
+            started = self.hass.loop.time()
             state = await self.client.state(self.bridge_id)
+            self.observed_at = started
             if (
                 self.can_update
                 and state.get("deployment") == "standalone"
