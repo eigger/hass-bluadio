@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Register proxy",
-        "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.",
+        "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.\n\nFor a new code, run `~/.local/bin/bluadio enroll` in a terminal on the proxy. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)",
         "data": {
           "address": "Address",
           "fingerprint": "Certificate fingerprint",
@@ -19,8 +19,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Check address and fingerprint, then issue a new code.",
-      "invalid": "Check the fields and Home Assistant URL."
+      "cannot_connect": "Check the address and certificate fingerprint. Run `~/.local/bin/bluadio enroll` on the proxy for a new code. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)",
+      "invalid": "Check the fields and Home Assistant URL. For a new code, run `~/.local/bin/bluadio enroll` in a terminal on the proxy. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)"
     },
     "abort": {
       "already_configured": "Already registered.",
@@ -187,7 +187,7 @@
       "step": {
         "user": {
           "title": "Register proxy",
-          "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.",
+          "description": "Enter the address, SHA-256 fingerprint and one-time code shown by the installer.\n\nFor a new code, run `~/.local/bin/bluadio enroll` in a terminal on the proxy. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)",
           "data": {
             "address": "Address",
             "fingerprint": "Certificate fingerprint",
@@ -203,8 +203,8 @@
         }
       },
       "error": {
-        "cannot_connect": "Check address and fingerprint, then issue a new code.",
-        "invalid": "Check the fields and Home Assistant URL."
+        "cannot_connect": "Check the address and certificate fingerprint. Run `~/.local/bin/bluadio enroll` on the proxy for a new code. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)",
+        "invalid": "Check the fields and Home Assistant URL. For a new code, run `~/.local/bin/bluadio enroll` in a terminal on the proxy. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.md#proxy-registration)"
       },
       "abort": {
         "already_configured": "Already registered.",

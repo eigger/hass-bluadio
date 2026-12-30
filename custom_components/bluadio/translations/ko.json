@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "프록시 등록",
-        "description": "설치 화면의 주소와 SHA-256 지문, 일회용 코드를 입력하세요.",
+        "description": "설치 화면의 주소와 SHA-256 지문, 일회용 코드를 입력하세요.\n\n새 코드가 필요하면 프록시 장치의 터미널에서 `~/.local/bin/bluadio enroll`을 실행하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)",
         "data": {
           "address": "주소",
           "fingerprint": "인증서 지문",
@@ -19,8 +19,8 @@
       }
     },
     "error": {
-      "cannot_connect": "주소와 지문을 확인하고 새 코드를 발급하세요.",
-      "invalid": "입력값과 HA URL을 확인하세요."
+      "cannot_connect": "주소와 인증서 지문을 확인하세요. 프록시 터미널에서 `~/.local/bin/bluadio enroll`로 새 코드를 발급하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)",
+      "invalid": "입력값과 HA URL을 확인하세요. 새 코드가 필요하면 프록시 장치의 터미널에서 `~/.local/bin/bluadio enroll`을 실행하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)"
     },
     "abort": {
       "already_configured": "이미 등록했습니다.",
@@ -187,7 +187,7 @@
       "step": {
         "user": {
           "title": "프록시 등록",
-          "description": "설치 화면의 주소와 SHA-256 지문, 일회용 코드를 입력하세요.",
+          "description": "설치 화면의 주소와 SHA-256 지문, 일회용 코드를 입력하세요.\n\n새 코드가 필요하면 프록시 장치의 터미널에서 `~/.local/bin/bluadio enroll`을 실행하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)",
           "data": {
             "address": "주소",
             "fingerprint": "인증서 지문",
@@ -203,8 +203,8 @@
         }
       },
       "error": {
-        "cannot_connect": "주소와 지문을 확인하고 새 코드를 발급하세요.",
-        "invalid": "입력값과 HA URL을 확인하세요."
+        "cannot_connect": "주소와 인증서 지문을 확인하세요. 프록시 터미널에서 `~/.local/bin/bluadio enroll`로 새 코드를 발급하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)",
+        "invalid": "입력값과 HA URL을 확인하세요. 새 코드가 필요하면 프록시 장치의 터미널에서 `~/.local/bin/bluadio enroll`을 실행하세요. [GitHub README](https://github.com/eigger/hass-bluadio/blob/main/README.ko.md#proxy-registration)"
       },
       "abort": {
         "already_configured": "이미 등록했습니다.",

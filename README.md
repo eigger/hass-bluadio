@@ -34,6 +34,8 @@ MQTT, ESPHome and Music Assistant are not needed.
 2. Add this repository to HACS with the button above and download the latest version.
 3. Restart Home Assistant.
 
+<a id="proxy-registration"></a>
+
 ## Register a proxy
 
 1. Go to **Settings → Devices & services**. A discovered proxy is listed by address: select **Add** on it. Otherwise select **Add integration → Bluadio** and enter its HTTPS address.
@@ -41,6 +43,13 @@ MQTT, ESPHome and Music Assistant are not needed.
 3. Codes expire after 10 minutes. If it fails, run `~/.local/bin/bluadio enroll` on the host for a new code.
 
 To add more proxies, use their discovery cards or **Add proxy** on the Bluadio integration page. All proxies share one integration.
+
+### Add a deleted proxy again
+
+1. Run `~/.local/bin/bluadio enroll` in a terminal on the proxy to get a new one-time code.
+2. In HA, select **Settings → Devices & services → Bluadio → Add proxy**. If you deleted the integration entry too, select **Add integration → Bluadio**.
+3. Verify the HTTPS address and SHA-256 certificate fingerprint against the proxy’s output and enter the new code.
+4. To reconnect a speaker through this proxy, put it in pairing mode and select **Add speaker**. For an existing speaker, choose the option to connect it through this proxy too.
 
 ## Add a speaker
 
