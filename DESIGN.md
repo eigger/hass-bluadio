@@ -175,7 +175,7 @@ speaker_id, device_key, 경로, 이름, entity_id, unique_id, 기기 ID와 사�
 
 - HA에서 접근 가능한 미디어 기본 주소를 제안하고 사용자가 SBC에서도 접근 가능한지 확인한다. 기본 주소와 추가 허용 출처는 관리자 화면에서 PUT /v1/media-origins로 갱신한다. media-source 식별자는 전송 직전에 해석한다. URL, 인증 헤더와 서명 쿼리를 영속 작업 기록·로그·진단에 저장하지 않는다.
 - idle 상태의 볼륨과 음소거는 HA에 저장하고 Bluetooth 연결을 시도하지 않는다. 다음 play_url에 url, volume, muted를 함께 보낸다. 활성 세션에서 volume_set과 mute_set은 실제 상태가 확인된 뒤 저장한다. 물리 스피커 전체 볼륨 동기화는 보장하지 않는다.
-- buffering, playing, paused, idle을 실제 이벤트에 따라 표시한다. 명령이 접수되고 확인되기 전에는 마지막 확인 상태를, 새 재생이면 buffering을 유지한다. 결과를 모를 때만 unknown이다. 프록시가 임대를 이미 끝냈으면 idle로 표시하되 소유권은 종료를 확인한 뒤에 푼다. 재생 위치와 길이는 서비스가 보낼 때만 표시한다. 재개는 일시정지한 세션에만 허용한다. 만료된 음원(media_unauthorized), 허용되지 않은 주소(origin_denied), 미지원 형식(unsupported_media), 페어링 유실(bond_missing)을 구분한다. 제어 API 401인 경우에만 프록시 재인증을 안내한다.
+- buffering, playing, paused, idle을 실제 이벤트에 따라 표시한다. 명령이 접수되고 확인되기 전에는 마지막 확인 상태를, 새 재생이면 buffering을 유지한다. 결과를 모를 때만 unknown이다. 프록시가 임대를 이미 끝냈으면 idle로 표시하되 소유권은 종료를 확인한 뒤에 푼다. 재생 위치와 길이는 서비스가 보낼 때만 표시한다. SEEK은 서비스가 seekable을 보낼 때만 지원하고, 보내기 전에 최신 범위를 다시 확인한다. HA 화면은 일시정지와 정지 버튼을 함께 보여 주지 않는다. 정지는 media_stop 액션으로만 제공하고, 의미가 다른 TURN_OFF에 연결하지 않는다(소유자 결정). 재개는 일시정지한 세션에만 허용한다. 만료된 음원(media_unauthorized), 허용되지 않은 주소(origin_denied), 미지원 형식(unsupported_media), 페어링 유실(bond_missing)을 구분한다. 제어 API 401인 경우에만 프록시 재인증을 안내한다.
 - 출력을 시작한 이후의 오류나 결과 불명 상태에서 자동 재생을 반복하지 않는다. 사용자가 다시 요청하면 새 URL을 발급하고 이전 임대 정리를 확인한다. 짧은 TTS의 첫 음절, 자연 종료, 긴 스트림 중 정지, 실패 후 다음 트랙과 다른 스피커의 볼륨 유지까지 검증한다.
 
 ## 구현 경계와 장애 복구

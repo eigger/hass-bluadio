@@ -7,7 +7,7 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 
 <!-- hass-standards:badges:start -->
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat)](#installation)
-[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.7.0-41BDF5?style=flat)](hacs.json)
+[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.8.0-41BDF5?style=flat)](hacs.json)
 [![Tests](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/eigger/hass-bluadio/actions/workflows/tests.yml)
 [![Validate](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/eigger/hass-bluadio/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/eigger/hass-bluadio?style=flat)](LICENSE)
@@ -36,7 +36,7 @@ To remove, delete the integration entry. If offline, run `bluadio revoke` locall
 
 ## Before pairing
 
-Use Home Assistant 2026.7.0 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service 0.1.0b1. Physical Bluetooth output remains unverified.
+Use Home Assistant 2026.8.0 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service 0.1.0b1. Physical Bluetooth output remains unverified.
 
 ## Register and manage speakers
 

@@ -27,4 +27,4 @@ jobs:
       requirements: requirements_test_min.txt
       test-profile: ha
       pytest-args: tests/components/bluadio/ -v
-      expected-ha-version: 2026.7.0
+      expected-ha-version: 2026.8.0

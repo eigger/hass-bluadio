@@ -39,7 +39,7 @@ class Player(MediaPlayerEntity):
     _attr_should_poll = False
     _attr_has_entity_name = True
     _attr_name = None
-    _attr_supported_features = (
+    _base_features = (
         Feature.PLAY_MEDIA
         | Feature.BROWSE_MEDIA  # The media page only offers players with this.
         | Feature.PLAY
@@ -97,6 +97,18 @@ class Player(MediaPlayerEntity):
                 self.sessions.entry.async_create_background_task(
                     self.hass, self.sessions.save(), "Bluadio levels"
                 )
+
+    @property
+    def supported_features(self):
+        if self._seekable():
+            return self._base_features | Feature.SEEK
+        return self._base_features
+
+    def _seekable(self):
+        """The part of the track that the proxy still holds, in seconds."""
+        speaker = self._reported()
+        span = speaker.get("seekable") if speaker else None
+        return span if isinstance(span, list) and len(span) == 2 else None
 
     def _reported(self):
         """This session as its proxy reports it, or None."""
@@ -344,6 +356,15 @@ class Player(MediaPlayerEntity):
 
     async def async_media_play(self):
         await self.control("resume")
+
+    async def async_media_seek(self, position):
+        # The proxy keeps receiving, so the last report may be too narrow.
+        if owner := self.sessions.owners.get(self.key):
+            await self.sessions.bridges[owner["bridge_id"]].async_refresh()
+        span = self._seekable()
+        if not span or not span[0] <= position <= span[1]:
+            raise BridgeError.translated("seek_range")
+        await self.control("seek", position=position)
 
     async def async_media_stop(self):
         async with self.sessions.locks[self.key]:

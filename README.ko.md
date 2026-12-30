@@ -7,7 +7,7 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 
 <!-- hass-standards:badges:start -->
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat)](#installation)
-[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.7.0-41BDF5?style=flat)](hacs.json)
+[![Home Assistant minimum](https://img.shields.io/badge/HA-%E2%89%A5%202026.8.0-41BDF5?style=flat)](hacs.json)
 [![Tests](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/tests.yml?branch=main&style=flat&label=Tests)](https://github.com/eigger/hass-bluadio/actions/workflows/tests.yml)
 [![Validate](https://img.shields.io/github/actions/workflow/status/eigger/hass-bluadio/validate.yml?branch=main&style=flat&label=Validate)](https://github.com/eigger/hass-bluadio/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/eigger/hass-bluadio?style=flat)](LICENSE)
@@ -38,7 +38,7 @@ HA 내부 URL을 설정한 뒤 설정 → 기기 및 서비스 → 통합 구성
 
 ## 페어링 전 준비
 
-Home Assistant 2026.7.0 이상과 Classic Bluetooth A2DP 어댑터가 있는 별도 호스트의 [Bluadio 서비스](https://github.com/eigger/bluadio)가 필요합니다. BLE 프록시는 스피커 음성을 전송할 수 없습니다. MQTT, ESPHome, Music Assistant 설정은 필요 없습니다. 서비스 0.1.0b1에서 HTTPS 연동과 가상 스피커 재생을 시험했습니다. 실제 Bluetooth 출력은 아직 검증하지 않았습니다.
+Home Assistant 2026.8.0 이상과 Classic Bluetooth A2DP 어댑터가 있는 별도 호스트의 [Bluadio 서비스](https://github.com/eigger/bluadio)가 필요합니다. BLE 프록시는 스피커 음성을 전송할 수 없습니다. MQTT, ESPHome, Music Assistant 설정은 필요 없습니다. 서비스 0.1.0b1에서 HTTPS 연동과 가상 스피커 재생을 시험했습니다. 실제 Bluetooth 출력은 아직 검증하지 않았습니다.
 
 ## 스피커 등록과 관리
 
