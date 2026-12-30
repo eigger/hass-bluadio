@@ -14,6 +14,10 @@ ruff check custom_components tests tools
 ruff format --check custom_components tests tools
 ```
 
+To try the checkout in your own Home Assistant, copy `custom_components/bluadio` into `custom_components` in the config directory and restart.
+
+직접 사용하는 HA에서 현재 소스를 시험하려면 설정 폴더의 `custom_components` 아래에 `custom_components/bluadio`를 복사하고 재시작합니다.
+
 ## Local integration test · 로컬 연동 시험
 
 Use an isolated Linux environment without host Bluetooth or audio devices. The full H4 suite uses the service at [0e08409](https://github.com/eigger/bluadio/commit/0e084096b86de65b51b32463008ddff98a0e628d), including its test fixtures. Use trusted local sources and a development ZIP built by the central packaging script. The updater tests run temporary fixture programs on a simulated host. Keep the CLI in a separate environment on PATH. Run the command below in a Python 3.14 HA environment with pytest, pytest-asyncio and the TTS and FFmpeg dependencies pinned by that HA version. Install OpenSSL, eSpeak NG, FFmpeg and MPV in the container.

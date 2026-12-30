@@ -2,6 +2,7 @@
   "domain": "bluadio",
   "name": "Bluadio",
   "after_dependencies": [
+    "frontend",
     "media_source"
   ],
   "categories": [
@@ -11,7 +12,10 @@
     "@eigger"
   ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/eigger/hass-bluadio",
   "integration_type": "hub",
   "iot_class": "local_push",

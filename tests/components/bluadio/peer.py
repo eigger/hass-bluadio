@@ -6,6 +6,7 @@ from copy import deepcopy
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.bluadio.api import BridgeError
+from custom_components.bluadio.picker import FLOWS
 from custom_components.bluadio.registry import (
     delete_speaker,
     find_device,
@@ -35,6 +36,7 @@ class Peer:
         self.job = None
         self.finish = True
         self.scan_starts = "completed"
+        self.scanned = []  # What the scan itself reports.
         self.fault = {}
         self.drains = 0
         self.gates = {}
@@ -88,7 +90,13 @@ class Peer:
             self.scan = self.scan_starts
             return {"scan_id": "scan"}
         if path == "scans/scan":
-            return {"status": self.scan}
+            if method == "DELETE":  # The service expires the scan's finds.
+                mine = ("scan", self.candidate["scan_id"])
+                self.state["candidates"] = [
+                    c for c in self.state["candidates"] if c["scan_id"] not in mine
+                ]
+                self.scanned = []
+            return {"status": self.scan, "candidates": self.scanned}
         if path == "discovery":
             self.state["discovery_enabled"] = body["enabled"]
             return {}
@@ -110,20 +118,33 @@ class Peer:
 
 
 async def add(hass, entry):
-    """Open "Add speaker". The first screen explains and asks to scan."""
+    """Open "Add speaker". One screen lists what a scan finds as it runs."""
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "speaker"), context={"source": "user"}
     )
     return result.get("flow_id"), result
 
 
+def dialog(hass, fid):
+    return hass.data[FLOWS][fid]
+
+
+def choices(hass, fid):
+    """The rows the dialog shows now."""
+    return {o["value"]: o["label"] for o in dialog(hass, fid).state()["options"]}
+
+
+async def scanned(hass, fid):
+    """Wait for the running scan to end."""
+    await until(lambda: not dialog(hass, fid).running)
+
+
 async def search(hass, entry):
     """Open "Add speaker" and let the scan finish."""
     fid, result = await add(hass, entry)
-    if fid is None or result["type"] != "form":
-        return fid, result
-    flow = hass.config_entries.subentries
-    return fid, await finish(hass, fid, await flow.async_configure(fid, {}))
+    if fid is not None and result["type"] == "form":
+        await scanned(hass, fid)
+    return fid, result
 
 
 async def approve(hass, entry, peer):

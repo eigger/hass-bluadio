@@ -79,8 +79,8 @@ async def test_live(tmp_path, services):
         for cli in services[1:]:
             info = await asyncio.to_thread(cli, "enroll")
             port = (await asyncio.to_thread(cli, "status"))["address"][0][1]
-            result = await hass.config_entries.flow.async_init(
-                "bluadio",
+            result = await hass.config_entries.subentries.async_init(
+                (entry.entry_id, "proxy"),
                 context={"source": "user"},
                 data={
                     "address": f"https://127.0.0.1:{port}",
@@ -222,6 +222,7 @@ async def test_proxy(tmp_path):
             media_server = TestServer(hass.http.app)
             await media_server.start_server()
             hass.config.internal_url = str(media_server.make_url("/").origin())
+        entry = None
         for i in range(3):
             folder = tmp_path / str(i)
             folder.mkdir()
@@ -240,15 +241,20 @@ async def test_proxy(tmp_path):
             if joint:
                 result = await acceptance.enroll(hass, server, api, db.identity(), pin)
             else:
-                result = await hass.config_entries.flow.async_init(
-                    "bluadio",
-                    context={"source": "user"},
-                    data={
-                        "address": str(server.make_url("/")),
-                        "fingerprint": pin,
-                        "code": api.issue(),
-                    },
-                )
+                values = {
+                    "address": str(server.make_url("/")),
+                    "fingerprint": pin,
+                    "code": api.issue(),
+                }
+                context = {"source": "user"}
+                if i:
+                    result = await hass.config_entries.subentries.async_init(
+                        (entry.entry_id, "proxy"), context=context, data=values
+                    )
+                else:
+                    result = await hass.config_entries.flow.async_init(
+                        "bluadio", context=context, data=values
+                    )
             if not i:
                 assert result["type"] == "create_entry"
                 entry = result["result"]
@@ -263,9 +269,16 @@ async def test_proxy(tmp_path):
         async def add():
             form = await flow.async_init(speaker, context={"source": "user"})
             assert form["step_id"] == "user", form
-            form = await configure(form["flow_id"], {})
-            assert form["step_id"] == "pick" and not form["errors"], form
+            await listed(form["flow_id"])
             return form["flow_id"]
+
+        async def listed(fid):
+            dialog = hass.data["bluadio_speaker_flows"][fid]
+            async with asyncio.timeout(40):
+                while dialog.running:
+                    await asyncio.sleep(0.05)
+            state = dialog.state()
+            assert state["options"] and not state["reason"], state
 
         async def configure(fid, values):
             result = await flow.async_configure(fid, values)
@@ -306,12 +319,12 @@ async def test_proxy(tmp_path):
             assert result.get("reason") == "added", result
             await hass.async_block_till_done()
 
-        # A manual scan runs its full time on every proxy and returns to the list.
+        # Scan again runs on every proxy and keeps the list.
         fid = await add()
         for fake, _, _, _ in peers.values():
             fake.scan_time = 1
-        result = await configure(fid, {"candidate": "scan"})
-        assert result["step_id"] == "pick" and not result["errors"], result
+        hass.data["bluadio_speaker_flows"][fid].start_scan()
+        await listed(fid)
         flow.async_abort(fid)
         assert not any(f.pairs or f.plays for f, _, _, _ in peers.values())
 

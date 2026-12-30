@@ -25,6 +25,7 @@
     "abort": {
       "already_configured": "Already registered.",
       "added": "Proxy added.",
+      "use_add_proxy": "Bluadio is already set up. To add another proxy, open the Bluadio integration page and select **Add proxy**.",
       "unsupported": "Unsupported API.",
       "reconfigure_successful": "Proxy registered again."
     }
@@ -116,14 +117,11 @@
       "step": {
         "user": {
           "title": "Add speaker",
-          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first, then submit to scan. This takes up to 30 seconds."
-        },
-        "pick": {
-          "title": "Choose a speaker",
-          "description": "Submitting pairs the selected speaker. Keep it in pairing mode.",
+          "description": "Put the speaker in **pairing mode**. Switching it on is usually not enough. Disconnect it from your phone or TV first. Speakers appear below as they are found. Choose one and select **Create** to pair it, also while the scan is running. If no list appears, reload the page or restart the app.",
           "data": {
             "candidate": "Speaker"
-          }
+          },
+          "submit": "Create"
         },
         "settings": {
           "title": "Speaker settings",
@@ -147,7 +145,6 @@
         }
       },
       "progress": {
-        "scan": "Scanning for speakers. This takes up to 30 seconds.",
         "pair": "Pairing. Close this window to cancel."
       },
       "error": {
