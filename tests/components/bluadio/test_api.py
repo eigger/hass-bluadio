@@ -52,3 +52,24 @@ async def test_errors(case):
     with pytest.raises(BridgeError, match=str(case["status"])):
         await Client(session, "https://bridge", "ab" * 32).request("POST", "leases")
     session.request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "rejected"),
+    [
+        (409, "busy", True),
+        (409, "version_mismatch", True),
+        (409, "request_conflict", False),
+        (503, "busy", False),
+        (404, "not_found", False),
+        (403, "forbidden", True),
+    ],
+)
+async def test_update_rejection(status, code, rejected):
+    session = MagicMock()
+    response = session.request.return_value.__aenter__.return_value
+    response.status = status
+    response.json = AsyncMock(return_value={"error_code": code})
+    with pytest.raises(BridgeError) as err:
+        await Client(session, "https://bridge", "ab" * 32).request("POST", "update")
+    assert err.value.update_rejected is rejected

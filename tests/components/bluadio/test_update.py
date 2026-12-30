@@ -1,8 +1,191 @@
 """Bridge version."""
 
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from homeassistant.components.update import UpdateEntityFeature
+
+from custom_components.bluadio.api import BridgeError
+from custom_components.bluadio.update import Service
+
 
 async def test_version(hass, mock_config_entry):
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     (entity,) = hass.states.async_all("update")
     assert entity.attributes["installed_version"] == "0.1.0.dev0"
+
+
+@pytest.fixture
+async def offer(hass, mock_config_entry, contract):
+    report = contract["http"]["GET /v1/update"]["response"]
+    report["latest_version"] = "0.2.0"
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    rt = mock_config_entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    return Service(bridge, rt)
+
+
+@pytest.mark.parametrize("condition", ["scope", "supervisor", "capability"])
+async def test_no_update_entity(hass, mock_config_entry, contract, condition):
+    state = contract["http"]["GET /v1/state"]["response"]
+    if condition == "scope":
+        mock_config_entry.data["scopes"][state["bridge_id"]] = ["control"]
+    elif condition == "supervisor":
+        state["deployment"] = "supervisor"
+    else:
+        state["capabilities"] = []
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.states.async_all("update")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"supported_api_majors": [2]},
+        {"supported_api_majors": [True]},
+        {"installed_version": "0.0.1"},
+        {"deployment": "supervisor"},
+        {"status": "installing"},
+        {"status": "rolled_back"},
+    ],
+)
+async def test_incompatible_or_busy(offer, change, monkeypatch):
+    offer.report.update(change)
+    post = AsyncMock()
+    monkeypatch.setattr(offer.coordinator.client, "request", post)
+    assert not offer.supported_features & UpdateEntityFeature.INSTALL
+    with pytest.raises(BridgeError):
+        await offer.async_install(None, False)
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["succeeded", "rolled_back", "failed"])
+async def test_install_via_ha(hass, offer, monkeypatch, outcome, contract):
+    b = offer.coordinator
+    rt = offer.sessions
+    original = b.client.request
+    posted = []
+
+    async def request(method, path, body=None):
+        if method == "POST":
+            assert path == "update" and body["version"] == "0.2.0"
+            rid = body["request_id"]
+            assert (await rt.store.async_load())["updates"][b.bridge_id] == rid
+            posted.append(rid)
+            offer.report.update(request_id=rid, status="pending")
+            return {"request_id": rid}
+        return await original(method, path)
+
+    monkeypatch.setattr(b.client, "request", request)
+    (entity,) = hass.states.async_all("update")
+    await hass.services.async_call(
+        "update", "install", {"entity_id": entity.entity_id}, blocking=True
+    )
+    assert len(posted) == 1
+    assert hass.states.get(entity.entity_id).attributes["in_progress"]
+    offer.report.update(status=outcome, request_id="another")
+    await b.async_refresh()
+    assert offer.update_status == "unknown"
+    assert rt.updates[b.bridge_id] == posted[0]
+    offer.report["request_id"] = posted[0]
+    if outcome == "succeeded":
+        offer.report["installed_version"] = "0.2.0"
+        contract["http"]["GET /v1/state"]["response"]["service_version"] = "0.2.0"
+    await b.async_refresh()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(entity.entity_id).attributes
+    assert attrs["update_status"] == outcome and not attrs["in_progress"]
+    assert not (await rt.store.async_load())["updates"]
+    if outcome == "rolled_back":
+        assert attrs["installed_version"] == "0.1.0.dev0"
+        assert "Rolled back" in attrs["release_summary"]
+    offer.report["status"] = "idle"
+    await b.async_refresh()
+    assert offer.update_status == "idle" and len(posted) == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["rejected", "lost", "wrong_id", "disconnect", "cancel"]
+)
+async def test_update_guard(offer, monkeypatch, mode):
+    b = offer.coordinator
+    rt = offer.sessions
+    posts = []
+
+    async def request(method, path, body=None):
+        if method == "GET":
+            raise BridgeError("offline")
+        posts.append(body)
+        if mode == "cancel":
+            raise asyncio.CancelledError
+        if mode in ("lost", "rejected"):
+            error = BridgeError("rejected or unknown")
+            error.update_rejected = mode == "rejected"
+            raise error
+        return {"request_id": "wrong" if mode == "wrong_id" else body["request_id"]}
+
+    monkeypatch.setattr(b.client, "request", request)
+    with pytest.raises(asyncio.CancelledError if mode == "cancel" else BridgeError):
+        await offer.async_install(None, False)
+    saved = (await rt.store.async_load())["updates"]
+    assert saved == rt.updates
+    if mode == "rejected":
+        assert not saved
+    else:
+        assert saved[b.bridge_id] == posts[0]["request_id"]
+        with pytest.raises(BridgeError):
+            await offer.async_install(None, False)
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("change", ["maintenance", "leases", "offer"])
+async def test_change_during_storage(offer, monkeypatch, change):
+    b = offer.coordinator
+    save = offer.sessions.save
+
+    async def changed():
+        await save()
+        if change == "offer":
+            offer.report["latest_version"] = "0.3.0"
+        else:
+            b.data[change] = True if change == "maintenance" else [{}]
+
+    monkeypatch.setattr(offer.sessions, "save", changed)
+    post = AsyncMock()
+    monkeypatch.setattr(b.client, "request", post)
+    with pytest.raises(BridgeError):
+        await offer.async_install(None, False)
+    post.assert_not_called()
+    assert not offer.sessions.updates
+
+
+@pytest.mark.parametrize("kind", ["update", "command", "missing"])
+async def test_reloaded_update_only_checks_previous(hass, offer, monkeypatch, kind):
+    old = offer.sessions
+    bid = offer.coordinator.bridge_id
+    old.updates[bid] = "previous"
+    await old.save()
+    assert await hass.config_entries.async_reload(old.entry.entry_id)
+    rt = old.entry.runtime_data
+    bridge = rt.bridges[bid]
+    lookup = AsyncMock(return_value={"kind": kind, "status": "succeeded"})
+    if kind == "missing":
+        error = BridgeError("missing")
+        error.status = 404
+        lookup.side_effect = error
+    monkeypatch.setattr(bridge.client, "lookup", lookup)
+    monkeypatch.setattr(bridge, "async_refresh", AsyncMock())
+    request = AsyncMock()
+    monkeypatch.setattr(bridge.client, "request", request)
+    with pytest.raises(BridgeError) as err:
+        await Service(bridge, rt).async_install(None, False)
+    assert err.value.translation_key == "update_review"
+    lookup.assert_awaited_once_with("previous")
+    request.assert_not_called()
+    assert (bid in (await rt.store.async_load())["updates"]) == (kind != "update")

@@ -141,6 +141,7 @@ async def test_proxy(tmp_path):
     import runpy
     import time
 
+    from aiohttp import web
     from aiohttp.test_utils import TestServer
     from bluadio.api import Control
     from bluadio.runtime import Database, Runtime
@@ -150,17 +151,71 @@ async def test_proxy(tmp_path):
     fake_type = runpy.run_path(
         str(Path(os.environ["BLUADIO_SOURCE"]) / "tests/test_proxy.py")
     )["Fake"]
+    extended = os.getenv("BLUADIO_H4") == "1"
+
+    class Radio(fake_type):
+        offline = False
+        drop_receipt = False
+        lost_request = None
+        lookups = 0
+        elapsed = 0
+
+        def clock(self):
+            return time.monotonic() + self.elapsed
+
+        @web.middleware
+        async def partition(self, request, handler):
+            if self.offline:
+                if request.path == f"/v1/requests/{self.lost_request}":
+                    self.lookups += 1
+                raise web.HTTPServiceUnavailable()
+            response = await handler(request)
+            if self.drop_receipt and request.path.endswith("/commands"):
+                self.lost_request = (await request.json())["request_id"]
+                self.offline = True
+                raise web.HTTPServiceUnavailable()
+            return response
+
+        async def scan(self, a, observe):
+            if extended:
+                observe({"name": "Desk", "address": "12:34:56:78:90:AC", "sink": True})
+            await super().scan(a, observe)
+
+        async def command(self, sid, a, address, cmd, args, valid, report):
+            if cmd == "play_url":
+                self.last_url = args["url"]
+            changes = await super().command(sid, a, address, cmd, args, valid, report)
+            if extended:
+                if cmd == "play_url":
+                    changes.update(volume=args["volume"], muted=args["muted"])
+                elif cmd in ("pause", "resume"):
+                    changes["playback"] = "paused" if cmd == "pause" else "playing"
+                elif cmd == "mute_set":
+                    changes["muted"] = args["muted"]
+            return changes
+
     hass = await prepare(tmp_path)
     peers = {}
+    media_server = None
     try:
+        if extended:
+            await setup_tts(hass)
+            media_server = TestServer(hass.http.app)
+            await media_server.start_server()
+            hass.config.internal_url = str(media_server.make_url("/").origin())
         for i in range(3):
             folder = tmp_path / str(i)
             folder.mkdir()
-            fake = fake_type()
+            fake = Radio()
+            if extended:
+                fake.available = ["onboard"]
             db = Database(folder / "proxy.db")
-            api = Control(Runtime(db, time.monotonic, fake, fake))
+            api = Control(Runtime(db, fake.clock, fake, fake))
             tls, pin = server_context(folder, None)
-            server = TestServer(api.app())
+            app = api.app()
+            if extended:
+                app.middlewares.insert(0, fake.partition)
+            server = TestServer(app)
             await server.start_server(ssl=tls)
             peers[db.identity()] = (fake, api, server, db)
             result = await hass.config_entries.flow.async_init(
@@ -192,14 +247,17 @@ async def test_proxy(tmp_path):
             while not all(b.data["candidates"] for b in rt.bridges.values()):
                 await asyncio.sleep(0.1)
                 await asyncio.gather(*(b.async_refresh() for b in rt.bridges.values()))
-        assert len(rt.notified) == 1
+        assert len(rt.notified) == (2 if extended else 1)
         assert all(
             not f.pairs and not f.plays and not a.proxy.book.live()
             for f, a, _, _ in peers.values()
         )
-        for bid in peers:
+
+        async def approve(bid, name):
             b = rt.bridges[bid]
-            candidate = b.data["candidates"][0]
+            candidate = next(
+                c for c in b.data["candidates"] if not extended or c["name"] == name
+            )
             fid = await menu("approve")
             result = await flow.async_configure(
                 fid,
@@ -215,6 +273,9 @@ async def test_proxy(tmp_path):
                     result = await flow.async_configure(fid)
             assert result["type"] == "create_entry", result.get("reason")
             await hass.async_block_till_done()
+
+        for bid in peers:
+            await approve(bid, "Room")
             (player,) = hass.states.async_all("media_player")
             assert len(peers[bid][0].pairs) == 1
         (sid,) = entry.data["speakers"]
@@ -223,32 +284,90 @@ async def test_proxy(tmp_path):
         target = list(peers)[1]
         fid = await menu("manage")
         await flow.async_configure(fid, {"speaker": sid})
-        result = await flow.async_configure(fid, {"name": "Studio", "proxy": target})
+        settings = {"name": "Studio", "proxy": target}
+        if extended:
+            settings.update(proxy="auto", preferred=target)
+        result = await flow.async_configure(fid, settings)
         assert result["type"] == "create_entry"
         b = rt.bridges[target]
         fake, api, _, _ = peers[target]
-        await hass.services.async_call(
-            "media_player",
-            "play_media",
-            {
-                "entity_id": player.entity_id,
-                "media_content_type": "music",
-                "media_content_id": "http://ha.example:8123/audio.wav",
-            },
-            blocking=True,
-        )
+        if extended:
+            await approve(target, "Desk")
+            for action, args in (
+                ("volume_set", {"volume_level": 0.2}),
+                ("volume_mute", {"is_volume_muted": True}),
+            ):
+                await hass.services.async_call(
+                    "media_player",
+                    action,
+                    {"entity_id": player.entity_id, **args},
+                    blocking=True,
+                )
+            assert not any(
+                p[0].connections or p[1].proxy.book.live() for p in peers.values()
+            )
+            await hass.services.async_call(
+                "tts",
+                "speak",
+                {
+                    "entity_id": "tts.demo",
+                    "media_player_entity_id": player.entity_id,
+                    "message": "hello",
+                    "cache": False,
+                },
+                blocking=True,
+            )
+        else:
+            await hass.services.async_call(
+                "media_player",
+                "play_media",
+                {
+                    "entity_id": player.entity_id,
+                    "media_content_type": "music",
+                    "media_content_id": "http://ha.example:8123/audio.wav",
+                },
+                blocking=True,
+            )
         async with asyncio.timeout(5):
             while hass.states.get(player.entity_id).state != "playing":
                 await asyncio.sleep(0.1)
                 await b.async_refresh()
+        if extended:
+            attrs = hass.states.get(player.entity_id).attributes
+            assert attrs["volume_level"] == 0.2 and attrs["is_volume_muted"]
+            await control_and_wait(hass, b, player.entity_id, "media_pause", "paused")
         await asyncio.sleep(6)
         assert api.proxy.book.live()[0]["ttl_s"] >= 12
         assert len(fake.plays) == 1
         assert sum(len(p[0].plays) for p in peers.values()) == 1
+        output = player.entity_id
+        if extended:
+            await control_and_wait(hass, b, player.entity_id, "media_play", "playing")
+            await verify_tts(hass, fake, api)
+            (dest,) = set(entry.data["speakers"]) - {sid}
+            output = er.async_get(hass).async_get_entity_id(
+                "media_player", "bluadio", dest
+            )
+            lease = api.proxy.book.live()[0]["lease_id"]
+            switched = await flow.async_configure(
+                await menu("switch"), {"target": f"{lease}/{dest}"}
+            )
+            assert switched["type"] == "create_entry", switched.get("reason")
+            async with asyncio.timeout(5):
+                while len(fake.connections) < 2:
+                    await asyncio.sleep(0.05)
+            assert fake.connections[-1] == ("onboard", "12:34:56:78:90:AC")
+            assert sum(len(p[0].connections) for p in peers.values()) == 2
+            assert sum(len(p[0].plays) for p in peers.values()) == 1
+            (active,) = api.proxy.book.live()
+            assert active["speaker_id"] == dest
+            assert sum(len(p[1].proxy.book.live()) for p in peers.values()) == 1
         await hass.services.async_call(
-            "media_player", "media_stop", {"entity_id": player.entity_id}, blocking=True
+            "media_player", "media_stop", {"entity_id": output}, blocking=True
         )
         assert not api.proxy.book.live()
+        if extended:
+            await verify_partition(hass, player.entity_id, rt, peers, target)
         other = next(iter(peers))
         rid = entry.data["speakers"][sid]["routes"][other]
         result = await flow.async_configure(await menu("remove_route"), {"route": rid})
@@ -257,10 +376,229 @@ async def test_proxy(tmp_path):
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
-        assert len(hass.states.async_all("media_player")) == 1
+        assert len(hass.states.async_all("media_player")) == (2 if extended else 1)
         await hass.config_entries.async_remove(entry.entry_id)
     finally:
         await hass.async_stop(force=True)
+        if media_server:
+            await media_server.close()
         for _, _, server, db in peers.values():
             await server.close()
             db.db.close()
+
+
+async def control_and_wait(hass, bridge, entity, service, state):
+    await hass.services.async_call(
+        "media_player", service, {"entity_id": entity}, blocking=True
+    )
+    async with asyncio.timeout(5):
+        while hass.states.get(entity).state != state:
+            await asyncio.sleep(0.05)
+            await bridge.async_refresh()
+
+
+async def setup_tts(hass):
+    """Use HA's resolver and stream manager, with a local test provider."""
+    from homeassistant.components.tts import TextToSpeechEntity
+    from homeassistant.components.tts.const import DATA_COMPONENT
+    from homeassistant.setup import async_setup_component
+
+    class Demo(TextToSpeechEntity):
+        _attr_default_language = "en"
+        _attr_name = "Demo"
+
+        @property
+        def supported_languages(self):
+            return ["en"]
+
+        async def async_get_tts_audio(self, message, language, options=None):
+            assert message == "hello"
+            wav = await asyncio.to_thread(
+                subprocess.check_output, ["espeak-ng", "--stdout", message], timeout=10
+            )
+            audio = await asyncio.to_thread(
+                subprocess.check_output,
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    "pipe:0",
+                    "-f",
+                    "mp3",
+                    "pipe:1",
+                ],
+                input=wav,
+                timeout=10,
+            )
+            return "mp3", audio
+
+    assert await async_setup_component(hass, "media_player", {})
+    assert await async_setup_component(hass, "media_source", {})
+    assert await async_setup_component(hass, "tts", {})
+    await hass.data[DATA_COMPONENT].async_add_entities([Demo()])
+
+
+async def verify_tts(hass, fake, api):
+    from bluadio.media import fetch
+    from yarl import URL
+
+    url = URL(fake.last_url)
+    assert str(url.origin()) == hass.config.internal_url
+    assert url.path.startswith("/api/tts_proxy/")
+    chunks = []
+
+    async def write(data):
+        chunks.append(data)
+
+    await fetch(fake.last_url, lambda: api.session.origins, write)
+    audio = b"".join(chunks)
+    assert audio
+    # Decode the retrieved bytes without opening an output device.
+    await asyncio.to_thread(
+        subprocess.run,
+        ["mpv", "--no-config", "--no-video", "--ao=null", "--really-quiet", "-"],
+        input=audio,
+        timeout=10,
+        check=True,
+    )
+
+
+async def verify_partition(hass, entity_id, rt, peers, target):
+    """Advance the service clock one hour while all HTTP requests fail."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    fake, api, _, _ = peers[target]
+    bridge = rt.bridges[target]
+    fake.drop_receipt = True
+    try:
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "media_player",
+                "play_media",
+                {
+                    "entity_id": entity_id,
+                    "media_content_type": "music",
+                    "media_content_id": f"{hass.config.internal_url}/second.wav",
+                },
+                blocking=True,
+            )
+        async with asyncio.timeout(5):
+            while len(fake.plays) != 2:
+                await asyncio.sleep(0.05)
+        (key,) = rt.owners
+        assert fake.lookups == 1 and key in rt.uncertain
+        assert fake.lost_request == rt.owners[key]["command_id"]
+        await bridge.async_refresh()
+        assert not bridge.last_update_success
+        fake.elapsed += 3600
+        async with asyncio.timeout(10):
+            while api.proxy.book.live() or key in rt.renewals:
+                await asyncio.sleep(0.1)
+        assert key in rt.uncertain and rt.owners[key]["bridge_id"] == target
+        assert not any(peer[1].proxy.book.live() for peer in peers.values())
+        assert all(
+            b.last_update_success for b in rt.bridges.values() if b is not bridge
+        )
+    finally:
+        fake.offline = False
+    async with asyncio.timeout(5):
+        while key in rt.owners:
+            await bridge.async_refresh()
+            await asyncio.sleep(0.1)
+    assert key not in rt.uncertain
+    assert sum(len(p[0].plays) for p in peers.values()) == 2
+    assert sum(len(p[0].connections) for p in peers.values()) == 3
+
+
+@pytest.mark.skipif(
+    os.getenv("BLUADIO_H4") != "1", reason="Requires Linux service update fixtures"
+)
+@pytest.mark.parametrize("broken", [False, True])
+async def test_proxy_update(tmp_path, tmp_path_factory, monkeypatch, broken):
+    """Install a signed test bundle on the service's temporary fake host."""
+    import runpy
+
+    from aiohttp.test_utils import TestServer
+    from bluadio import api as service_api
+    from bluadio.release import Trust
+    from bluadio.tls import server_context
+
+    fixture = runpy.run_path(
+        str(Path(os.environ["BLUADIO_SOURCE"]) / "tests/test_update.py")
+    )
+    private, public = fixture["keys"].__wrapped__(tmp_path_factory)[0]
+    content = fixture["program"]("2.0.0", "broken" if broken else "healthy")
+    hass = await prepare(tmp_path)
+    tls, pin = server_context(tmp_path, None)
+    async with fixture["Feed"](private, content) as feed:
+        lab = fixture["Lab"](tmp_path, Trust(feed.url, (public,)))
+        # The test host swaps fixture programs, not the running Python package.
+        monkeypatch.setattr(service_api, "version", lambda _: lab.updater.version)
+        service = fixture["Service"](lab)
+        with service.db.db:
+            service.db.db.execute("DELETE FROM session")
+            service.db.db.execute("UPDATE identity SET owner_hash=NULL")
+        service.api.session = None
+        server = TestServer(service.api.app())
+        try:
+            await service.api.updates.check()
+            await server.start_server(ssl=tls)
+            port = server.port
+            result = await hass.config_entries.flow.async_init(
+                "bluadio",
+                context={"source": "user"},
+                data={
+                    "address": str(server.make_url("/")),
+                    "fingerprint": pin,
+                    "code": service.api.issue(True),
+                },
+            )
+            assert result["type"] == "create_entry"
+            entry = result["result"]
+            await hass.async_block_till_done()
+            (entity,) = hass.states.async_all("update")
+            assert entity.state == "on"
+            rt = entry.runtime_data
+            (bridge,) = rt.bridges.values()
+            await hass.services.async_call(
+                "update", "install", {"entity_id": entity.entity_id}, blocking=True
+            )
+            session = service.db.session()
+            rid = rt.updates[bridge.bridge_id]
+            await service.settled()
+            await bridge.async_refresh()
+            assert bridge.data["maintenance"]
+            assert hass.states.get(entity.entity_id).attributes["in_progress"]
+            await server.close()
+            service.db.db.close()
+            await bridge.async_refresh()
+            assert (
+                not bridge.last_update_success and rt.updates[bridge.bridge_id] == rid
+            )
+            await asyncio.to_thread(lab.updater.apply)
+            expected = "rolled_back" if broken else "succeeded"
+            job = lab.updater.job()
+            assert job["status"] == expected and job["request_id"] == rid
+            lab.app.verify(lab.app.read())
+            assert lab.host.running == lab.app.exe.read_bytes()
+            assert ("device", 7) in lab.rows("SELECT * FROM generations")
+            lab.updater.version = "1.0.0" if broken else "2.0.0"
+            service = fixture["Service"](lab)
+            assert service.db.identity() == bridge.bridge_id
+            assert service.db.session() == session
+            server = TestServer(service.api.app(), port=port)
+            await server.start_server(ssl=tls)
+            await bridge.async_refresh()
+            await hass.async_block_till_done()
+            assert bridge.last_update_success and not rt.updates
+            attrs = hass.states.get(entity.entity_id).attributes
+            assert attrs["installed_version"] == lab.updater.version
+            assert attrs["update_status"] == expected and not attrs["in_progress"]
+            assert feed.requests.count("/bluadio.tar.gz") == 1
+            assert await hass.config_entries.async_unload(entry.entry_id)
+        finally:
+            await hass.async_stop(force=True)
+            await server.close()
+            service.db.db.close()

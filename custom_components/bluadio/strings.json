@@ -125,5 +125,49 @@
     "progress": {
       "pair": "Pairing the speaker. Close this dialog to cancel."
     }
+  },
+  "exceptions": {
+    "update_blocked": {
+      "message": "Stop playback, wait for maintenance to finish and check installed versions and API compatibility."
+    },
+    "update_review": {
+      "message": "No update was repeated. Check the previous result and installed version on the proxy."
+    },
+    "media_url": {
+      "message": "Use an HTTP or HTTPS media URL."
+    },
+    "route": {
+      "message": "Check speaker power and the selected proxy."
+    },
+    "resume": {
+      "message": "Choose media before resuming playback."
+    },
+    "stop_first": {
+      "message": "Stop the previous session first."
+    },
+    "lease": {
+      "message": "Lease was not confirmed. Stop before trying again."
+    },
+    "restore": {
+      "message": "Restore the previous bridge and stop the session."
+    },
+    "switch_timeout": {
+      "message": "Check the original output before switching."
+    },
+    "termination": {
+      "message": "Output termination is unconfirmed. Restore the previous bridge."
+    },
+    "unknown_command": {
+      "message": "Command outcome unknown. Stop before trying again."
+    },
+    "connection": {
+      "message": "Check bridge connectivity and certificate fingerprint."
+    },
+    "records_lost": {
+      "message": "Session records were lost. Reconnect every proxy registered for this speaker, then try again."
+    },
+    "newer_records": {
+      "message": "Saved records come from a newer Bluadio version. Update Bluadio or restore a matching backup."
+    }
   }
 }

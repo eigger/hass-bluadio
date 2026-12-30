@@ -190,11 +190,11 @@ class Player(MediaPlayerEntity):
             or not parsed.host
             or parsed.user is not None
         ):
-            raise BridgeError("Use an HTTP or HTTPS media URL.")
+            raise BridgeError.translated("media_url")
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             if not (route := self.route()):
-                raise BridgeError("Check speaker power and the selected proxy.")
+                raise BridgeError.translated("route")
             bid, state = route
             if self.key not in self.sessions.owners:
                 await self.sessions.acquire(
@@ -223,7 +223,7 @@ class Player(MediaPlayerEntity):
             elif command == "mute_set":
                 self._attr_is_volume_muted = args["muted"]
             else:
-                raise BridgeError("Choose media before resuming playback.")
+                raise BridgeError.translated("resume")
             if self.key not in self.sessions.owners:
                 self.sessions.levels[self.unique_id] = [
                     self.volume_level,

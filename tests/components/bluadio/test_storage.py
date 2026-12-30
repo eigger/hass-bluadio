@@ -226,9 +226,14 @@ async def test_upgrade_keeps_pairing_finished_before_the_restart(
     assert not one.count("POST", "")
 
 
-async def test_newer_storage_is_left_untouched(hass, proxies, hass_storage):
+@pytest.mark.parametrize(("major", "minor"), [(2, 1), (1, 3)])
+async def test_newer_storage_is_left_untouched(
+    hass, proxies, hass_storage, major, minor
+):
     entry, one, _ = proxies
-    key = store(hass_storage, entry, {"future": True}, version=2)
+    key = store(
+        hass_storage, entry, {"future": True}, version=major, minor_version=minor
+    )
     before = deepcopy(hass_storage[key])
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_ERROR

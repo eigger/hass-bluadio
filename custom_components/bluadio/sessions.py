@@ -14,6 +14,15 @@ from .api import BridgeError
 from .const import DOMAIN
 
 
+def newer_records():
+    return ConfigEntryError(
+        "Saved records come from a newer Bluadio version. "
+        "Update Bluadio or restore a matching backup.",
+        translation_domain=DOMAIN,
+        translation_key="newer_records",
+    )
+
+
 class Records(Store):
     """Generations, ownership and pairing jobs. Losing them must stay safe."""
 
@@ -23,6 +32,9 @@ class Records(Store):
         )
 
     async def _async_migrate_func(self, major, minor, data):
+        # HA rejects newer major versions but rewrites newer minor versions.
+        if major == self.version and minor > self.minor_version:
+            raise newer_records()
         if minor < 2:
             for owner in data["owners"].values():
                 # The service may never have seen a lease saved before its request.
@@ -108,10 +120,7 @@ class Sessions:
         try:
             self.data = await self.store.async_load()
         except UnsupportedStorageVersionError as err:
-            raise ConfigEntryError(
-                "Saved records come from a newer Bluadio version. "
-                "Update Bluadio or restore a matching backup."
-            ) from err
+            raise newer_records() from err
         lost = self.data is None
         if lost:
             self.data = {"generations": {}, "owners": {}, "pending": {}}
@@ -184,10 +193,7 @@ class Sessions:
     def check_held(self, speaker_id):
         speaker = self.entry.data["speakers"].get(speaker_id, {})
         if any(bid in self.data["held"] for bid in speaker.get("routes", {})):
-            raise BridgeError(
-                "Session records were lost. Reconnect every proxy registered for "
-                "this speaker, then try again."
-            )
+            raise BridgeError.translated("records_lost")
 
     def online(self, record):
         bridge = self.bridges.get(record["bridge_id"])
@@ -354,17 +360,13 @@ class Sessions:
                             break
                         delay = min(max(delay * 2, 0.1), 1)
             except TimeoutError:
-                raise BridgeError(
-                    "Check the original output before switching."
-                ) from None
+                raise BridgeError.translated("switch_timeout") from None
         if (
             not self.confirmed(owner, result)
             or result.get("status") != "released"
             or result.get("termination_confirmed") is not True
         ):
-            raise BridgeError(
-                "Output termination is unconfirmed. Restore the previous bridge."
-            )
+            raise BridgeError.translated("termination")
         await self.forget(key, owner)
 
     async def forget(self, key, owner):
@@ -449,7 +451,7 @@ class Sessions:
 
     async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
         if self.closed or key in self.owners:
-            raise BridgeError("Stop the previous session first.")
+            raise BridgeError.translated("stop_first")
         self.check_held(speaker_id)
         # Services reject any generation they have already seen. The clock keeps
         # numbers rising even after records are lost or restored from a backup.
@@ -485,7 +487,7 @@ class Sessions:
             or result.get("route_id") != route
             or self.closed
         ):
-            raise BridgeError("Lease was not confirmed. Stop before trying again.")
+            raise BridgeError.translated("lease")
         owner["accepted"] = True
         await self.save()
         self.uncertain.discard(key)
@@ -542,7 +544,7 @@ class Sessions:
     async def command(self, key, command, args):
         owner = self.owners[key]
         if self.closed or key in self.uncertain or owner["purpose"] != "playback":
-            raise BridgeError("Restore the previous bridge and stop the session.")
+            raise BridgeError.translated("restore")
         owner["command_seq"] = owner.get("command_seq", 0) + 1
         owner["command_id"] = str(uuid4())
         await self.save()
@@ -560,12 +562,15 @@ class Sessions:
             raise
         except BridgeError:
             self.uncertain.add(key)
-            result = await client.lookup(owner["command_id"])
+            try:
+                result = await client.lookup(owner["command_id"])
+            except BridgeError:
+                raise BridgeError.translated("unknown_command") from None
             if (
-                result.get("lease_id") != owner["lease_id"]
+                not result
+                or result.get("kind") != "command"
+                or result.get("lease_id") != owner["lease_id"]
                 or result.get("status") != "succeeded"
             ):
-                raise BridgeError(
-                    "Command outcome unknown. Stop before trying again."
-                ) from None
+                raise BridgeError.translated("unknown_command") from None
             self.uncertain.discard(key)

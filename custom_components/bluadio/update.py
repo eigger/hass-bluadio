@@ -20,16 +20,30 @@ def eligible(bridge):
 
 async def async_setup_entry(hass, entry, async_add_entities):
     added = set()
+    sessions = entry.runtime_data
 
     def discover():
-        for bid, b in entry.runtime_data.bridges.items():
+        for bid, b in sessions.bridges.items():
+            if not b.can_update or not eligible(b):
+                continue
+            # The service shows terminal status for ten minutes, then reports idle.
+            report = b.data.get("update") or {}
+            previous = sessions.updates.get(bid)
             if (
-                bid not in added
-                and "update" in entry.data.get("scopes", {}).get(bid, [])
-                and eligible(b)
+                previous
+                and previous == report.get("request_id")
+                and report.get("status") in ("failed", "rolled_back", "succeeded")
+                and b.data.get("service_version")
+                and report.get("installed_version") == b.data.get("service_version")
+                and not sessions.closed
             ):
+                del sessions.updates[bid]
+                entry.async_create_background_task(
+                    hass, sessions.save(), "Bluadio update result"
+                )
+            if bid not in added:
                 added.add(bid)
-                async_add_entities([Service(b, entry.runtime_data)])
+                async_add_entities([Service(b, sessions)])
 
     for bridge in entry.runtime_data.bridges.values():
         entry.async_on_unload(bridge.async_add_listener(discover))
@@ -49,58 +63,152 @@ class Service(CoordinatorEntity, UpdateEntity):
 
     @property
     def available(self):
-        return eligible(self.coordinator)
+        return self.coordinator.can_update and eligible(self.coordinator)
 
     @property
     def installed_version(self):
         return self.coordinator.data.get("service_version")
 
     @property
+    def report(self):
+        return self.coordinator.data.get("update") or {}
+
+    @property
     def latest_version(self):
-        status = self.coordinator.data.get("update") or {}
-        if 1 in status.get("supported_api_majors", []):
-            return status.get("latest_version")
+        report = self.report
+        majors = report.get("supported_api_majors")
+        version = report.get("latest_version")
+        if (
+            self.installed_version
+            and report.get("installed_version") == self.installed_version
+            and report.get("deployment") == "standalone"
+            and isinstance(majors, list)
+            and any(type(m) is int and m == 1 for m in majors)
+            and isinstance(version, str)
+            and version
+        ):
+            return version
+        return None
+
+    @property
+    def update_status(self):
+        """Do not attribute a different host-side job to our saved request."""
+        report = self.report
+        previous = self.sessions.updates.get(self.coordinator.bridge_id)
+        if (
+            not self.installed_version
+            or report.get("installed_version") != self.installed_version
+        ):
+            return "unknown"
+        if previous and report.get("request_id") != previous:
+            return "unknown"
+        status = report.get("status")
+        if status in ("pending", "installing", "failed", "rolled_back", "succeeded"):
+            return status
+        return "idle" if status == "idle" and not previous else "unknown"
+
+    @property
+    def extra_state_attributes(self):
+        return {"update_status": self.update_status}
+
+    @property
+    def in_progress(self):
+        return self.update_status in ("pending", "installing")
+
+    @property
+    def release_summary(self):
+        ko = self.coordinator.hass.config.language == "ko"
+        if self.update_status == "rolled_back":
+            return (
+                "이전 버전으로 복구됐습니다. 프록시에서 실패 원인을 확인하세요."
+                if ko
+                else "Rolled back. Check the failure on the proxy before retrying."
+            )
+        if self.update_status in ("failed", "unknown"):
+            return (
+                "프록시에서 업데이트 결과와 설치 버전을 확인하세요."
+                if ko
+                else "Check the update result and installed version on the proxy."
+            )
+        if self.report.get("latest_version") and not self.latest_version:
+            return (
+                "설치 버전을 확인하고 호환되는 HA 통합을 먼저 설치하세요."
+                if ko
+                else "Check installed versions and install a compatible HA integration first."
+            )
         return None
 
     @property
     def supported_features(self):
+        features = UpdateEntityFeature.PROGRESS
+        if self.latest_version and self.report.get("status") == "idle":
+            features |= UpdateEntityFeature.INSTALL
+        return features
+
+    def can_install(self, version):
+        b = self.coordinator
         return (
-            UpdateEntityFeature.INSTALL
-            if self.latest_version
-            else UpdateEntityFeature(0)
+            self.available
+            and not self.sessions.closed
+            and self.latest_version == version
+            and version
+            and self.version_is_newer(version, self.installed_version)
+            and not b.data.get("maintenance", True)
+            and not b.data["leases"]
+            and not self.sessions.owners
+            and self.report.get("status") == "idle"
         )
 
     async def async_install(self, version, backup, **kwargs):
         b = self.coordinator
-        if (
-            not self.available
-            or not self.latest_version
-            or version not in (None, self.latest_version)
-            or self.installing
-            or b.data["maintenance"]
-            or b.data["leases"]
-            or self.sessions.owners
-            or b.data["update"].get("status") != "idle"
-        ):
-            raise BridgeError("Stop playback and check update compatibility.")
+        target = self.latest_version if version is None else version
+        if backup or self.installing or not self.can_install(target):
+            raise BridgeError.translated("update_blocked")
         self.installing = True
         try:
             previous = self.sessions.updates.get(b.bridge_id)
             if previous:
-                result = await b.client.lookup(previous)
-                if result.get("status") in ("failed", "cancelled", "succeeded"):
+                try:
+                    result = await b.client.lookup(previous)
+                except BridgeError:
+                    raise BridgeError.translated("update_review") from None
+                if (
+                    result
+                    and self.sessions.updates.get(b.bridge_id) == previous
+                    and result.get("kind") == "update"
+                    and result.get("status")
+                    in ("failed", "cancelled", "succeeded", "rolled_back")
+                ):
                     del self.sessions.updates[b.bridge_id]
                     await self.sessions.save()
                 await b.async_refresh()
-                raise BridgeError("Review the previous update before installing.")
+                raise BridgeError.translated("update_review")
             request_id = str(uuid4())
             self.sessions.updates[b.bridge_id] = request_id
             await self.sessions.save()
-            await b.client.request(
-                "POST",
-                "update",
-                {"version": self.latest_version, "request_id": request_id},
-            )
+            # The offer or playback state may change while storage is busy.
+            if not self.can_install(target):
+                del self.sessions.updates[b.bridge_id]
+                await self.sessions.save()
+                raise BridgeError.translated("update_blocked")
+            try:
+                receipt = await b.client.request(
+                    "POST", "update", {"version": target, "request_id": request_id}
+                )
+            except BridgeError as err:
+                if err.update_rejected:
+                    self.sessions.updates.pop(b.bridge_id, None)
+                    await self.sessions.save()
+                    raise BridgeError.translated("update_blocked") from None
+                raise BridgeError.translated("update_review") from None
+            if not receipt or receipt.get("request_id") != request_id:
+                raise BridgeError.translated("update_review")
             await b.async_refresh()
+            if (
+                not b.last_update_success
+                or self.report.get("request_id") != request_id
+                or self.update_status not in ("pending", "installing", "succeeded")
+            ):
+                raise BridgeError.translated("update_review")
         finally:
             self.installing = False

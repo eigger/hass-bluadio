@@ -7,10 +7,17 @@ from urllib.parse import quote
 import aiohttp
 from homeassistant.exceptions import HomeAssistantError
 
+from .const import DOMAIN
+
 
 class BridgeError(HomeAssistantError):
     """Sanitized protocol failure."""
 
+    @classmethod
+    def translated(cls, key):
+        return cls(translation_domain=DOMAIN, translation_key=key)
+
+    update_rejected = False
     status = None  # HTTP status. None means the outcome is unknown.
 
 
@@ -48,12 +55,24 @@ class Client:
                         f"Bluadio HTTP {response.status}. Refresh bridge state."
                     )
                     err.status = response.status
+                    if method == "POST" and path == "update" and isinstance(data, dict):
+                        err.update_rejected = (
+                            response.status,
+                            data.get("error_code"),
+                        ) in (
+                            (401, "unauthorized"),
+                            (403, "forbidden"),
+                            (404, "update_unavailable"),
+                            (409, "update_unavailable"),
+                            (409, "busy"),
+                            (409, "version_mismatch"),
+                            (409, "adapter_unavailable"),
+                            (422, "invalid_argument"),
+                        )
                     raise err
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
-            raise BridgeError(
-                "Check bridge connectivity and certificate fingerprint."
-            ) from None
+            raise BridgeError.translated("connection") from None
 
     async def state(self, bridge_id):
         state = await self.request("GET", "state")

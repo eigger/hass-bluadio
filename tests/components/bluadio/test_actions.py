@@ -618,3 +618,51 @@ async def test_tts_source_before_lease(hass, rig, monkeypatch, resolved):
             await playback
         assert not calls and not entry.runtime_data.owners
     resolve.assert_awaited_once_with(hass, source, entity)
+
+
+@pytest.mark.parametrize("kind", ["command", "update", None])
+async def test_lost_play_receipt_never_repeats(hass, rig, monkeypatch, kind):
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    (bridge,) = rt.bridges.values()
+    request = bridge.client.request
+    posts = []
+
+    async def lose(method, path, body=None, **kwargs):
+        if path.endswith("/commands"):
+            posts.append(body)
+            raise BridgeError("lost")
+        if path.startswith("requests/"):
+            assert path == "requests/" + posts[0]["request_id"]
+            if kind is None:
+                return None
+            return {
+                "kind": kind,
+                "lease_id": posts[0]["lease_id"],
+                "status": "succeeded",
+            }
+        return await request(method, path, body, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", lose)
+    call = hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/tts.mp3",
+        },
+        blocking=True,
+    )
+    if kind == "command":
+        await call
+        assert not rt.uncertain
+    else:
+        with pytest.raises(BridgeError) as err:
+            await call
+        assert err.value.translation_key == "unknown_command"
+        assert rt.uncertain
+    assert len(posts) == 1
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )

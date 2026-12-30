@@ -125,5 +125,49 @@
     "progress": {
       "pair": "페어링 중입니다. 취소하려면 이 창을 닫으세요."
     }
+  },
+  "exceptions": {
+    "update_blocked": {
+      "message": "재생을 중지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
+    },
+    "update_review": {
+      "message": "업데이트를 다시 보내지 않았습니다. 프록시에서 이전 요청 결과와 설치 버전을 확인하세요."
+    },
+    "media_url": {
+      "message": "HTTP 또는 HTTPS 미디어 URL을 사용하세요."
+    },
+    "route": {
+      "message": "스피커 전원과 선택한 프록시의 연결 상태를 확인하세요."
+    },
+    "resume": {
+      "message": "재생할 미디어를 먼저 선택하세요."
+    },
+    "stop_first": {
+      "message": "먼저 이전 재생을 중지하세요."
+    },
+    "lease": {
+      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 정지를 누르세요."
+    },
+    "restore": {
+      "message": "이전 프록시를 다시 연결한 후 정지를 누르세요."
+    },
+    "switch_timeout": {
+      "message": "기존 출력이 중지됐는지 확인한 후 전환하세요."
+    },
+    "termination": {
+      "message": "출력 종료를 확인하지 못했습니다. 이전 프록시를 다시 연결하세요."
+    },
+    "unknown_command": {
+      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 정지를 누르세요."
+    },
+    "connection": {
+      "message": "프록시 연결과 인증서 지문을 확인하세요."
+    },
+    "records_lost": {
+      "message": "세션 기록이 유실됐습니다. 이 스피커에 등록된 모든 프록시를 다시 연결한 후 시도하세요."
+    },
+    "newer_records": {
+      "message": "더 새로운 Bluadio에서 저장한 기록입니다. Bluadio를 업데이트하거나 호환되는 백업을 복원하세요."
+    }
   }
 }
