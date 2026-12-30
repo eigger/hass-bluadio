@@ -47,6 +47,8 @@ Use Home Assistant 2026.8.0 or newer and a separate [Bluadio service](https://gi
 5. If the outcome is uncertain, restore connectivity to the original proxy and stop the session before trying again. Home Assistant shows no Stop button for this player. Open **Settings → Tools → Actions**, choose `media_player.media_stop`, select the player and run it. Older Home Assistant versions call this page **Developer tools**. Repeating a request can play audio twice.
 6. If Bluadio reports that session records were lost, for example after restoring a backup, reconnect every proxy registered for that speaker. Playback is available once each proxy has been checked. If a proxy cannot be recovered, restore a Home Assistant backup made before this error first appeared, while the speaker was not playing. There is no option yet to discard an unreachable proxy.
 
+With service 0.4.0 or later, use the progress bar to seek. If the proxy no longer holds that part of the track, choose a point closer to the current position. Changing tracks cancels pending seeks for the previous track. If the outcome is unclear, check the current track and position first. Service 0.4.0 can report a rejected seek as successful, so update both the proxy and the integration.
+
 ## Maintenance
 
 Before restoring a backup, shut down the original Home Assistant instance. Verify that all outputs have stopped. Power off any proxy you cannot check. Never run two instances from the same backup at once.

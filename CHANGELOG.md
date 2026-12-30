@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep seeks on their original track and check the proxy’s command result without resending a lost request.
+
 ## 0.2.0 · 2026-12-30
 
 - Move within a track with the progress bar. This needs Bluadio service 0.4.0. If the proxy does not hold that part of a very long file, a message says so and playback continues.
