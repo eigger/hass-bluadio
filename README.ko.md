@@ -19,10 +19,10 @@ Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관�
 
 ## 설치
 
-**베타이며 실제 기기에서 검증하지 않았습니다.** 실제 Bluetooth 스피커 재생과 Raspberry Pi는 확인하지 못했습니다. 아래 순서는 [릴리스](https://github.com/eigger/hass-bluadio/releases)에 0.1.0b1이 올라온 뒤부터 사용할 수 있습니다.
+**실제 기기에서 검증하지 않았습니다.** 실제 Bluetooth 스피커 재생과 Raspberry Pi는 확인하지 못했습니다. Bluadio 서비스는 아직 베타이며 자동 업데이트를 지원하지 않습니다.
 
 1. 오디오 장치에 [Bluadio 서비스](https://github.com/eigger/bluadio/blob/main/README.ko.md)를 설치하고 화면에 나온 주소, 지문, 코드를 준비합니다.
-2. 아래 버튼으로 HACS에 이 저장소를 추가하고 다운로드 창을 엽니다. 다른 버전을 고르는 항목(**Need a different version?**)을 펼쳐 `0.1.0b1`을 선택합니다. 아직 정식 버전이 없어 선택하지 않으면 HACS가 릴리스되지 않은 `main` 코드를 설치합니다.
+2. 아래 버튼으로 HACS에 이 저장소를 추가하고 최신 버전을 다운로드합니다.
 3. Home Assistant를 재시작합니다.
 
 로컬 소스를 시험하려면 HA 설정 폴더 아래에 `custom_components/bluadio`를 복사하고 재시작합니다.
@@ -38,7 +38,7 @@ HA 내부 URL을 설정한 뒤 설정 → 기기 및 서비스 → 통합 구성
 
 ## 페어링 전 준비
 
-Home Assistant 2026.7.0 이상과 Classic Bluetooth A2DP 어댑터가 있는 별도 호스트의 [Bluadio 서비스](https://github.com/eigger/bluadio)가 필요합니다. BLE 프록시는 스피커 음성을 전송할 수 없습니다. MQTT, ESPHome, Music Assistant 설정은 필요 없습니다. 서비스 0.1.0b1에서 HTTPS 연동과 가상 스피커 재생을 시험했습니다. 공개 설치본과 실제 Bluetooth 출력은 아직 검증하지 않았습니다.
+Home Assistant 2026.7.0 이상과 Classic Bluetooth A2DP 어댑터가 있는 별도 호스트의 [Bluadio 서비스](https://github.com/eigger/bluadio)가 필요합니다. BLE 프록시는 스피커 음성을 전송할 수 없습니다. MQTT, ESPHome, Music Assistant 설정은 필요 없습니다. 서비스 0.1.0b1에서 HTTPS 연동과 가상 스피커 재생을 시험했습니다. 실제 Bluetooth 출력은 아직 검증하지 않았습니다.
 
 ## 스피커 등록과 관리
 
