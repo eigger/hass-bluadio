@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.update import UpdateEntityFeature
+from homeassistant.setup import async_setup_component
 
 from custom_components.bluadio.api import BridgeError
 from custom_components.bluadio.update import Service
@@ -223,3 +224,84 @@ async def test_reloaded_update_only_checks_previous(hass, offer, monkeypatch, ki
     lookup.assert_awaited_once_with("previous")
     request.assert_not_called()
     assert (bid in (await rt.store.async_load())["updates"]) == (kind != "update")
+
+
+async def refresh(hass):
+    (entity,) = hass.states.async_all("update")
+    assert await async_setup_component(hass, "homeassistant", {})
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {"entity_id": entity.entity_id},
+        blocking=True,
+    )
+    return hass.states.get(entity.entity_id)
+
+
+async def test_unreadable_report_after_upgrade(hass, offer, monkeypatch, contract):
+    b = offer.coordinator
+    original = b.client.request
+
+    async def request(method, path, *args, **kwargs):
+        if path == "update":
+            raise BridgeError("lost")
+        return await original(method, path, *args, **kwargs)
+
+    monkeypatch.setattr(b.client, "request", request)
+    contract["http"]["GET /v1/state"]["response"]["service_version"] = "0.2.0"
+    await b.async_refresh()
+    attrs = hass.states.async_all("update")[0].attributes
+    # Only the read failed. This says nothing about compatibility.
+    assert attrs["check_status"] == "failed"
+    assert "last result is kept" in attrs["release_summary"]
+
+
+@pytest.mark.parametrize("mode", ["ok", "github", "lost", "stale", "old"])
+async def test_manual_refresh(hass, offer, monkeypatch, mode):
+    b = offer.coordinator
+    first, second = "2026-12-30T00:00:00+00:00", "2026-12-30T06:00:00+00:00"
+    offer.report["checked_at"] = first
+    if mode == "old":  # Up to service 0.5.0.
+        del offer.report["checked_at"], offer.report["check_error"]
+    await b.async_refresh()
+    source = offer.report
+    original = b.client.request
+    posts = []
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "POST":
+            assert path == "update/check" and body == {} and kwargs["timeout"] > 30
+            posts.append(path)
+            if mode == "lost":
+                raise BridgeError("lost")
+            if mode == "github":
+                source["check_error"] = "download_failed"
+            else:
+                source.update(checked_at=second, latest_version="0.3.0")
+        elif path == "update" and mode == "stale":
+            raise BridgeError("lost")
+        return await original(method, path)
+
+    monkeypatch.setattr(b.client, "request", request)
+    state = await refresh(hass)
+    attrs = state.attributes
+    assert len(posts) == (mode != "old") and state.state == "on"
+    if mode == "ok":
+        assert attrs["latest_version"] == "0.3.0"
+        assert (attrs["last_checked"], attrs["check_status"]) == (second, "ok")
+        return
+    assert attrs["latest_version"] == ("0.3.0" if mode == "stale" else "0.2.0")
+    if mode == "old":
+        assert (attrs["last_checked"], attrs["check_status"]) == (None, "unknown")
+        return
+    assert attrs["check_status"] == "failed"
+    assert "last result is kept" in attrs["release_summary"]
+    # An unreadable report is shown, but never installed from.
+    can_install = attrs["supported_features"] & UpdateEntityFeature.INSTALL
+    assert bool(can_install) == (mode != "stale")
+    monkeypatch.setattr(b.client, "request", original)
+    source.update(checked_at=second, check_error=None)
+    await b.async_refresh()
+    await hass.async_block_till_done()
+    attrs = hass.states.async_all("update")[0].attributes
+    assert (attrs["last_checked"], attrs["check_status"]) == (second, "ok")

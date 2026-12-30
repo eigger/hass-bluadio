@@ -349,7 +349,27 @@
         "release_url": null,
         "request_id": null,
         "status": "idle",
-        "error_code": null
+        "error_code": null,
+        "checked_at": null,
+        "check_error": null
+      }
+    },
+    "POST /v1/update/check": {
+      "body": {},
+      "status": 200,
+      "response": {
+        "installed_version": "0.1.0.dev0",
+        "deployment": "standalone",
+        "latest_version": null,
+        "supported_api_majors": [
+          1
+        ],
+        "release_url": null,
+        "request_id": null,
+        "status": "idle",
+        "error_code": null,
+        "checked_at": null,
+        "check_error": null
       }
     },
     "POST /v1/update": {

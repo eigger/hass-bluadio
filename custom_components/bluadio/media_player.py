@@ -516,7 +516,11 @@ class Player(MediaPlayerEntity):
                     index %= len(queue)
                 else:
                     if completed:
-                        await self.sessions.release(self.key)
+                        self._held = self.state
+                        try:
+                            await self.sessions.release(self.key, wait=True)
+                        finally:
+                            self._held = None
                         self._metadata(None)
                         self.async_write_ha_state()
                     return
@@ -648,7 +652,12 @@ class Player(MediaPlayerEntity):
             self._metadata(None)
             self._held = self.state
             try:
-                await self.sessions.release(self.key)
+                # Disconnecting a speaker may take the service several seconds.
+                await self.sessions.release(self.key, wait=True)
+            except BridgeError as err:
+                if err.translation_key == "switch_timeout":
+                    raise BridgeError.translated("termination") from None
+                raise
             finally:
                 self._held = None
                 self._update_progress()

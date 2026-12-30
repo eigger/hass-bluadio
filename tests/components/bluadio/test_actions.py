@@ -439,6 +439,37 @@ async def test_release_waits_for_positive_confirmation(hass, rig, monkeypatch):
     assert not rt.owners
 
 
+@pytest.mark.parametrize("ends", [True, False])
+async def test_stop_waits_for_slow_disconnect(hass, rig, monkeypatch, ends):
+    entry, _, _ = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, rid = next(iter(speaker["routes"].items()))
+    key = speaker["device_key"]
+    owner = await rt.acquire(key, sid, bid, "adapter-demo", rid)
+    draining = dict(owner, status="draining", termination_confirmed=False)
+    released = dict(owner, status="released", termination_confirmed=True)
+    replies = iter([draining, draining])
+
+    async def request(method, path, *args, **kwargs):
+        return next(replies, released if ends else draining)
+
+    monkeypatch.setattr(rt.bridges[bid].client, "request", request)
+    monkeypatch.setattr(type(rt), "confirm_timeout", 5 if ends else 0.05)
+    (entity,) = hass.states.async_entity_ids("media_player")
+    stop = hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )
+    if ends:
+        await stop
+        assert not rt.owners and key not in rt.uncertain
+    else:
+        with pytest.raises(BridgeError) as err:
+            await stop
+        assert err.value.translation_key == "termination"
+        assert key in rt.owners and key in rt.uncertain
+
+
 async def test_route_priority(hass, rig, monkeypatch):
     from types import SimpleNamespace
 

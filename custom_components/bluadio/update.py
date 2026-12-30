@@ -73,6 +73,13 @@ class Service(CoordinatorEntity, UpdateEntity):
     def available(self):
         return eligible(self.coordinator)
 
+    async def async_update(self):
+        """Home Assistant calls this only when the user asks for a refresh."""
+        if self.enabled and self.available and "checked_at" in self.report:
+            await self.coordinator.check_release()
+        else:
+            await super().async_update()
+
     @property
     def installed_version(self):
         return self.coordinator.data.get("service_version")
@@ -104,7 +111,8 @@ class Service(CoordinatorEntity, UpdateEntity):
         report = self.report
         previous = self.sessions.updates.get(self.coordinator.bridge_id)
         if (
-            not self.installed_version
+            self.coordinator.update_stale
+            or not self.installed_version
             or report.get("installed_version") != self.installed_version
         ):
             return "unknown"
@@ -117,7 +125,11 @@ class Service(CoordinatorEntity, UpdateEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"update_status": self.update_status}
+        return {
+            "update_status": self.update_status,
+            "last_checked": self.report.get("checked_at"),
+            "check_status": self.coordinator.check_status,
+        }
 
     @property
     def in_progress(self):
@@ -132,17 +144,31 @@ class Service(CoordinatorEntity, UpdateEntity):
                 if ko
                 else "Rolled back. Check the failure on the proxy before retrying."
             )
-        if self.update_status in ("failed", "unknown"):
+        if self.update_status == "failed" or (
+            self.update_status == "unknown" and not self.coordinator.update_stale
+        ):
             return (
                 "프록시에서 업데이트 결과와 설치 버전을 확인하세요."
                 if ko
                 else "Check the update result and installed version on the proxy."
             )
-        if self.report.get("latest_version") and not self.latest_version:
+        if (
+            self.report.get("latest_version")
+            and not self.latest_version
+            and not self.coordinator.update_stale
+        ):
             return (
                 "설치 버전을 확인하고 호환되는 HA 통합을 먼저 설치하세요."
                 if ko
                 else "Check installed versions and install a compatible HA integration first."
+            )
+        if self.coordinator.check_status == "failed":
+            return (
+                "최신 버전을 확인하지 못해 마지막 결과를 유지합니다. "
+                "프록시의 인터넷 연결을 확인하고 새로고침하세요."
+                if ko
+                else "Could not check for a new version. The last result is kept. "
+                "Check the proxy's internet connection, then refresh."
             )
         if (
             not self.coordinator.can_update
@@ -163,6 +189,7 @@ class Service(CoordinatorEntity, UpdateEntity):
         features = UpdateEntityFeature.PROGRESS
         if (
             self.coordinator.can_update
+            and not self.coordinator.update_stale
             and self.latest_version
             and self.report.get("status") == "idle"
         ):
@@ -174,6 +201,7 @@ class Service(CoordinatorEntity, UpdateEntity):
         return (
             self.available
             and b.can_update
+            and not b.update_stale
             and not self.sessions.closed
             and self.latest_version == version
             and version

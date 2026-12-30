@@ -31,13 +31,15 @@ class Client:
         self.pin = aiohttp.Fingerprint(bytes.fromhex(fingerprint))
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    async def request(self, method, path, body=None, *, route=None, params=None):
+    async def request(
+        self, method, path, body=None, *, route=None, params=None, timeout=10
+    ):
         headers = self.headers.copy()
         if route:
             headers["If-Match"] = f'"{route}"'
         try:
             async with (
-                asyncio.timeout(10),
+                asyncio.timeout(timeout),
                 self.session.request(
                     method,
                     self.base + path,
