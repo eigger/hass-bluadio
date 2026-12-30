@@ -17,9 +17,9 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 
 ## Installation
 
-**Not yet tested on real hardware.** Playback through a physical Bluetooth speaker and Raspberry Pi hosts are unverified. The Bluadio service is still a beta without automatic updates.
+**Not yet tested on real hardware.** Playback through a physical Bluetooth speaker and Raspberry Pi hosts are unverified.
 
-1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host and keep the address, fingerprint and code it shows.
+1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host, which needs 64-bit ARM with Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 or newer. Keep the address, fingerprint and code it shows.
 2. Add this repository to HACS with the button below and download the latest version.
 3. Restart Home Assistant.
 
@@ -51,11 +51,11 @@ Use Home Assistant 2026.7.0 or newer and a separate [Bluadio service](https://gi
 
 Before restoring a backup, shut down the original Home Assistant instance. Verify that all outputs have stopped. Power off any proxy you cannot check. Never run two instances from the same backup at once.
 
-Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. For an incompatible release, update the Home Assistant integration first.
+Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. To allow service updates from Home Assistant, run `~/.local/bin/bluadio enroll --allow-update` on the host and use that code to enroll. If the proxy is already registered, select **Configure → Reauthenticate or remove proxy** and enter the new code on the reauthentication card. Service 0.1.0b1 cannot update itself. Stop playback first. For an incompatible release, update the Home Assistant integration first.
 
 Check the update entity’s `update_status` attribute. A result of `rolled_back` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and verify the installed version and the result on the host. When a previous request remains unresolved, the next install action only checks its result. Avoid repeated attempts until you confirm the outcome.
 
-Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. After a future HACS installation, uninstall the files from HACS separately.
+Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. Then remove the files from HACS separately.
 
 [Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 
