@@ -695,3 +695,70 @@ async def test_lost_play_receipt_never_repeats(hass, rig, monkeypatch, kind):
     await hass.services.async_call(
         "media_player", "media_stop", {"entity_id": entity}, blocking=True
     )
+
+
+async def test_volume_set_reconciles_ended_lease(hass, rig, monkeypatch):
+    """Volume change after a fresher empty snapshot updates idle level cleanly."""
+    entry, calls, entity = rig
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    rt = entry.runtime_data
+    (key,) = rt.owners
+    owner = dict(rt.owners[key])
+    (bridge,) = rt.bridges.values()
+    # Proxy already ended the lease and a fresher snapshot shows no active leases.
+    bridge.data = dict(bridge.data, leases=[])
+    bridge.observed_at = hass.loop.time() + 10
+    original = bridge.client.request
+
+    async def released_get(method, path, body=None, **kwargs):
+        if method == "GET" and path == "leases/" + owner["lease_id"]:
+            return dict(owner, status="released", termination_confirmed=True)
+        return await original(method, path, body, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", released_get)
+    calls.clear()
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": entity, "volume_level": 0.4},
+        blocking=True,
+    )
+    assert not rt.owners and not rt.uncertain
+    assert not any(p.endswith("/commands") for _, p, _ in calls)
+    assert hass.states.get(entity).state == "idle"
+    assert hass.states.get(entity).attributes["volume_level"] == 0.4
+
+
+async def test_volume_set_during_buffering_keeps_buffering_state(hass, rig):
+    """Changing volume before the first proxy report must not flip state to unknown."""
+    _, _, entity = rig
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/a.wav",
+        },
+        blocking=True,
+    )
+    assert hass.states.get(entity).state == "buffering"
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": entity, "volume_level": 0.6},
+        blocking=True,
+    )
+    assert hass.states.get(entity).state == "buffering"
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )
