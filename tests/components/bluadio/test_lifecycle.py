@@ -194,8 +194,8 @@ async def test_reconfigure_and_remove_proxy(
                 if s.subentry_type == "proxy"
             ),
         }
-    await flow.async_init(
-        handler,
+    await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "proxy"),
         context={"source": "user"},
         data=dict(values, address="two.local", fingerprint="cd" * 32),
     )
@@ -231,14 +231,18 @@ async def test_proxy_removal_survives_a_reload(hass, contract, monkeypatch, remo
         return data
 
     monkeypatch.setattr(Client, "request", request)
-    for name, pin in (("one", "ab"), ("two", "cd")):
-        await hass.config_entries.flow.async_init(
-            "bluadio",
-            context={"source": "user"},
-            data={"address": name + ".local", "fingerprint": pin * 32, "code": "new"},
-        )
-        await hass.async_block_till_done()
-    (entry,) = hass.config_entries.async_entries("bluadio")
+    values = {"address": "one.local", "fingerprint": "ab" * 32, "code": "new"}
+    first = await hass.config_entries.flow.async_init(
+        "bluadio", context={"source": "user"}, data=values
+    )
+    entry = first["result"]
+    await hass.async_block_till_done()
+    await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "proxy"),
+        context={"source": "user"},
+        data=dict(values, address="two.local", fingerprint="cd" * 32),
+    )
+    await hass.async_block_till_done()
     unload = partial(hass.config_entries.async_unload, entry.entry_id)
     assert (await remove(hass, entry, "one.local"))["success"]
     unload = None

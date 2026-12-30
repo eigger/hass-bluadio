@@ -25,6 +25,7 @@
     "abort": {
       "already_configured": "Already registered.",
       "added": "Proxy added.",
+      "use_add_proxy": "Bluadio is already set up. To add another proxy, open the Bluadio integration page and select **Add proxy**.",
       "unsupported": "Unsupported API.",
       "reconfigure_successful": "Proxy registered again."
     }

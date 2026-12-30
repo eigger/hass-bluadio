@@ -79,8 +79,8 @@ async def test_live(tmp_path, services):
         for cli in services[1:]:
             info = await asyncio.to_thread(cli, "enroll")
             port = (await asyncio.to_thread(cli, "status"))["address"][0][1]
-            result = await hass.config_entries.flow.async_init(
-                "bluadio",
+            result = await hass.config_entries.subentries.async_init(
+                (entry.entry_id, "proxy"),
                 context={"source": "user"},
                 data={
                     "address": f"https://127.0.0.1:{port}",
@@ -222,6 +222,7 @@ async def test_proxy(tmp_path):
             media_server = TestServer(hass.http.app)
             await media_server.start_server()
             hass.config.internal_url = str(media_server.make_url("/").origin())
+        entry = None
         for i in range(3):
             folder = tmp_path / str(i)
             folder.mkdir()
@@ -240,15 +241,20 @@ async def test_proxy(tmp_path):
             if joint:
                 result = await acceptance.enroll(hass, server, api, db.identity(), pin)
             else:
-                result = await hass.config_entries.flow.async_init(
-                    "bluadio",
-                    context={"source": "user"},
-                    data={
-                        "address": str(server.make_url("/")),
-                        "fingerprint": pin,
-                        "code": api.issue(),
-                    },
-                )
+                values = {
+                    "address": str(server.make_url("/")),
+                    "fingerprint": pin,
+                    "code": api.issue(),
+                }
+                context = {"source": "user"}
+                if i:
+                    result = await hass.config_entries.subentries.async_init(
+                        (entry.entry_id, "proxy"), context=context, data=values
+                    )
+                else:
+                    result = await hass.config_entries.flow.async_init(
+                        "bluadio", context=context, data=values
+                    )
             if not i:
                 assert result["type"] == "create_entry"
                 entry = result["result"]

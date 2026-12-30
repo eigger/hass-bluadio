@@ -15,71 +15,80 @@ Manage Bluetooth speakers through Bluadio proxies in Home Assistant.
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
-## Installation
+Play Home Assistant music and speech on Bluetooth speakers. You need:
+
+- **Home Assistant:** 2026.8.0 or later, with an internal URL the proxy can reach.
+- **Proxy:** a separate host running the [Bluadio service](https://github.com/eigger/bluadio) with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio.
+
+MQTT, ESPHome and Music Assistant are not needed.
 
 **Tested on real hardware with one setup:** a Divoom DitooPro was paired and played audio through a Raspberry Pi. Other speakers, several proxies and long-running playback have only been tested with simulated devices or not at all.
 
-1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host and keep the address, fingerprint and code it shows.
-2. Add this repository to HACS with the button below and download the latest version.
-3. Restart Home Assistant.
-
-To test local sources instead, copy `custom_components/bluadio` to the Home Assistant config directory under `custom_components`, then restart.
-
-Configure an internal Home Assistant URL. Under Settings → Devices & services → Add integration, select Bluadio. Enter the bridge address, SHA-256 fingerprint from its local installer and one-time code. If enrollment fails, verify the fingerprint locally and run `bluadio enroll` on the host. Never share the code or your HA storage.
-
-To remove, delete the integration entry. If offline, run `bluadio revoke` locally. Remove the integration files and restart. The SBC service remains installed.
+## Installation
 
 <!-- hass-standards:installation:start -->
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=eigger&repository=hass-bluadio&category=integration)
 <!-- hass-standards:installation:end -->
 
+1. Install the [Bluadio service](https://github.com/eigger/bluadio#first-run) on the audio host. Keep the address, fingerprint and code it shows.
+2. Add this repository to HACS with the button above and download the latest version.
+3. Restart Home Assistant.
 
-## Before pairing
+## Register a proxy
 
-Use Home Assistant 2026.8.0 or newer and a separate [Bluadio service](https://github.com/eigger/bluadio) on a host with a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio. No MQTT, ESPHome or Music Assistant configuration is needed. We tested HTTPS integration and virtual speakers with service 0.1.0b1. Physical Bluetooth output remains unverified.
+1. Go to **Settings → Devices & services**. A discovered proxy is listed by address: select **Add** on it. Otherwise select **Add integration → Bluadio** and enter its HTTPS address.
+2. Check the fingerprint against the one shown on the host, then enter the one-time code. Never share the code or your Home Assistant storage.
+3. Codes expire after 10 minutes. If it fails, run `~/.local/bin/bluadio enroll` on the host for a new code.
 
-## Register and manage speakers
+To add more proxies, use their discovery cards or **Add proxy** on the Bluadio integration page. All proxies share one integration.
 
-Back up HA before upgrading. Existing devices and entities move into **Proxies** and **Speakers** automatically. Proxies show a user name or address. Select the gear on **Proxies** to register one again.
+## Add a speaker
 
-1. Discovered proxies are listed by address. Select **Add** on the right one or enter its HTTPS address manually. Verify its fingerprint locally. Repeat for each proxy. All proxies share one integration entry.
-2. Put the speaker in pairing mode and disconnect it from your phone or TV. Under **Settings → Devices & services → Bluadio**, select **Add speaker**. All responding proxies start scanning at once for up to 30 seconds, and each speaker appears in the list as soon as it is found. Choose it by name and address suffix and select **Create**, during the scan or after it. **Create** authorizes pairing. Scanning alone does not. **Stop** stops listing new finds and keeps the list. The proxy's own search still ends within 30 seconds. **Scan again** searches once more. Proxies soon forget a device that is not paired, so do not wait long. If nothing is found, the dialog says why. If the list does not appear after installing or updating, reload the page or restart the app. Some speakers do not say what they are before pairing. They are marked **not confirmed as a speaker** and checked while pairing. If the device cannot play audio, no speaker is added.
-3. To reach a speaker through another proxy too, select **Add speaker** again and choose the entry that says it also connects the existing speaker. To change its name, pin a proxy or drop one of its proxies, select the gear on **Speakers** and choose the device. Short IDs distinguish identical names. Automatic selection keeps the active route. For new sessions it tries your preferred proxy, the last confirmed playing route, then the strongest available scan signal, breaking ties by proxy ID. A pinned proxy must be available.
-4. Use the media player volume control before playback. On the **Media** page, select the speaker in the player list at the bottom and choose a file. Internet radio and other external sources cannot be played. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. To change speakers on the same adapter, stop the first one, then play on the other. The player’s `proxy` attribute shows which proxy it is connected through.
-5. If the outcome is uncertain, restore connectivity to the original proxy and stop the session before trying again. Home Assistant shows no Stop button for this player. Open **Settings → Tools → Actions**, choose `media_player.media_stop`, select the player and run it. Older Home Assistant versions call this page **Developer tools**. Repeating a request can play audio twice.
-6. If Bluadio reports that session records were lost, for example after restoring a backup, reconnect every proxy registered for that speaker. Playback is available once each proxy has been checked. If a proxy cannot be recovered, restore a Home Assistant backup made before this error first appeared, while the speaker was not playing. There is no option yet to discard an unreachable proxy.
+1. Put the speaker in **pairing mode** and disconnect it from your phone or TV.
+2. On the Bluadio integration page, select **Add speaker**. All responding proxies scan for up to 30 seconds and list speakers as they are found. If the list is missing, reload the page or restart the app.
+3. Choose your speaker and select **Create**, during or after the scan. **Create** authorizes pairing; scanning alone does not. **Stop** keeps the list, and **Scan again** searches once more. Do not wait long, because proxies soon forget unpaired devices.
 
-With service 0.4.0 or later, use the progress bar to seek. If the proxy no longer holds that part of the track, choose a point closer to the current position. Changing tracks cancels pending seeks for the previous track. If the outcome is unclear, check the current track and position first. Service 0.4.0 can report a rejected seek as successful, so update both the proxy and the integration.
+A device marked **not confirmed as a speaker** is checked while pairing and is not added if it cannot play audio. Speakers that ask for a PIN are not supported.
 
-## Queue and announcements
+## Play
 
-Speaker discovery no longer sends pairing prompts. Open **Settings → Devices & services → Bluadio → Add speaker** to search and approve a speaker.
+Lower the volume first. On the **Media** page, select the speaker at the bottom and choose a file. For speech, use the `tts.speak` action in an automation with the speaker as the media player. Only media served by Home Assistant plays; internet radio and other external sources do not.
 
-- Volume steps are 5%. Search defaults to playable audio in local HA media.
-- For `media_player.play_media`, use `enqueue: replace` to start a list or `play` to play immediately and keep the list for previous/next navigation. Optional `extra` fields include `title`, `artist`, `album_name`, `playlist` and `thumb` (a /local/ image path).
-- Update both components for `add` (append), `next` (insert after current), repeat, shuffle and automatic advance on normal completion. Clear playlist keeps the current track and disables repeat. Stop and reload discard the in-memory list.
-- During playback, `tts.speak` or `announce: true` temporarily pauses music for up to 120 seconds. Paused music stays paused. Volume, mute, pause or resume interrupts speech. Stop or a new track cancels restoration.
-- Choose Flat (default), Voice or Bass. If features are missing, update the active proxy. If playback stalls, check the proxy and next file, stop and select the desired track again.
+- **Stop:** Home Assistant shows no Stop button. Go to **Settings → Tools → Actions** and run `media_player.media_stop` on the player.
+- **Unclear result:** reconnect the original proxy and stop before trying again. Repeating a request can play audio twice.
+- **Seek:** use the progress bar (service 0.4.0 or later). If that part is no longer held, choose a point closer to the current position.
+- **Queue:** `media_player.play_media` accepts `enqueue`: `replace` starts a new list, `play` plays now and keeps the list, `add` appends and `next` inserts after the current track. `extra` can hold `title`, `artist`, `album_name`, `playlist` and `thumb` (a `/local/` image). Stopping or reloading clears the list.
+- **Service 0.5.0 or later:** `add`, `next`, repeat, shuffle, automatic advance, sound modes (Flat, Voice, Bass) and announcements (up to 120 seconds) that pause music and then restore it. Paused music stays paused. Volume, mute, pause or resume interrupts an announcement; stop or a new track cancels the restore.
+- **Switching speakers on one adapter:** stop the first, then play on the other.
 
-## Maintenance
+## Manage
 
-Before restoring a backup, shut down the original Home Assistant instance. Verify that all outputs have stopped. Power off any proxy you cannot check. Never run two instances from the same backup at once.
+- **Rename or pin:** select the gear on **Speakers** and choose the speaker. A pinned speaker plays only when that proxy is available. The same form sets a preferred proxy or removes the connection through one proxy.
+- **Use another proxy too:** select **Add speaker** again and choose the entry that says it also connects the existing speaker. The `proxy` attribute shows the proxy in use.
+- **New address or certificate:** select **Reconfigure** on the integration, or the gear on **Proxies**, and enter the current address, fingerprint and new code shown by `~/.local/bin/bluadio enroll`. Speakers are kept.
+- **Automatic speaker scan:** use the switch on the proxy device.
 
-Back up Home Assistant before updating. Service updates require a standalone installation and a compatible release. Stop playback first. For an incompatible release, update the Home Assistant integration first.
+## Update
 
-Each proxy’s update entity shows the installed and latest service version and installs updates. If it has no **Install** button, the service is older than 0.3.1. Run `~/.local/bin/bluadio update` on the proxy once.
+1. Back up Home Assistant and stop playback.
+2. Update the integration in HACS and restart. Do this first if a release is incompatible.
+3. Install service updates from each proxy’s update entity (standalone installations). If a new version is shown without an **Install** button, the service is older than 0.3.1: run `~/.local/bin/bluadio update` on the proxy once.
 
-Services newer than 0.5.0 check for a new version every 6 hours. To check at once, run the `homeassistant.update_entity` action on the update entity. `last_checked` is the time of the last successful check (UTC). If `check_status` is `failed`, the last result is kept: check the proxy’s internet connection and run the action again. With service 0.5.0 or earlier it shows `unknown`.
+To check for a new service at once (service 0.6.0 or later), run `homeassistant.update_entity` on the update entity. If its `check_status` is `failed`, check the proxy’s internet connection.
 
-Check the update entity’s `update_status` attribute. A result of `rolled_back` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and verify the installed version and the result on the host. When a previous request remains unresolved, the next install action only checks its result. Avoid repeated attempts until you confirm the outcome.
+## Troubleshooting
 
-**To remove one device, open its device page and choose Delete from the device menu.** Deleting a group temporarily clears its HA devices and entities. Bluadio keeps the registrations and recreates the group. A custom group title may reset. If devices remain missing, stop playback and reload the integration.
+- **Update result:** `rolled_back` in `update_status` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and check the installed version and result on the host before trying again.
+- **Session records were lost** (for example after restoring a backup): reconnect every proxy registered for the speaker. If one cannot be recovered, restore a backup made before the error first appeared, while the speaker was not playing. An unreachable proxy cannot be skipped.
+- **Restoring a backup:** first shut down the original Home Assistant and confirm all outputs have stopped; power off any proxy you cannot check. Never run two instances from the same backup.
 
-Deleting a speaker stops its playback and removes its registration from every proxy. A proxy that is offline does so once it responds again. To remove a proxy, keep it switched on, stop playback, open the proxy’s device page and select **Delete**. Its speakers stay, and those without another proxy become unavailable until you add them again. For the last proxy remove the integration.
+## Remove
 
-If a proxy has a new address or certificate, select **Reconfigure** on the integration and enter a new code from `bluadio enroll`. Speakers are kept. Each proxy device has a switch for the automatic speaker scan.
+- **Speaker:** open its device page and select **Delete** from the device menu. It is removed from every proxy; offline proxies are cleaned when they respond again.
+- **Proxy:** unpin speakers from it first. Keep it on, stop playback, and select **Delete** on its device page. Speakers without another proxy stay unavailable until added again. For the last proxy, remove the integration.
+- **Integration:** delete the integration entry, then remove it in HACS and restart. If a proxy was offline, run `~/.local/bin/bluadio revoke` on it. The service stays installed.
 
-Before returning to 0.1.1 or earlier, back up Home Assistant. That version keeps playing your speakers but cannot rename or delete them on the integration page. After a future HACS installation, uninstall the files from HACS separately.
+Deleting a **Proxies** or **Speakers** group does not delete devices: the registrations are kept and the group is created again. If devices stay missing, stop playback and reload the integration.
 
 [Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 

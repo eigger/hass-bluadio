@@ -187,6 +187,24 @@ class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
         entries = self._async_current_entries(include_ignore=False)
         return entries[0] if entries else None
 
+    def second_hub(self):
+        # Not manifest single_config_entry: HA would then abort discovery flows too.
+        return (
+            self.source == config_entries.SOURCE_USER
+            and self.enrollment_entry() is not None
+        )
+
+    async def async_step_user(self, user_input=None):
+        if self.second_hub():
+            return self.async_abort(reason="use_add_proxy")
+        return await super().async_step_user(user_input)
+
+    async def enroll(self, values):
+        # Again under the lock: another flow may have created the entry meanwhile.
+        if self.second_hub():
+            return self.async_abort(reason="use_add_proxy")
+        return await super().enroll(values)
+
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry):
@@ -197,10 +215,12 @@ class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
         if not self.expected or str(discovery_info.properties.get("api_major")) != "1":
             return self.async_abort(reason="unsupported")
         if any(
-            self.expected in e.data["bridges"] for e in self._async_current_entries()
+            self.expected in e.data["bridges"]
+            for e in self._async_current_entries(include_ignore=False)
         ):
             return self.async_abort(reason="already_configured")
         await self.async_set_unique_id("bridge-" + self.expected)
+        self._abort_if_unique_id_configured()  # Ignored discoveries.
         # Discovery cards are otherwise identical when several proxies are found.
         self.context["title_placeholders"] = {"name": discovery_info.host}
         self.address = str(
