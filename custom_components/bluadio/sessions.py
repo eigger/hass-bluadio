@@ -13,6 +13,9 @@ from .const import DOMAIN
 
 
 class Sessions:
+    confirm_timeout = 10  # The service allows 8 seconds for a disconnect.
+    close_timeout = 15
+
     def __init__(self, hass, entry, bridges):
         self.hass = hass
         self.entry = entry
@@ -26,6 +29,7 @@ class Sessions:
         self.uncertain = set()
         self.syncing = set()
         self.closed = False
+        self.retired = False
         self.notified = None
         self.expiration = None
 
@@ -87,15 +91,48 @@ class Sessions:
         for owner in self.owners.values():
             owner.setdefault("accepted", True)
         self.uncertain.update(self.owners)
-        await self.cleanup()
-        for key in list(self.data["pending"]):
+        # An unreachable bridge keeps its records until a refresh succeeds.
+        await self.cleanup(k for k, o in self.owners.items() if self.online(o))
+        for key, pending in list(self.data["pending"].items()):
+            if self.online(pending):
+                await self.settle(key)
+
+    def online(self, record):
+        bridge = self.bridges.get(record["bridge_id"])
+        return bool(bridge and bridge.last_update_success)
+
+    async def settle(self, key):
+        """Resolve an interrupted pairing or a session that is no longer renewed.
+
+        Return True if this call resolved it. Another task may have done so.
+        """
+        async with self.locks[key]:
             try:
-                await self.recover_pair(key)
+                if key in self.data["pending"]:
+                    await self.recover_pair(key)
+                elif not self.closed and self.abandoned(key):
+                    await self.release(key)
+                else:
+                    return False
             except BridgeError:
-                continue
+                return False
+            return True
+
+    def abandoned(self, key):
+        """An uncertain command keeps renewing and playing. Leave that to Stop."""
+        return key in self.owners and key not in self.renewals
+
+    def check_open(self):
+        if self.closed:
+            raise BridgeError("Bluadio is reloading. Try again afterwards.")
 
     async def recover_pair(self, key):
-        """Resolve only the previously authorized job. Never reissue it."""
+        """Resolve only the previously authorized job. Never reissue it.
+
+        Called under the device lock. Every write follows a check that this
+        runtime is still current, because a reload may have replaced it.
+        """
+        self.check_open()
         pending = self.data["pending"][key]
         if owner := self.owners.get(key):
             if (
@@ -106,12 +143,21 @@ class Sessions:
             ):
                 raise BridgeError("Finish the other session before recovering pairing.")
             await self.release(key)
+            self.check_open()
         sid = pending["speaker_id"]
         bid = pending["bridge_id"]
         client = self.bridges[bid].client
         if pending.get("submitted") and not pending.get("route_id"):
             if not pending.get("job_id"):
-                lookup = await client.lookup(pending["request_id"])
+                try:
+                    lookup = await client.lookup(pending["request_id"])
+                except BridgeError as err:
+                    if err.status != 404:
+                        raise
+                    # The lease is confirmed released, so a late request is
+                    # rejected too. An unrecorded one never ran and never will.
+                    lookup = {"status": "failed"}
+                self.check_open()
                 if not lookup.get("job_id"):
                     if lookup.get("status") in ("failed", "cancelled"):
                         del self.data["pending"][key]
@@ -120,12 +166,16 @@ class Sessions:
                     raise BridgeError("Pairing result is unknown.")
                 pending["job_id"] = lookup["job_id"]
             job = await client.request("GET", "pairings/" + pending["job_id"])
+            self.check_open()
+            # A restarted service reports unknown. It stores the route together
+            # with the success, so an unknown job has no route to register.
             if job["status"] == "succeeded" and job["speaker_id"] == sid:
                 pending["route_id"] = job["route_id"]
-            elif job["status"] not in ("failed", "cancelled"):
+            elif job["status"] not in ("failed", "cancelled", "unknown"):
                 raise BridgeError("Pairing is unresolved.")
         if pending.get("cancelled") and pending.get("route_id"):
             await client.request("DELETE", "speakers/" + sid, route=pending["route_id"])
+            self.check_open()
         elif pending.get("route_id"):
             speakers = dict(self.entry.data["speakers"])
             speaker = speakers.get(
@@ -158,12 +208,27 @@ class Sessions:
 
     async def save(self):
         async with self.writer:
+            if self.retired:
+                raise BridgeError("Bluadio was reloaded. Try again.")
             await self.store.async_save(deepcopy(self.data))
 
     def client(self, owner):
         return self.bridges[owner["bridge_id"]].client
 
-    async def cleanup(self):
+    async def close(self):
+        """Let running operations settle, then forbid writes from this runtime."""
+        self.closed = True
+        busy = [key for key, lock in self.locks.items() if lock.locked()]
+        try:
+            async with asyncio.timeout(self.close_timeout):
+                await self.cleanup({*self.owners, *busy})
+        except TimeoutError:
+            pass  # The next load resolves the saved records.
+        # Keep the last user intent, such as a cancellation, across the reload.
+        await self.save()
+        self.retired = True
+
+    async def cleanup(self, keys):
         async def release_one(key):
             try:
                 async with self.locks[key]:
@@ -171,9 +236,9 @@ class Sessions:
             except BridgeError:
                 self.uncertain.add(key)
 
-        await asyncio.gather(*(release_one(key) for key in list(self.owners)))
+        await asyncio.gather(*(release_one(key) for key in list(keys)))
 
-    async def release(self, key):
+    async def release(self, key, *, wait=False):
         if not (owner := self.owners.get(key)):
             return
         self.uncertain.add(key)
@@ -185,9 +250,21 @@ class Sessions:
             params={"device_key": key, "generation": str(owner["generation"])},
         )
         if result and result.get("status") == "draining":
-            result = await self.client(owner).request(
-                "GET", "leases/" + owner["lease_id"]
-            )
+            try:
+                async with asyncio.timeout(self.confirm_timeout):
+                    delay = 0
+                    while True:
+                        await asyncio.sleep(delay)
+                        result = await self.client(owner).request(
+                            "GET", "leases/" + owner["lease_id"]
+                        )
+                        if not wait or not result or result.get("status") != "draining":
+                            break
+                        delay = min(max(delay * 2, 0.1), 1)
+            except TimeoutError:
+                raise BridgeError(
+                    "Check the original output before switching."
+                ) from None
         if (
             not self.confirmed(owner, result)
             or result.get("status") != "released"
@@ -360,7 +437,7 @@ class Sessions:
             await self.command(
                 old_key, "switch_to", {"expected_active_id": owner["speaker_id"]}
             )
-            await self.release(old_key)
+            await self.release(old_key, wait=True)
             await self.acquire(key, target_id, bid, owner["adapter_id"], route)
             await self.command(key, "connect", {})
             await bridge.async_refresh()

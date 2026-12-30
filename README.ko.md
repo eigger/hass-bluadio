@@ -46,7 +46,7 @@ Home Assistant 2026.6.4 이상과 Classic Bluetooth A2DP 어댑터가 있는 별
 
 업데이트 전 HA를 백업합니다. 서비스 업데이트는 독립 설치와 관리 권한, 호환 버전이 필요합니다. 먼저 재생을 중지하세요. 개별 삭제는 **스피커 관리 → 스피커와 모든 경로 제거**를 사용합니다. 프록시는 연결된 경로를 정리한 뒤 제거합니다. 마지막 프록시는 통합을 삭제합니다. 향후 HACS 설치본에서는 HACS 파일도 따로 제거합니다.
 
-[개발 및 검증](CONTRIBUTING.md) · [보안](SECURITY.md) · [변경 기록](CHANGELOG.md)
+[개발 및 검증](CONTRIBUTING.md) · [보안](SECURITY.md) · [변경 기록](CHANGELOG.md) · [GitHub 후원](https://github.com/sponsors/eigger)
 
 <!-- hass-standards:support:start -->
 ## 지원

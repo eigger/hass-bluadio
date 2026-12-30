@@ -27,10 +27,13 @@ async def synchronize(runtime, sid):
     pending = dict(speaker["routes"] if deleting else speaker.get("rename_pending", {}))
     routes = dict(speaker["routes"])
     pending = {b: r for b, r in pending.items() if routes.get(b) == r}
+    owner = runtime.owners.get(key)
     for bid, rid in list(pending.items()):
         bridge = runtime.bridges.get(bid)
         if not bridge or not bridge.last_update_success or routes.get(bid) != rid:
             continue
+        if owner and owner["bridge_id"] != bid:
+            continue  # Never delay Stop behind an unrelated bridge.
         remote = next(
             (s for s in bridge.data["speakers"] if s["speaker_id"] == sid), None
         )
@@ -58,6 +61,12 @@ async def synchronize(runtime, sid):
             del pending[bid]
         except BridgeError:
             continue
+    if (
+        runtime.closed
+        or runtime.entry.runtime_data is not runtime
+        or runtime.entry.data["speakers"].get(sid) != speaker
+    ):
+        return False
     registry = dr.async_get(runtime.hass)
     device = registry.async_get_device(identifiers={(DOMAIN, sid)})
     if deleting and not routes:
@@ -90,13 +99,37 @@ def schedule_sync(runtime):
                 if (
                     not runtime.closed
                     and sid in runtime.entry.data["speakers"]
-                    and key not in runtime.owners
+                    and (
+                        key not in runtime.owners
+                        or not runtime.entry.data["speakers"][sid].get("deleting")
+                    )
                     and key not in runtime.data["pending"]
                 ):
                     await synchronize(runtime, sid)
         finally:
             runtime.syncing.discard(sid)
 
+    async def settle(key, bid):
+        try:
+            if await runtime.settle(key) and not runtime.closed:
+                runtime.notify()
+                runtime.bridges[bid].async_update_listeners()
+        finally:
+            runtime.syncing.discard(("session", key))
+
+    interrupted = {k: o for k, o in runtime.owners.items() if runtime.abandoned(k)}
+    interrupted.update(runtime.data["pending"])
+    for key, record in interrupted.items():
+        if (
+            not runtime.closed
+            and not runtime.locks[key].locked()
+            and ("session", key) not in runtime.syncing
+            and runtime.online(record)
+        ):
+            runtime.syncing.add(("session", key))
+            runtime.entry.async_create_background_task(
+                runtime.hass, settle(key, record["bridge_id"]), "Bluadio recovery"
+            )
     for sid, s in runtime.entry.data["speakers"].items():
         if (
             s.get("deleting") or s.get("rename_pending")

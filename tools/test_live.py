@@ -209,6 +209,10 @@ async def test_proxy(tmp_path):
                     )
                 },
             )
+            async with asyncio.timeout(10):
+                while result["type"] == "progress":
+                    await asyncio.sleep(0.05)
+                    result = await flow.async_configure(fid)
             assert result["type"] == "create_entry", result.get("reason")
             await hass.async_block_till_done()
             (player,) = hass.states.async_all("media_player")

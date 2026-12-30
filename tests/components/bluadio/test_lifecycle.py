@@ -140,3 +140,86 @@ async def test_cancel_race_compensates_only_new_route(
     await rt.recover_pair("test")
     request.assert_awaited_once_with("DELETE", "speakers/speaker", route="new")
     assert not entry.data["speakers"]
+
+
+async def test_reauthenticate_and_remove_proxy(hass, contract, monkeypatch):
+    hass.config.internal_url = "https://ha.example"
+    originals = contract["http"]
+
+    async def request(self, method, path, *args, **kwargs):
+        data = originals[method + " /v1/" + path]["response"]
+        if path in ("enroll", "state"):
+            return dict(data, bridge_id=self.base.split("/")[2].split(":")[0])
+        return data
+
+    monkeypatch.setattr(Client, "request", request)
+    flow = hass.config_entries.flow
+    values = {"address": "one.local", "fingerprint": "ab" * 32, "code": "new"}
+    first = await flow.async_init("bluadio", context={"source": "user"}, data=values)
+    entry = first["result"]
+    await hass.async_block_till_done()
+    controller = entry.data["controller_id"]
+    await flow.async_init(
+        "bluadio",
+        context={"source": "user"},
+        data=dict(values, address="two.local", fingerprint="cd" * 32),
+    )
+    await hass.async_block_till_done()
+    options = hass.config_entries.options
+    for remove in (False, True):
+        fid = (await options.async_init(entry.entry_id))["flow_id"]
+        await options.async_configure(fid, {"next_step_id": "proxy"})
+        result = await options.async_configure(
+            fid, {"bridge": "one.local", "remove": remove}
+        )
+        await hass.async_block_till_done()
+        if not remove:
+            assert result["reason"] == "reauth"
+            (progress,) = flow.async_progress_by_handler("bluadio")
+            result = await flow.async_configure(
+                progress["flow_id"], dict(values, fingerprint="ef" * 32)
+            )
+            assert result["reason"] == "added"
+            await hass.async_block_till_done()
+            assert entry.data["bridges"]["one.local"]["fingerprint"] == "ef" * 32
+    assert entry.data["controller_id"] == controller
+    assert list(entry.runtime_data.bridges) == ["two.local"]
+    assert (
+        len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
+    )
+
+
+async def test_stream_gap_epoch_and_unload(
+    hass, contract, mock_config_entry, monkeypatch
+):
+    subscribed = asyncio.Event()
+    stopped = asyncio.Event()
+    state = contract["http"]["GET /v1/state"]["response"]
+    count = 0
+
+    async def stream(self):
+        nonlocal count
+        count += 1
+        if count == 1:
+            yield dict(state, type="snapshot")
+            state["seq"] = 7
+            yield dict(state, type="discovery.updated")
+        else:
+            state["epoch"] = "next"
+            state["seq"] = 0
+            yield dict(state, type="snapshot")
+            subscribed.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    monkeypatch.setattr(Client, "events", stream)
+    entry = mock_config_entry
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await asyncio.wait_for(subscribed.wait(), 4)
+    (b,) = entry.runtime_data.bridges.values()
+    assert count == 2 and b.data["epoch"] == "next"
+    await hass.config_entries.async_unload(entry.entry_id)
+    await asyncio.wait_for(stopped.wait(), 2)

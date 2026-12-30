@@ -117,7 +117,12 @@
       "busy": "Stop playback and check pending operations. Select automatic before removing a pinned route.",
       "reauth": "Open the reauthentication card in Devices & services.",
       "in_use": "Remove routes first. For the last proxy remove the integration.",
-      "deferred": "Saved locally. Restore the proxy to synchronize the original routes."
+      "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
+      "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
+      "not_loaded": "Bluadio is loading. Open this menu again shortly."
+    },
+    "progress": {
+      "pair": "Pairing the speaker. Close this dialog to cancel."
     }
   }
 }

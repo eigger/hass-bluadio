@@ -11,6 +11,8 @@ from homeassistant.exceptions import HomeAssistantError
 class BridgeError(HomeAssistantError):
     """Sanitized protocol failure."""
 
+    status = None  # HTTP status. None means the outcome is unknown.
+
 
 class Client:
     """One authenticated bridge."""
@@ -42,9 +44,11 @@ class Client:
                     return None
                 data = await response.json()
                 if not isinstance(data, dict) or not 200 <= response.status < 300:
-                    raise BridgeError(
+                    err = BridgeError(
                         f"Bluadio HTTP {response.status}. Refresh bridge state."
                     )
+                    err.status = response.status
+                    raise err
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
             raise BridgeError(

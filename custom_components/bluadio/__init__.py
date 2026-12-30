@@ -57,10 +57,12 @@ async def async_setup_entry(hass, entry):
 
 
 async def async_unload_entry(hass, entry):
+    runtime = entry.runtime_data
+    runtime.closed = True
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        runtime.closed = False
         return False
-    entry.runtime_data.closed = True
-    await entry.runtime_data.cleanup()
+    await runtime.close()
     return True
 
 

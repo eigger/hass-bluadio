@@ -44,7 +44,7 @@ Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://gi
 
 Back up Home Assistant before updating. Service updates require a standalone installation, update permission and a compatible release. Stop playback first. Use **Manage speaker → Remove speaker and all routes** to remove one player. Removing a proxy requires clearing its routes. For the last proxy remove the integration. After a future HACS installation, uninstall the files from HACS separately.
 
-[Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
+[Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 
 <!-- hass-standards:support:start -->
 ## Support
