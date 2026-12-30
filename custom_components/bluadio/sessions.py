@@ -472,11 +472,11 @@ class Sessions:
         path = "leases/" + owner["lease_id"]
         body = {k: owner[k] for k in ("controller_id", "device_key", "generation")}
         clock = self.hass.loop.time
-        delay = self.renew_interval
+        # A slow grant leaves little time. Always try before the lease ends.
+        left = until - clock() - self.renew_timeout
+        delay = max(0, min(self.renew_interval, left))
         while self.owners.get(key) is owner:
-            # A slow grant leaves little time. Always try before the lease ends.
-            left = until - clock()
-            await asyncio.sleep(max(0, min(delay, left - self.renew_timeout)))
+            await asyncio.sleep(delay)
             start = clock()
             if start >= until:
                 break

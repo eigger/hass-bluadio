@@ -27,6 +27,7 @@ class Peer:
         self.job = None
         self.finish = True
         self.scan_starts = "completed"
+        self.scan_sees = None  # None means everything the state lists.
         self.fault = {}
         self.drains = 0
         self.gates = {}
@@ -80,7 +81,7 @@ class Peer:
             self.scan = self.scan_starts
             return {"scan_id": "scan"}
         if path == "scans/scan":
-            return {"status": self.scan}
+            return {"status": self.scan, "candidates": self.seen()}
         if path == "discovery":
             self.state["discovery_enabled"] = body["enabled"]
             return {}
@@ -94,6 +95,9 @@ class Peer:
         if path.startswith("speakers/") and method == "PATCH":
             return {}
         raise AssertionError((method, path))
+
+    def seen(self):
+        return self.state["candidates"] if self.scan_sees is None else self.scan_sees
 
     def succeed(self):
         sid = self.job["speaker_id"]

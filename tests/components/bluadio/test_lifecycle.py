@@ -80,6 +80,10 @@ async def test_visibility_expiry_and_restart(hass, contract, mock_config_entry):
     state = contract["http"]["GET /v1/state"]["response"]
     candidate = contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
     state["candidates"] = [candidate]
+    http = contract["http"]
+    scan = http["GET /v1/scans/{scan_id}"]["response"]
+    path = "GET /v1/scans/" + http["POST /v1/scans"]["response"]["scan_id"]
+    http[path] = {"response": dict(scan, status="completed")}
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     key = candidate["device_key"]

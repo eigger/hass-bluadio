@@ -531,7 +531,8 @@ async def test_renewal_gives_up_when_the_lease_ends(hass, proxies, fast):
     await play(hass, one)
     await until(lambda: one.count("DELETE", "leases/"))
     assert hass.loop.time() - start >= rt.lease_time
-    assert one.count("PUT", "leases/") > 2
+    # About one attempt each retry interval, also in the last seconds.
+    assert 2 < one.count("PUT", "leases/") <= 11
     await until(lambda: one.key not in rt.renewals)
     # Nobody knows whether the speaker stopped, so it stays reserved.
     assert one.key in rt.owners and one.key in rt.uncertain

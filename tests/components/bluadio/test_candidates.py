@@ -391,3 +391,27 @@ async def test_nothing_is_paired_without_a_choice(hass, rig):  # noqa: F811
     result = await submit(hass, fid, {})
     assert choices(result) and result["errors"]["base"] == "choose"
     assert not peer.count("POST", "leases") and not peer.count("POST", "pairings")
+
+
+async def test_only_this_scan_is_listed(hass, rig):  # noqa: F811
+    """The proxy keeps finds for ten minutes, much longer than it can use them."""
+    entry, peer = rig
+    fresh = seen(peer, "fresh", 600, device_key="cd" * 32)
+    peer.state["candidates"] = [peer.candidate, fresh]
+    peer.scan_sees = [fresh]
+    fid, result = await show(hass, entry)
+    (pick,) = choices(result)
+    assert pick.endswith("cd" * 32)
+    # A scan that did not run lists nothing and says why.
+    peer.fault["POST", "scans"] = refusal(409, "busy")
+    result = await submit(hass, fid, {"candidate": SCAN_AGAIN})
+    assert (result["step_id"], result["errors"]["base"]) == ("user", "scan_busy")
+
+
+async def test_empty_submit_after_the_list_expired(hass, rig):  # noqa: F811
+    entry, peer = rig
+    fid, _ = await show(hass, entry)
+    peer.state["candidates"] = []
+    await refresh(entry)
+    result = await submit(hass, fid, {})
+    assert (result["step_id"], result["errors"]["base"]) == ("user", "expired")

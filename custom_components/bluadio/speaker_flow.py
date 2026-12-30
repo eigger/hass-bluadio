@@ -39,6 +39,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
 
     def __init__(self):
         self.scans = {}
+        self.found = set()  # What the last scan of this dialog saw.
         self.prior = {}
 
     @property
@@ -106,6 +107,8 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         known = {s["device_key"]: s for s in self.speakers.values()}
         options = {}
         for key, (bid, c) in rt.candidates().items():
+            if key not in self.found:
+                continue  # Seen earlier. The proxy may have forgotten it.
             speaker = known.get(c["device_key"])
             deleting = speaker and speaker.get("deleting")
             if speaker and not deleting and bid in speaker["routes"]:
@@ -143,6 +146,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         if self.scan_task is None:
             if not self.loaded:
                 return self.async_abort(reason="not_loaded")
+            self.found = set()
             self.scan_task = self.entry.async_create_background_task(
                 self.hass, self.scan(), "Bluadio scan"
             )
@@ -189,6 +193,11 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                         break
                     await asyncio.sleep(self.scan_interval)
             del self.scans[path]
+            bid = bridge.bridge_id
+            self.found.update(
+                f"{bid}/{c['adapter_id']}/{c['device_key']}"
+                for c in result["candidates"]
+            )
             if result["status"] != "completed":
                 reason = "scan_failed"
         except BridgeError as err:
@@ -216,7 +225,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
         if user_input is None:
             return self.choose()
         if not (pick := user_input.get("candidate")):
-            return self.choose("choose")
+            return self.choose("choose" if self.options() else "expired")
         if pick == SCAN_AGAIN:
             return await self.async_step_scan()
         if pick not in self.options():
