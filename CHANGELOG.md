@@ -11,6 +11,7 @@
 - Automatic routing now uses a preferred proxy, last confirmed route and fresh signal measurements. Active playback stays on its original route.
 - Update entities check installed versions and API compatibility, report rollback and preserve unresolved requests through restarts.
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
+- Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
 
 ## 미출시
 
@@ -20,4 +21,5 @@
 - 재로드할 때 진행 중인 작업을 최대 약 15초 기다립니다. 재생 중에도 스피커 이름을 바꿀 수 있습니다.
 - 업데이트해도 이전 세션과 페어링 기록을 유지합니다. 기록이 유실되거나 오래된 백업으로 복원해도 해당 스피커의 프록시가 모두 다시 연결되면 재생할 수 있습니다. 더 새로운 버전의 기록은 변경하지 않습니다.
 - 영문·한국어 설정 화면과 HACS 패키징, HA 테스트를 추가했습니다.
-- 실제 Bluetooth 출력, TTS 재생, 서비스 업데이트 인수 시험은 남아 있습니다.
+- 발견된 프록시와 스피커 경로를 주소로 표시합니다. HA 화면에 정지 버튼이 없어 복구 안내에 media_player.media_stop 액션을 적었습니다.
+- 실제 Bluetooth 출력과 실제 SBC의 서비스 업데이트 인수 시험은 남아 있습니다.

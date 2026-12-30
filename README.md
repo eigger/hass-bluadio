@@ -34,11 +34,11 @@ Use Home Assistant 2026.6.4 or newer and a separate [Bluadio service](https://gi
 
 ## Register and manage speakers
 
-1. Select **Configure** on the discovered bridge or enter its HTTPS address manually. Verify its fingerprint locally. Repeat for each proxy. All proxies share one integration entry.
+1. Discovered proxies are listed by address. Select **Add** on the right one or enter its HTTPS address manually. Verify its fingerprint locally. Repeat for each proxy. All proxies share one integration entry.
 2. Put the speaker in pairing mode. Open **Configure → Scan now**, select a proxy and return to **Approve pairing**. Check the name, address suffix and adapter. Submitting the selection authorizes pairing. Scanning alone does not.
 3. To add another route, approve the same speaker through another proxy. Under **Manage speaker**, rename it or select a proxy. Automatic selection keeps the active route. For new sessions it tries your preferred proxy, the last confirmed playing route, then the strongest available scan signal, breaking ties by proxy ID. Set preference to `auto` to clear it. A pinned proxy must be available.
 4. Use the media player volume control before playback. For speech choose **Text-to-speech → Speak** in an automation, choose your TTS engine and select the player as output. Check that the proxy can reach Home Assistant's internal URL. To change speakers on the same adapter, select **Configure → Switch output**. Once playback stops, Bluadio connects the selected speaker. Choose media again to start playback.
-5. If the outcome is uncertain, restore connectivity to the original proxy and press Stop before trying again. Repeating a request can play audio twice.
+5. If the outcome is uncertain, restore connectivity to the original proxy and stop the session before trying again. Home Assistant shows no Stop button for this player. Open **Settings → Tools → Actions**, choose `media_player.media_stop`, select the player and run it. Older Home Assistant versions call this page **Developer tools**. Repeating a request can play audio twice.
 6. If Bluadio reports that session records were lost, for example after restoring a backup, reconnect every proxy registered for that speaker. Playback is available once each proxy has been checked. If a proxy cannot be recovered, restore a Home Assistant backup made before this error first appeared, while the speaker was not playing. There is no option yet to discard an unreachable proxy.
 
 ## Maintenance

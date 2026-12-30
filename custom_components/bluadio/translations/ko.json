@@ -143,13 +143,13 @@
       "message": "재생할 미디어를 먼저 선택하세요."
     },
     "stop_first": {
-      "message": "먼저 이전 재생을 중지하세요."
+      "message": "먼저 media_player.media_stop 액션으로 이전 재생을 정지하세요."
     },
     "lease": {
-      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 정지를 누르세요."
+      "message": "출력 권한이 확인되지 않았습니다. 다시 시도하기 전에 media_player.media_stop 액션을 실행하세요."
     },
     "restore": {
-      "message": "이전 프록시를 다시 연결한 후 정지를 누르세요."
+      "message": "이전 프록시를 다시 연결한 후 media_player.media_stop 액션을 실행하세요."
     },
     "switch_timeout": {
       "message": "기존 출력이 중지됐는지 확인한 후 전환하세요."
@@ -158,7 +158,7 @@
       "message": "출력 종료를 확인하지 못했습니다. 이전 프록시를 다시 연결하세요."
     },
     "unknown_command": {
-      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 정지를 누르세요."
+      "message": "명령 결과를 확인하지 못했습니다. 다시 시도하기 전에 media_player.media_stop 액션을 실행하세요."
     },
     "connection": {
       "message": "프록시 연결과 인증서 지문을 확인하세요."

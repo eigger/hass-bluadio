@@ -10,7 +10,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import save_speaker, synchronize
+from .registry import find_device, save_speaker, synchronize
 
 
 class Options(config_entries.OptionsFlow):
@@ -92,9 +92,8 @@ class Options(config_entries.OptionsFlow):
         for field in ("bridges", "scopes"):
             data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
         self.hass.config_entries.async_update_entry(entry, data=data)
-        registry = dr.async_get(self.hass)
-        if device := registry.async_get_device(identifiers={(DOMAIN, bid)}):
-            registry.async_remove_device(device.id)
+        if device := find_device(self.runtime, bid):
+            dr.async_get(self.hass).async_remove_device(device.id)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_create_entry(data={})
 
@@ -553,17 +552,19 @@ class Options(config_entries.OptionsFlow):
                 if not await synchronize(self.runtime, sid):
                     return self.async_abort(reason="deferred")
                 return self.async_create_entry(data={})
+        proxies = self.proxies()
+        routes = {"auto": "auto", **{bid: proxies.get(bid, bid) for bid in s["routes"]}}
         return self.async_show_form(
             step_id="edit",
             data_schema=vol.Schema(
                 {
                     vol.Required("name", default=s["name"]): str,
                     vol.Required("proxy", default=s.get("fixed") or "auto"): vol.In(
-                        ["auto", *s["routes"]]
+                        routes
                     ),
                     vol.Optional(
                         "preferred", default=s.get("preferred") or "auto"
-                    ): vol.In(["auto", *s["routes"]]),
+                    ): vol.In(routes),
                     vol.Optional("remove", default=False): bool,
                 }
             ),

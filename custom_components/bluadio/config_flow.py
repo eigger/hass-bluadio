@@ -54,6 +54,8 @@ class Flow(config_entries.ConfigFlow, domain=DOMAIN):
         ):
             return self.async_abort(reason="already_configured")
         await self.async_set_unique_id("bridge-" + self.expected)
+        # Discovery cards are otherwise identical when several proxies are found.
+        self.context["title_placeholders"] = {"name": discovery_info.host}
         self.address = str(
             URL.build(
                 scheme="https", host=discovery_info.host, port=discovery_info.port

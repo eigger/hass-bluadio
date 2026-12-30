@@ -151,7 +151,10 @@ async def test_proxy(tmp_path):
     fake_type = runpy.run_path(
         str(Path(os.environ["BLUADIO_SOURCE"]) / "tests/test_proxy.py")
     )["Fake"]
-    extended = os.getenv("BLUADIO_H4") == "1"
+    from tools import acceptance
+
+    joint = os.getenv("BLUADIO_H5") == "1"
+    extended = joint or os.getenv("BLUADIO_H4") == "1"
 
     class Radio(fake_type):
         offline = False
@@ -165,6 +168,8 @@ async def test_proxy(tmp_path):
 
         @web.middleware
         async def partition(self, request, handler):
+            if joint:
+                acceptance.measure(self, request)
             if self.offline:
                 if request.path == f"/v1/requests/{self.lost_request}":
                     self.lookups += 1
@@ -200,6 +205,8 @@ async def test_proxy(tmp_path):
     try:
         if extended:
             await setup_tts(hass)
+            if joint:
+                await acceptance.setup_automation(hass)
             media_server = TestServer(hass.http.app)
             await media_server.start_server()
             hass.config.internal_url = str(media_server.make_url("/").origin())
@@ -218,15 +225,18 @@ async def test_proxy(tmp_path):
             server = TestServer(app)
             await server.start_server(ssl=tls)
             peers[db.identity()] = (fake, api, server, db)
-            result = await hass.config_entries.flow.async_init(
-                "bluadio",
-                context={"source": "user"},
-                data={
-                    "address": str(server.make_url("/")),
-                    "fingerprint": pin,
-                    "code": api.issue(),
-                },
-            )
+            if joint:
+                result = await acceptance.enroll(hass, server, api, db.identity(), pin)
+            else:
+                result = await hass.config_entries.flow.async_init(
+                    "bluadio",
+                    context={"source": "user"},
+                    data={
+                        "address": str(server.make_url("/")),
+                        "fingerprint": pin,
+                        "code": api.issue(),
+                    },
+                )
             if not i:
                 assert result["type"] == "create_entry"
                 entry = result["result"]
@@ -274,8 +284,10 @@ async def test_proxy(tmp_path):
             assert result["type"] == "create_entry", result.get("reason")
             await hass.async_block_till_done()
 
+        first = await acceptance.race_approval(hass, rt, peers, menu) if joint else None
         for bid in peers:
-            await approve(bid, "Room")
+            if bid != first:
+                await approve(bid, "Room")
             (player,) = hass.states.async_all("media_player")
             assert len(peers[bid][0].pairs) == 1
         (sid,) = entry.data["speakers"]
@@ -306,17 +318,20 @@ async def test_proxy(tmp_path):
             assert not any(
                 p[0].connections or p[1].proxy.book.live() for p in peers.values()
             )
-            await hass.services.async_call(
-                "tts",
-                "speak",
-                {
-                    "entity_id": "tts.demo",
-                    "media_player_entity_id": player.entity_id,
-                    "message": "hello",
-                    "cache": False,
-                },
-                blocking=True,
-            )
+            if joint:
+                hass.bus.async_fire("bluadio_test_speech", {"player": player.entity_id})
+            else:
+                await hass.services.async_call(
+                    "tts",
+                    "speak",
+                    {
+                        "entity_id": "tts.demo",
+                        "media_player_entity_id": player.entity_id,
+                        "message": "hello",
+                        "cache": False,
+                    },
+                    blocking=True,
+                )
         else:
             await hass.services.async_call(
                 "media_player",
@@ -373,11 +388,27 @@ async def test_proxy(tmp_path):
         result = await flow.async_configure(await menu("remove_route"), {"route": rid})
         assert result["type"] == "create_entry"
         assert len(entry.data["speakers"][sid]["routes"]) == 2
+        if joint:
+            await approve(other, "Room")
+            replacement = entry.data["speakers"][sid]["routes"][other]
+            assert replacement != rid
+            await rt.bridges[other].client.request(
+                "DELETE", "speakers/" + sid, route=rid
+            )
+            await rt.bridges[other].async_refresh()
+            assert any(
+                s["route_id"] == replacement for s in rt.bridges[other].data["speakers"]
+            )
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert er.async_get(hass).async_get(player.entity_id).unique_id == sid
         assert len(hass.states.async_all("media_player")) == (2 if extended else 1)
         await hass.config_entries.async_remove(entry.entry_id)
+        if joint:
+            assert all(
+                not p[1].session or not p[1].session.token_hash for p in peers.values()
+            )
+            acceptance.check_counts(peers)
     finally:
         await hass.async_stop(force=True)
         if media_server:
@@ -504,10 +535,10 @@ async def verify_partition(hass, entity_id, rt, peers, target):
     finally:
         fake.offline = False
     async with asyncio.timeout(5):
-        while key in rt.owners:
+        # The marker clears after the released record has been saved.
+        while key in rt.owners or key in rt.uncertain:
             await bridge.async_refresh()
             await asyncio.sleep(0.1)
-    assert key not in rt.uncertain
     assert sum(len(p[0].plays) for p in peers.values()) == 2
     assert sum(len(p[0].connections) for p in peers.values()) == 3
 

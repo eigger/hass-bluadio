@@ -143,13 +143,13 @@
       "message": "Choose media before resuming playback."
     },
     "stop_first": {
-      "message": "Stop the previous session first."
+      "message": "Run the media_player.media_stop action for the previous session first."
     },
     "lease": {
-      "message": "Lease was not confirmed. Stop before trying again."
+      "message": "Lease was not confirmed. Run the media_player.media_stop action before trying again."
     },
     "restore": {
-      "message": "Restore the previous bridge and stop the session."
+      "message": "Restore the previous bridge and run the media_player.media_stop action."
     },
     "switch_timeout": {
       "message": "Check the original output before switching."
@@ -158,7 +158,7 @@
       "message": "Output termination is unconfirmed. Restore the previous bridge."
     },
     "unknown_command": {
-      "message": "Command outcome unknown. Stop before trying again."
+      "message": "Command outcome unknown. Run the media_player.media_stop action before trying again."
     },
     "connection": {
       "message": "Check bridge connectivity and certificate fingerprint."
