@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1 · 2026-12-30
+
+- Show `idle` with `busy: true` instead of `unavailable` when another speaker is using the same proxy's Bluetooth adapter, and report a clear `adapter_busy` error on playback attempts without sending a lease request. Multi-proxy setups automatically route to a free proxy.
+- Reconcile ended leases before `control()`, `select_sound_mode()`, and user queue skips so a service restart or ended session does not leave the player stuck in `unknown`. Keep `buffering` when changing volume or mute before the first proxy report.
+- Refresh entity state immediately when a lease renewal ends and releases cleanly, wait for slow disconnects during graceful Home Assistant reload/shutdown, and bound WebSocket handshake waits to 10 seconds.
+- Unpair Home Assistant-owned Bluetooth bonds when deleting a speaker, label already-paired speakers in **Add speaker**, and handle pairing audio connection failures clearly (60-second poll limit).
+- Show live service update progress percentage (`update_percentage`) while an update is pending or installing (requires Bluadio service 0.6.1 or newer; older services continue to show `None`).
+
+- 같은 프록시의 Bluetooth 어댑터를 다른 스피커가 사용 중일 때 `unavailable` 대신 `idle`과 `busy: true`로 표시하고, 재생 시도 시 임대 요청 없이 `adapter_busy` 오류를 안내합니다. 프록시가 여러 대면 비어 있는 프록시로 자동 선택합니다.
+- 서비스 재시작이나 이미 종료된 세션을 `control()`, `select_sound_mode()`, 사용자 곡 이동 전에 먼저 대조해 `unknown` 고착을 방지하고, 첫 프록시 보고 전 볼륨·음소거 변경 시 `buffering` 상태를 유지합니다.
+- 임대 갱신 종료로 정상 해제될 때 엔티티 상태를 즉시 갱신하고, HA 정상 종료·재로드 시 느린 연결 해제를 대기하며, WebSocket 연결 핸드셰이크를 10초로 제한합니다.
+- 스피커 삭제 시 HA가 생성한 페어링을 해제하고, **스피커 추가**에 이미 페어링된 스피커를 표시하며, 오디오 연결 실패 안내와 폴링 제한(60초)을 맞췄습니다.
+- 서비스 업데이트 진행 중 진행률(`update_percentage`)을 표시합니다(Bluadio 서비스 0.6.1 이상 필요, 구버전은 `None`).
+
 ## 0.4.0 · 2026-12-30
 
 - Only one Bluadio hub can be added. **Add integration** now points you to **Add proxy** on the Bluadio integration page. Discovered proxies still join the existing integration.
