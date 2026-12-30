@@ -459,3 +459,33 @@ async def test_reload_with_failed_proxy_keeps_entities(hass, proxies):
     await hass.async_block_till_done()
     assert entity(hass, two).state == "idle"
     assert {p.sid: entity(hass, p).entity_id for p in (one, two)} == before
+
+
+async def test_default_renewal_and_stop(hass, proxies):
+    """Exercise the production interval without accelerating the clock."""
+    entry, one, _ = proxies
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    assert rt.renew_interval == 5
+    reached, resume = one.pause("PUT", "leases/")
+    start = hass.loop.time()
+    await play(hass, one)
+    task = rt.renewals[one.key]
+    try:
+        await asyncio.wait_for(reached.wait(), 10)
+        assert hass.loop.time() - start >= 4.9
+        assert one.count("PUT", "leases/") == 1
+        assert one.count("POST", "speakers/") == 1
+        await hass.services.async_call(
+            "media_player",
+            "media_stop",
+            {"entity_id": entity(hass, one).entity_id},
+            blocking=True,
+        )
+    finally:
+        resume.set()
+    await hass.async_block_till_done()
+    assert task.cancelled()
+    assert one.key not in rt.owners and one.key not in rt.renewals
+    assert one.count("DELETE", "leases/") == 1

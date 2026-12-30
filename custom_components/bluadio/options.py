@@ -481,6 +481,9 @@ class Options(config_entries.OptionsFlow):
                 sid,
                 dict(
                     current,
+                    preferred=None
+                    if current.get("preferred") == bid
+                    else current.get("preferred"),
                     routes={b: r for b, r in current["routes"].items() if b != bid},
                 ),
             )
@@ -527,6 +530,11 @@ class Options(config_entries.OptionsFlow):
                 if fixed != "auto" and fixed not in s["routes"]:
                     return self.async_abort(reason="expired")
                 fixed = None if fixed == "auto" else fixed
+                preferred = user_input.get("preferred", s.get("preferred"))
+                if preferred == "auto":
+                    preferred = None
+                if preferred and preferred not in s["routes"]:
+                    return self.async_abort(reason="expired")
                 # Renaming never interrupts playback. Other edits need Stop first.
                 if key in self.runtime.owners and (remove or fixed != s.get("fixed")):
                     return self.async_abort(reason="busy")
@@ -534,6 +542,7 @@ class Options(config_entries.OptionsFlow):
                     s,
                     name=name,
                     fixed=fixed,
+                    preferred=preferred,
                     revision=s["revision"] + int(changed),
                     deleting=remove,
                     rename_pending=s["routes"]
@@ -552,6 +561,9 @@ class Options(config_entries.OptionsFlow):
                     vol.Required("proxy", default=s.get("fixed") or "auto"): vol.In(
                         ["auto", *s["routes"]]
                     ),
+                    vol.Optional(
+                        "preferred", default=s.get("preferred") or "auto"
+                    ): vol.In(["auto", *s["routes"]]),
                     vol.Optional("remove", default=False): bool,
                 }
             ),

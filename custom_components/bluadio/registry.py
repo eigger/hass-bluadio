@@ -83,6 +83,9 @@ async def synchronize(runtime, sid):
         updated = dict(
             speaker, routes=routes, rename_pending={} if deleting else pending
         )
+        for field in ("preferred", "fixed"):
+            if updated.get(field) and updated[field] not in routes:
+                updated[field] = None
         if updated != speaker:
             save_speaker(runtime, sid, updated)
         if device and device.name != speaker["name"]:

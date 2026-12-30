@@ -61,9 +61,22 @@ class Player(MediaPlayerEntity):
 
     def _refresh_state(self):
         self.async_write_ha_state()
-        if self.state is not None and self.key in self.sessions.owners:
+        state = self.state
+        if state is not None and self.key in self.sessions.owners:
+            history = self.sessions.data.setdefault("last_played", {})
+            owner = self.sessions.owners[self.key]
+            changed = False
+            if (
+                state == MediaPlayerState.PLAYING
+                and owner["purpose"] == "playback"
+                and owner.get("route_id")
+            ):
+                route = [owner["bridge_id"], owner["route_id"]]
+                if history.get(self.unique_id) != route:
+                    history[self.unique_id] = route
+                    changed = True
             levels = [self.volume_level, self.is_volume_muted]
-            if levels != self.sessions.levels.get(self.unique_id):
+            if changed or levels != self.sessions.levels.get(self.unique_id):
                 self.sessions.levels[self.unique_id] = levels
                 self.sessions.entry.async_create_background_task(
                     self.hass, self.sessions.save(), "Bluadio levels"
@@ -74,14 +87,15 @@ class Player(MediaPlayerEntity):
         fixed = owner["bridge_id"] if owner else self.speaker.get("fixed")
         if self.speaker.get("deleting"):
             return None
-        for bid, route in sorted(self.speaker.get("routes", {}).items()):
+        eligible = {}
+        for bid, route in self.speaker.get("routes", {}).items():
             b = self.sessions.bridges.get(bid)
             if (
                 fixed
                 and fixed != bid
                 or not b
                 or not b.last_update_success
-                or b.data["maintenance"]
+                or b.data.get("maintenance", True)
             ):
                 continue
             for s in b.data["speakers"]:
@@ -103,8 +117,44 @@ class Player(MediaPlayerEntity):
                         for a in b.data["adapters"]
                     )
                 ):
-                    return bid, s
-        return None
+                    eligible[bid] = s
+                    break
+        if not eligible:
+            return None
+        if len(eligible) == 1:
+            return next(iter(eligible.items()))
+
+        history = self.sessions.data.get("last_played", {}).get(self.unique_id)
+        now = self.sessions.hass.loop.time()
+        signals = {}
+        for bid, speaker in eligible.items():
+            bridge = self.sessions.bridges[bid]
+            for c in bridge.data.get("candidates", []):
+                if not isinstance(c, dict):
+                    continue
+                strength = c.get("rssi")
+                ttl = c.get("expires_in_s")
+                if (
+                    c.get("capability") == "a2dp_sink"
+                    and c.get("device_key") == self.key
+                    and c.get("adapter_id") == speaker["adapter_id"]
+                    and type(ttl) in (int, float)
+                    and ttl > now - bridge.observed_at
+                    and type(strength) is int
+                    and -127 <= strength <= 20
+                ):
+                    signals[bid] = max(strength, signals.get(bid, -128))
+
+        def priority(bid):
+            return (
+                bid != self.speaker.get("preferred"),
+                history != [bid, eligible[bid]["route_id"]],
+                -signals.get(bid, -128),
+                bid,
+            )
+
+        bid = min(eligible, key=priority)
+        return bid, eligible[bid]
 
     @property
     def available(self):

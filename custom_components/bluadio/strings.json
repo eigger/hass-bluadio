@@ -67,6 +67,7 @@
         "title": "Manage speaker",
         "data": {
           "name": "Speaker name",
+          "preferred": "Preferred proxy in automatic mode (auto for no preference)",
           "proxy": "Proxy",
           "remove": "Remove speaker and all routes"
         }

@@ -120,11 +120,21 @@ async def test_manage(hass, rig):
         await flow.async_configure(fid, {"next_step_id": "manage"})
         await flow.async_configure(fid, {"speaker": sid})
         result = await flow.async_configure(
-            fid, {"name": "Room", "proxy": "auto", "remove": remove}
+            fid,
+            {
+                "name": "Room",
+                "proxy": "auto",
+                "preferred": next(iter(entry.runtime_data.bridges)),
+                "remove": remove,
+            },
         )
         assert result["type"] == "create_entry"
         await hass.async_block_till_done()
         assert (hass.states.get(entity) is None) == remove
+        if not remove:
+            assert (
+                entry.data["speakers"][sid]["preferred"] in entry.runtime_data.bridges
+            )
     assert not entry.data["speakers"]
 
 
@@ -482,3 +492,129 @@ async def test_release_waits_for_positive_confirmation(hass, rig, monkeypatch):
     await rt.release(key, wait=True)
     assert [c.args[0] for c in request.await_args_list] == ["DELETE", "GET", "GET"]
     assert not rt.owners
+
+
+async def test_route_priority(hass, rig, monkeypatch):
+    from types import SimpleNamespace
+
+    from custom_components.bluadio.media_player import Player
+
+    entry, calls, _ = rig
+    rt = entry.runtime_data
+    sid, speaker = next(iter(entry.data["speakers"].items()))
+    bid, rid = next(iter(speaker["routes"].items()))
+    b = rt.bridges[bid]
+    player = Player(sid, rt)
+    config = dict(speaker, routes={bid: rid, "zzz": "second"})
+    monkeypatch.setattr(Player, "speaker", property(lambda self: config))
+    data = deepcopy(b.data)
+    data["speakers"][0]["route_id"] = "second"
+    other = SimpleNamespace(
+        data=data, last_update_success=True, observed_at=hass.loop.time()
+    )
+    monkeypatch.setitem(rt.bridges, "zzz", other)
+    calls.clear()
+    data["candidates"] = []
+    b.data["candidates"] = []
+    assert player.route()[0] == bid
+    candidate = {
+        "scan_id": "scan",
+        "candidate_id": "id",
+        "capability": "a2dp_sink",
+        "expires_in_s": 60,
+        "adapter_id": data["speakers"][0]["adapter_id"],
+        "device_key": player.key,
+        "rssi": -42,
+    }
+    data["candidates"] = [None, {}, candidate]
+    assert player.route()[0] == "zzz"
+    candidate["expires_in_s"] = 0
+    assert player.route()[0] == bid
+    candidate["expires_in_s"] = 60
+    rt.data["last_played"] = {sid: [bid, "removed"]}
+    assert player.route()[0] == "zzz"
+    rt.data["last_played"][sid] = [bid, rid]
+    assert player.route()[0] == bid
+    config["preferred"] = "zzz"
+    assert player.route()[0] == "zzz"
+    other.last_update_success = False
+    assert player.route()[0] == bid
+    config["fixed"] = "zzz"
+    assert player.route() is None
+    other.last_update_success = True
+    monkeypatch.setitem(rt.owners, player.key, {"bridge_id": bid})
+    assert player.route()[0] == bid
+    assert not calls
+
+
+async def test_history_requires_confirmed_playback(hass, rig):
+    entry, _, entity = rig
+    rt = entry.runtime_data
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": "https://ha.example/song.wav",
+        },
+        blocking=True,
+    )
+    (owner,) = rt.owners.values()
+    sid = owner["speaker_id"]
+    bridge = rt.bridges[owner["bridge_id"]]
+    state = bridge.data["speakers"][0]
+    state.update(
+        playback="playing",
+        generation=owner["generation"],
+        lease_id=owner["lease_id"],
+        command_seq=owner["command_seq"] - 1,
+    )
+    bridge.async_update_listeners()
+    assert sid not in rt.data.get("last_played", {})
+    state["command_seq"] = owner["command_seq"]
+    bridge.async_update_listeners()
+    await hass.async_block_till_done()
+    assert (await rt.store.async_load())["last_played"][sid] == [
+        owner["bridge_id"],
+        owner["route_id"],
+    ]
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": entity}, blocking=True
+    )
+
+
+@pytest.mark.parametrize(
+    "resolved", ["https://ha.example/tts.wav", "file:///tmp/tts.wav"]
+)
+async def test_tts_source_before_lease(hass, rig, monkeypatch, resolved):
+    from homeassistant.components import media_source
+    from homeassistant.components.media_source.models import PlayMedia
+
+    entry, calls, entity = rig
+    source = "media-source://tts/demo?message=hello"
+    resolve = AsyncMock(return_value=PlayMedia(url=resolved, mime_type="audio/wav"))
+    monkeypatch.setattr(media_source, "async_resolve_media", resolve)
+    calls.clear()
+    playback = hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity,
+            "media_content_type": "music",
+            "media_content_id": source,
+        },
+        blocking=True,
+    )
+    if resolved.startswith("https"):
+        await playback
+        commands = [body for _, path, body in calls if path.endswith("/commands")]
+        assert [body["args"]["url"] for body in commands] == [resolved]
+        await hass.services.async_call(
+            "media_player", "media_stop", {"entity_id": entity}, blocking=True
+        )
+    else:
+        with pytest.raises(HomeAssistantError):
+            await playback
+        assert not calls and not entry.runtime_data.owners
+    resolve.assert_awaited_once_with(hass, source, entity)

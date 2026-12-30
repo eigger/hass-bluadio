@@ -457,7 +457,10 @@ async def test_failed_proxy_does_not_block_peer(hass, rig, monkeypatch, remove):
     routes = {"other": "second", bid: rid}
     hass.config_entries.async_update_entry(
         entry,
-        data={**entry.data, "speakers": {sid: dict(speaker, routes=routes)}},
+        data={
+            **entry.data,
+            "speakers": {sid: dict(speaker, routes=routes, preferred=bid)},
+        },
     )
     peer.calls.clear()
     assert (await edit(hass, entry, sid, remove=remove))["reason"] == "deferred"
@@ -467,6 +470,7 @@ async def test_failed_proxy_does_not_block_peer(hass, rig, monkeypatch, remove):
     saved = entry.data["speakers"][sid]
     left = saved["routes"] if remove else saved["rename_pending"]
     assert left == {"other": "second"}
+    assert saved["preferred"] == (None if remove else bid)
     del rt.bridges["other"]
 
 
