@@ -122,7 +122,11 @@
       "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
       "not_loaded": "Bluadio is loading. Open this menu again shortly.",
       "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
-      "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device."
+      "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device.",
+      "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan and approve again. Speakers that ask for a PIN are not supported.",
+      "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan and approve again.",
+      "lost": "The speaker disappeared before pairing began. Put it in pairing mode, scan again and approve it right away.",
+      "failed_code": "Pairing failed with code `{code}`. Scan and approve again. If it keeps failing, include this code in your report."
     },
     "progress": {
       "pair": "Pairing the speaker. Close this dialog to cancel."

@@ -164,3 +164,43 @@ async def test_unreachable_proxy_is_not_called_off(hass, rig):  # noqa: F811
     (bid,) = entry.runtime_data.bridges
     result = await hass.config_entries.options.async_configure(fid, {"bridge": bid})
     assert result["reason"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("pairing_rejected", "rejected"),
+        ("timeout", "timeout"),
+        ("bond_missing", "lost"),
+        ("adapter_unavailable", "adapter_off"),
+        ("bond_cleanup_failed", "failed_code"),
+        (None, "failed"),
+    ],
+)
+@pytest.mark.parametrize("refused", [True, False])
+async def test_pairing_failure_is_explained(
+    hass,
+    rig,  # noqa: F811
+    monkeypatch,
+    caplog,
+    code,
+    reason,
+    refused,
+):
+    """The service reports a code with the job, or refuses the request with it."""
+    entry, peer = rig
+    if refused:
+        err = peer.fault["POST", "pairings"] = missing(409)
+        err.code = code
+    monkeypatch.setattr(
+        peer, "succeed", lambda: peer.job.update(status="failed", error_code=code)
+    )
+    fid, result = await show(hass, entry, peer)
+    (pick,) = choices(result)
+    result = await hass.config_entries.options.async_configure(fid, {"candidate": pick})
+    result = await finish(hass, fid, result)
+    assert result["reason"] == reason
+    assert result["description_placeholders"]["code"] == (code or "")
+    assert (f"Pairing failed: {code}" in caplog.text) == bool(code)
+    rt = entry.runtime_data
+    assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]

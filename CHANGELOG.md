@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A failed pairing now says why: the speaker refused or did not answer, ran out of time or disappeared. Other failures show the error code, which is also written to the Home Assistant log.
+
 ## 0.1.1 · 2026-12-30
 
 - Speakers that do not announce their audio profile before pairing now appear when approving a pairing, marked as not confirmed. Earlier versions hid them. Devices that turn out not to play audio are reported as such.
@@ -20,6 +24,10 @@
 - Update entities check installed versions and API compatibility, report rollback and preserve unresolved requests through restarts.
 - Linux tests exercised speech streaming, output switching, lost command receipts and signed test upgrades. Physical Bluetooth and production upgrade acceptance remain open.
 - Discovered proxies and speaker routes are now labelled by address. Recovery messages name the media_player.media_stop action, because Home Assistant shows no Stop button for these players.
+
+## 미출시
+
+- 페어링에 실패하면 이유를 알려 줍니다. 스피커가 거절했거나 응답하지 않은 경우, 시간이 초과된 경우, 스피커가 사라진 경우를 구분합니다. 그 밖의 실패는 오류 코드를 표시하고 Home Assistant 로그에도 남깁니다.
 
 ## 0.1.1 · 2026-12-30
 

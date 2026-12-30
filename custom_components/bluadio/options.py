@@ -1,6 +1,7 @@
 """Approval and route management in the Home Assistant UI."""
 
 import asyncio
+import logging
 from uuid import uuid4
 
 import voluptuous as vol
@@ -12,9 +13,21 @@ from .api import BridgeError
 from .const import DOMAIN
 from .registry import find_device, save_speaker, synchronize
 
+_LOGGER = logging.getLogger(__name__)
+
+# The service's error codes that tell the user what to do next.
+PAIRING_REASONS = {
+    "unsupported_profile": "unsupported",
+    "pairing_rejected": "rejected",
+    "timeout": "timeout",
+    "bond_missing": "lost",
+    "adapter_unavailable": "adapter_off",
+}
+
 
 class Options(config_entries.OptionsFlow):
     pair_work = None
+    pair_code = None
 
     @property
     def runtime(self):
@@ -231,7 +244,12 @@ class Options(config_entries.OptionsFlow):
             except BridgeError as err:
                 if rt.data["pending"].get(c["device_key"]) is job:
                     return "confirming"
-                return getattr(err, "reason", "failed")
+                self.pair_code = err.code
+                if not err.code:
+                    return "failed"
+                # The code holds no address or name, so it is safe to log.
+                _LOGGER.warning("Pairing failed: %s", err.code)
+                return PAIRING_REASONS.get(err.code, "failed_code")
             return None
 
         self.pair_runtime = rt
@@ -267,7 +285,10 @@ class Options(config_entries.OptionsFlow):
         if self.pair_task.cancelled():
             return self.async_abort(reason="failed")
         if reason := self.pair_task.result():
-            return self.async_abort(reason=reason)
+            return self.async_abort(
+                reason=reason,
+                description_placeholders={"code": self.pair_code or ""},
+            )
         return self.async_create_entry(data={})
 
     async def pair(self, bid, c, name, pending=None):
@@ -344,8 +365,7 @@ class Options(config_entries.OptionsFlow):
                             break
                         check()
                         await asyncio.sleep(1)
-                if result.get("error_code") == "unsupported_profile":
-                    failure.reason = "unsupported"
+                failure.code = result.get("error_code")
             except TimeoutError:
                 pending["cancelled"] = True
             except BridgeError as err:
