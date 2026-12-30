@@ -335,3 +335,12 @@ M1–M5 검증 기록
 - [x] Linux Docker(`python:3.14-slim`, HA 2026.10.4)에서 `uv pip check`, `pytest -q tests/components/bluadio` **315개 통과**(직전 동시 실행 시 타이밍 테스트 1건 일시 실패 후 단독 재실행 통과), `ruff check`/`format` 통과.
 - [x] 별도 검토자의 독립 리뷰에서 차단 결함 없이 `APPROVE`를 받았다(명시적 `null` 및 `inf`/`float` 경계 테스트 보강은 비차단 메모로 유지).
 - [ ] 실기기에서 업데이트 엔티티 진행률 표시를 확인한다.
+
+## 스피커별 블루투스 연결 유지(`keep_connected`) 및 프록시 자동 검색 스위치 제거
+
+- [x] 서비스 커밋 [`d836752`](https://github.com/eigger/bluadio/commit/d83675274ea44ba0750e5c2c90758a1f66b8933b)(PR #30)에 맞춰 스피커별 **블루투스 연결 유지**(`keep_connected`, 기본 켜짐)를 **스피커 기기 페이지의 구성 스위치(`EntityCategory.CONFIG`, `group:speaker`)**와 **스피커 설정(⚙)** 양쪽에서 제공한다. 단일 경로이거나 해당 프록시로 고정한 경우에만 `keep_connected: true`를 보내며, 삭제·취소 시에는 `disconnect=true`로 강제 연결 해제한다.
+- [x] 기존 프록시 자동 검색 스위치(`AutomaticScan`)를 제거하고 설정 시 엔티티 레지스트리에 남은 `bid + "-automatic-scan"` 엔티티를 정리한다.
+- [x] `registry.mismatched_keep()`로 `synchronize()`와 `schedule_sync()`가 기존 스피커의 `keep_connected` 불일치를 자동 동기화하되, 원격 `name_revision > revision`인 경우 덮어쓰지 않고 구버전 서비스(필드 미포함)에는 불필요한 PATCH를 보내지 않는다. `sessions.recover_pair()`도 `"keep_connected": True` 기본값·취소 시 `disconnect=True`·신규 스위치 추가(`add_switch`)를 반영했다.
+- [x] Linux Docker(`python:3.14-slim`)에서 `pip check`, `pytest -q tests/components/bluadio` **322개 통과**, `ruff check`/`format`, `strings.json`·`translations/en.json` 일치 확인 통과.
+- [x] 별도 검토자의 독립 리뷰 1차 차단 지적 3건(`schedule_sync()` 자동 동기화 누락, 원격 최신 `name_revision` 덮어쓰기, 두 번째 경로 페어링 시 `keep_connected` 판정)과 스위치·문서 변경을 모두 반영했고 재검토에서 `APPROVE`를 받았다.
+- [ ] 실기기에서 스피커 기기 페이지 스위치·스피커 설정 양방향 동기화, 유휴 시 절전 스피커 연결 유지, 기존 프록시 자동 검색 스위치 제거를 확인한다.

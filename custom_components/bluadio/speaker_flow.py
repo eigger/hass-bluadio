@@ -13,7 +13,7 @@ from homeassistant.core import callback
 
 from .api import BridgeError
 from .picker import FLOWS, SpeakerSelector
-from .registry import discard, save_speaker, synchronize
+from .registry import discard, keep_connected, save_speaker, synchronize
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -460,7 +460,14 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             if shown.get(key) != (sid if sid in speakers else None):
                 raise BridgeError("Registration changed. Review the new route.")
             speaker = speakers.get(
-                sid, {"name": name, "device_key": key, "routes": {}, "revision": 1}
+                sid,
+                {
+                    "name": name,
+                    "device_key": key,
+                    "routes": {},
+                    "revision": 1,
+                    "keep_connected": True,
+                },
             )
             if bid in rt.removing:
                 raise BridgeError("The proxy is being removed.")
@@ -508,6 +515,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
                         "request_id": pending["request_id"],
                         "name_revision": speaker["revision"],
                         "display_name": speaker["name"],
+                        "keep_connected": keep_connected(speaker, bid),
                     },
                 )
                 pending["job_id"] = job["job_id"]
@@ -597,7 +605,12 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             speaker = self.original = self.speakers.get(self.sid)
             if not speaker:
                 return self.async_abort(reason="gone")
-        fields = {vol.Required("name", default=speaker["name"]): str}
+        fields = {
+            vol.Required("name", default=speaker["name"]): str,
+            vol.Required(
+                "keep_connected", default=speaker.get("keep_connected", True)
+            ): bool,
+        }
         if len(speaker["routes"]) > 1:
             names = {bid: self.runtime.proxy_name(bid) for bid in speaker["routes"]}
             auto = {"auto": self.text("Automatic", "자동"), **names}
@@ -634,7 +647,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             )
         )
         drop = values.get("remove_route")
-        # Renaming never interrupts playback. Other edits need Stop first.
+        # Renaming and keep_connected never interrupt playback. Other edits need Stop first.
         if key in rt.data["pending"] or (
             key in rt.owners and (drop or fixed != s.get("fixed"))
         ):
@@ -655,17 +668,24 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             if self.speakers.get(sid) != s:
                 return "changed", False
             routes = {b: r for b, r in routes.items() if b != drop}
-        renamed = name != s["name"]
-        waiting = routes if renamed else s.get("rename_pending", {})
+        keep = bool(values.get("keep_connected", s.get("keep_connected", True)))
+        sync_needed = (
+            name != s["name"]
+            or keep != s.get("keep_connected", True)
+            or fixed != s.get("fixed")
+            or bool(drop)
+        )
+        waiting = routes if sync_needed else s.get("rename_pending", {})
         save_speaker(
             rt,
             sid,
             dict(
                 s,
                 name=name,
+                keep_connected=keep,
                 fixed=fixed,
                 preferred=None if preferred == drop else preferred,
-                revision=s["revision"] + int(renamed),
+                revision=s["revision"] + int(sync_needed),
                 routes=routes,
                 rename_pending={b: r for b, r in waiting.items() if b in routes},
             ),

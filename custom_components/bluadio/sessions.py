@@ -241,7 +241,7 @@ class Sessions:
                 or owner["lease_id"] != pending.get("lease_id")
             ):
                 raise BridgeError("Finish the other session before recovering pairing.")
-            await self.release(key)
+            await self.release(key, disconnect=bool(pending.get("cancelled")))
             self.check_open()
         sid = pending["speaker_id"]
         bid = pending["bridge_id"]
@@ -292,6 +292,7 @@ class Sessions:
                     "device_key": key,
                     "revision": 1,
                     "routes": {},
+                    "keep_connected": True,
                 },
             )
             if (
@@ -311,6 +312,8 @@ class Sessions:
             link(self, sid)
             if first and hasattr(self, "add"):
                 self.add(sid)
+            if first and hasattr(self, "add_switch"):
+                self.add_switch(sid)
         del self.data["pending"][key]
         await self.save()
 
@@ -346,16 +349,19 @@ class Sessions:
 
         await asyncio.gather(*(release_one(key) for key in list(keys)))
 
-    async def release(self, key, *, wait=False):
+    async def release(self, key, *, wait=False, disconnect=False):
         if not (owner := self.owners.get(key)):
             return
         self.uncertain.add(key)
         if task := self.renewals.pop(key, None):
             task.cancel()
+        params = {"device_key": key, "generation": str(owner["generation"])}
+        if disconnect:
+            params["disconnect"] = "true"
         result = await self.client(owner).request(
             "DELETE",
             "leases/" + owner["lease_id"],
-            params={"device_key": key, "generation": str(owner["generation"])},
+            params=params,
         )
         if result and result.get("status") == "draining":
             try:

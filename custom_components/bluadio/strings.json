@@ -130,11 +130,13 @@
           "title": "Speaker settings",
           "data": {
             "name": "Name",
+            "keep_connected": "Keep Bluetooth connected",
             "proxy": "Play through",
             "preferred": "Preferred proxy when automatic",
             "remove_route": "Remove the connection through this proxy"
           },
           "data_description": {
+            "keep_connected": "Keep the speaker connected when idle so it stays awake and responds faster. Turn off to disconnect and share with other devices. Multi-proxy speakers stay connected only when pinned to one proxy.",
             "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
             "remove_route": "The speaker stays connected through its other proxies."
           }
@@ -220,8 +222,8 @@
   },
   "entity": {
     "switch": {
-      "automatic_scan": {
-        "name": "Automatic speaker scan"
+      "keep_connected": {
+        "name": "Keep Bluetooth connected"
       }
     }
   }

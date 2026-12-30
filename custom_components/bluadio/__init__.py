@@ -81,13 +81,13 @@ async def updated(hass, entry):
         # Rebuild only the affected platforms, keeping live sessions intact.
         if not group(entry, PROXY):
             setup_proxies(rt)
-            rt.add_switches()
             rt.add_updates()
         missing = not group(entry, SPEAKER)
         reconcile(rt)
         if missing:
             for sid in entry.data["speakers"]:
                 rt.add(sid)
+                rt.add_switch(sid)
 
 
 async def async_remove_config_entry_device(hass, entry, device):

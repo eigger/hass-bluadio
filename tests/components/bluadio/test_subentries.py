@@ -230,6 +230,10 @@ async def test_deleting_a_playing_speaker_stops_it(hass, old):
     assert not any(left(hass, entry, peer))
     sent = [p.split("/")[0] for m, p in peer.calls if m == "DELETE"]
     assert sent == ["leases", "speakers"]
+    assert any(
+        m == "DELETE" and p.startswith("leases/") and q.get("disconnect") == "true"
+        for m, p, q in peer.requests
+    )
 
 
 @pytest.mark.parametrize("restart", [True, False])
@@ -413,6 +417,7 @@ async def test_removing_a_proxy_keeps_the_speaker(hass, old, two, remove):
     result = await remove(hass, entry, "second")
     assert result["error"]["translation_key"] == "proxy_pinned"
     await edit(hass, entry, SID, proxy="auto")
+    two.sent.clear()
     two.error = missing(None)
     result = await remove(hass, entry, "second")
     assert result["error"]["translation_key"] == "proxy_offline"
@@ -659,13 +664,15 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     members = er.async_entries_for_config_entry(entities, entry.entry_id)
     assert {x.domain for x in members} == {"media_player", "switch", "update"}
     for record in members:
-        target = ids["speaker" if record.domain == "media_player" else "proxy"]
+        target = ids["proxy" if record.domain == "update" else "speaker"]
         assert record.config_subentry_id == target
         assert devices.async_get(record.device_id).config_subentry_id == target
+    assert len(hass.states.async_all("switch")) == 2
     assert (await remove(hass, entry, SID))["success"]
     await settled(hass, entry)
     assert list(entry.data["speakers"]) == ["other"]
     assert len(hass.states.async_all("media_player")) == 1
+    assert len(hass.states.async_all("switch")) == 1
     assert all(group(entry, kind).subentry_id == value for kind, value in ids.items())
     assert old.peer.count("DELETE", "speakers/") == 1
     assert any(
@@ -720,26 +727,148 @@ async def test_migrate_ungrouped_proxy(hass, old):
         config_entry_id=entry.entry_id, identifiers={("bluadio", old.bid)}
     )
     devices.async_update_device(device.id, name_by_user="Kitchen")
-    before = [
-        entities.async_get_or_create(
-            domain,
-            "bluadio",
-            uid,
-            config_entry=entry,
-            device_id=device.id,
-            suggested_object_id="kitchen",
-        )
-        for domain, uid in (
-            ("switch", old.bid + "-automatic-scan"),
-            ("update", old.bid),
-        )
-    ]
+    legacy_switch = entities.async_get_or_create(
+        "switch",
+        "bluadio",
+        old.bid + "-automatic-scan",
+        config_entry=entry,
+        device_id=device.id,
+        suggested_object_id="kitchen",
+    )
+    update_entity = entities.async_get_or_create(
+        "update",
+        "bluadio",
+        old.bid,
+        config_entry=entry,
+        device_id=device.id,
+        suggested_object_id="kitchen",
+    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
     target = group(entry, "proxy").subentry_id
     assert devices.async_get(device.id).name_by_user == "Kitchen"
     assert devices.async_get(device.id).config_subentry_id == target
-    for prev in before:
-        current = entities.async_get(prev.entity_id)
-        assert current.id == prev.id and current.device_id == device.id
-        assert current.config_subentry_id == target
+    assert entities.async_get(legacy_switch.entity_id) is None
+    current = entities.async_get(update_entity.entity_id)
+    assert current.id == update_entity.id and current.device_id == device.id
+    assert current.config_subentry_id == target
+
+
+async def test_pairing_sends_keep_connected_true(hass, rig, monkeypatch):  # noqa: F811
+    entry, peer = rig
+    sent = []
+    respond = peer.respond
+
+    def capture(method, path, body, route):
+        if method == "POST" and path == "pairings":
+            sent.append(body)
+        return respond(method, path, body, route)
+
+    monkeypatch.setattr(peer, "respond", capture)
+    result = await finish(hass, *await approve(hass, entry, peer))
+    assert result["reason"] == "added"
+    assert len(sent) == 1 and sent[0]["keep_connected"] is True
+    (speaker,) = entry.data["speakers"].values()
+    assert speaker["keep_connected"] is True
+
+
+async def test_keep_connected_toggle_and_auto_sync(hass, old, monkeypatch):
+    entry, peer = old.entry, old.peer
+    peer.state["speakers"][0]["keep_connected"] = False
+    patches = []
+    respond = peer.respond
+
+    def capture(method, path, body, route):
+        if method == "PATCH" and path == "speakers/" + SID:
+            patches.append(dict(body))
+        return respond(method, path, body, route)
+
+    monkeypatch.setattr(peer, "respond", capture)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    # Existing single-proxy speaker auto-syncs keep_connected=True.
+    assert patches and patches[-1]["keep_connected"] is True
+    synced_rev = patches[-1]["name_revision"]
+    assert entry.data["speakers"][SID]["revision"] == synced_rev
+
+    # Toggling keep_connected off in settings bumps revision and sends False.
+    peer.state["speakers"][0]["keep_connected"] = True
+    peer.state["speakers"][0]["name_revision"] = synced_rev
+    result = await edit(hass, entry, SID, keep_connected=False)
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["speakers"][SID]["keep_connected"] is False
+    assert patches[-1]["keep_connected"] is False
+    assert patches[-1]["name_revision"] == synced_rev + 1
+
+
+async def test_multi_proxy_keep_connected_only_when_pinned(hass, old, two, monkeypatch):
+    from custom_components.bluadio.registry import keep_connected
+
+    entry, peer = old.entry, old.peer
+    speaker = entry.data["speakers"][SID]
+    # Unpinned multi-proxy speaker disables keep_connected on both proxies.
+    assert keep_connected(speaker, old.bid) is False
+    assert keep_connected(speaker, "second") is False
+    # Pairing a second route onto an existing single-route speaker disables it.
+    single = dict(speaker, routes={old.bid: speaker["routes"][old.bid]})
+    assert keep_connected(single, old.bid) is True
+    assert keep_connected(single, "second") is False
+    # Pinning enables keep_connected only for the pinned proxy.
+    pinned = dict(speaker, fixed=old.bid)
+    assert keep_connected(pinned, old.bid) is True
+    assert keep_connected(pinned, "second") is False
+    # Explicit False always wins even when pinned.
+    off = dict(pinned, keep_connected=False)
+    assert keep_connected(off, old.bid) is False
+    assert keep_connected(off, "second") is False
+    patches = []
+    respond = peer.respond
+
+    def capture(method, path, body, route):
+        if method == "PATCH" and path == "speakers/" + SID:
+            patches.append(dict(body))
+        return respond(method, path, body, route)
+
+    monkeypatch.setattr(peer, "respond", capture)
+    peer.state["speakers"][0]["keep_connected"] = True
+    await edit(hass, entry, SID, proxy=old.bid)
+    assert patches[-1]["keep_connected"] is True
+    await edit(hass, entry, SID, proxy="auto")
+    assert patches[-1]["keep_connected"] is False
+
+
+async def test_keep_connected_legacy_remote_no_patch(hass, old, monkeypatch):
+    entry, peer = old.entry, old.peer
+    peer.state["speakers"][0].pop("keep_connected", None)
+    patches = []
+    respond = peer.respond
+
+    def capture(method, path, body, route):
+        if method == "PATCH" and path == "speakers/" + SID:
+            patches.append(dict(body))
+        return respond(method, path, body, route)
+
+    monkeypatch.setattr(peer, "respond", capture)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    assert not patches
+
+
+async def test_keep_connected_skips_newer_remote_revision(hass, old, monkeypatch):
+    entry, peer = old.entry, old.peer
+    peer.state["speakers"][0]["keep_connected"] = False
+    peer.state["speakers"][0]["name_revision"] = 99
+    peer.state["speakers"][0]["display_name"] = "Newer"
+    patches = []
+    respond = peer.respond
+
+    def capture(method, path, body, route):
+        if method == "PATCH" and path == "speakers/" + SID:
+            patches.append(dict(body))
+        return respond(method, path, body, route)
+
+    monkeypatch.setattr(peer, "respond", capture)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    assert not patches
+    assert peer.state["speakers"][0]["display_name"] == "Newer"
