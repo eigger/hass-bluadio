@@ -93,6 +93,9 @@
     "external_media": {
       "message": "Bluadio는 Home Assistant가 제공하는 미디어만 재생합니다. 인터넷 라디오 같은 외부 음원은 지원하지 않습니다."
     },
+    "player_extension": {
+      "message": "현재 프록시를 업데이트하고 선택한 사운드 모드를 확인한 뒤 다시 시도하세요."
+    },
     "seek_changed": {
       "message": "곡이 바뀌었거나 아직 준비되지 않았습니다. 현재 곡을 확인한 뒤 다시 이동하세요."
     },

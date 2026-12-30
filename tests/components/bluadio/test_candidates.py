@@ -108,8 +108,6 @@ async def test_unconfirmed_device_is_listed_and_marked(hass, rig, language):  # 
     _, result = await show(hass, entry)
     (label,) = choices(result).values()
     assert mark in label
-    entry.runtime_data.notify()
-    assert not entry.runtime_data.notified
     peer.candidate["capability"] = "a2dp_sink"
     _, result = await show(hass, entry)
     (label,) = choices(result).values()

@@ -6,7 +6,6 @@ from collections import defaultdict
 from copy import deepcopy
 from uuid import uuid4
 
-from homeassistant.components import persistent_notification
 from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
@@ -75,8 +74,6 @@ class Sessions:
         self.seen = set()
         self.closed = False
         self.retired = False
-        self.notified = None
-        self.expiration = None
 
     def candidates(self):
         """Return one entry per device and adapter, taken from the latest scan.
@@ -117,43 +114,6 @@ class Sessions:
             return bid[:8]
         url = URL(bridge.client.base)
         return url.host if url.port == 8787 else f"{url.host}:{url.port}"
-
-    def stop_notifications(self):
-        if self.expiration:
-            self.expiration.cancel()
-        persistent_notification.async_dismiss(self.hass, DOMAIN)
-
-    def notify(self):
-        if self.expiration:
-            self.expiration.cancel()
-        # Announce confirmed speakers only, and only until the first one is added.
-        # Neighbours' devices would otherwise keep raising notifications.
-        candidates = [
-            (bid, c)
-            for bid, c in self.candidates().values()
-            if c["capability"] == "a2dp_sink" and not self.entry.data["speakers"]
-        ]
-        if candidates:
-            deadline = min(
-                self.bridges[bid].observed_at + c["expires_in_s"]
-                for bid, c in candidates
-            )
-            self.expiration = self.hass.loop.call_at(deadline, self.notify)
-        fresh = {c["device_key"] for _, c in candidates} - self.ignored.keys()
-        if fresh == self.notified:
-            return
-        self.notified = fresh
-        if fresh:
-            message = (
-                f"스피커 {len(fresh)}개를 발견했습니다. 설정 → 기기 및 서비스 → Bluadio에서 스피커 추가를 선택하세요."
-                if self.hass.config.language == "ko"
-                else f"Found {len(fresh)} speakers. Open Settings → Devices & services → Bluadio and select Add speaker."
-            )
-            persistent_notification.async_create(
-                self.hass, message, title="Bluadio", notification_id=DOMAIN
-            )
-        else:
-            persistent_notification.async_dismiss(self.hass, DOMAIN)
 
     async def load(self):
         try:

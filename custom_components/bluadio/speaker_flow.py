@@ -437,7 +437,6 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             if bid not in entry.data["speakers"].get(sid, {}).get("routes", {}):
                 raise failure
             await rt.bridges[bid].async_refresh()
-            rt.notify()
 
     async def async_step_reconfigure(self, user_input=None):
         if not self.loaded:

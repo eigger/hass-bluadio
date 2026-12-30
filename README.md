@@ -81,3 +81,13 @@ Before returning to 0.1.1 or earlier, back up Home Assistant. That version keeps
 
 Released under the [MIT License](LICENSE).
 <!-- hass-standards:license:end -->
+
+## Queue and announcements
+
+Speaker discovery no longer sends pairing prompts. Open **Settings → Devices & services → Bluadio → Add speaker** to search and approve a speaker.
+
+- Volume steps are 5%. Search defaults to playable audio in local HA media.
+- For `media_player.play_media`, use `enqueue: replace` to start a list or `play` to play immediately and keep the list for previous/next navigation. Optional `extra` fields include `title`, `artist`, `album_name`, `playlist` and `thumb` (a /local/ image path).
+- Update both components for `add` (append), `next` (insert after current), repeat, shuffle and automatic advance on normal completion. Clear playlist keeps the current track and disables repeat. Stop and reload discard the in-memory list.
+- During playback, `tts.speak` or `announce: true` temporarily pauses music for up to 120 seconds. Paused music stays paused. Volume, mute, pause or resume interrupts speech. Stop or a new track cancels restoration.
+- Choose Flat (default), Voice or Bass. If features are missing, update the active proxy. If playback stalls, check the proxy and next file, stop and select the desired track again.
