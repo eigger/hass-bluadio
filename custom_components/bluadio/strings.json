@@ -447,21 +447,57 @@
       },
       "ble_proxy": {
         "title": "Bluetooth proxy settings",
-        "description": "Defaults to off. Dual mode is {compatibility}. Device connections require an explicit approved address list.",
+        "description": "Bluetooth adapter: {adapter}\n\nThe settings below are saved while the proxy is off and apply once it is on. **Audio and BLE** is experimental and may interrupt playback. Turn the proxy off to return to audio only.",
         "data": {
-          "use_bluetooth_proxy": "Use Bluetooth proxy"
+          "use_bluetooth_proxy": "Use Bluetooth proxy",
+          "role": "Adapter role",
+          "scan_mode": "Scan mode",
+          "connect_enabled": "Allow connections to devices",
+          "approved_devices": "Approved device addresses"
+        },
+        "data_description": {
+          "connect_enabled": "Not needed for sensors that only broadcast. Only the addresses below can be connected.",
+          "approved_devices": "One per line, as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random."
+        }
+      },
+      "ble_adapter": {
+        "title": "Bluetooth adapter settings",
+        "description": "Bluetooth adapter: {adapter}",
+        "data": {
+          "role": "Adapter role",
+          "scan_mode": "Scan mode",
+          "connect_enabled": "Allow connections to devices",
+          "approved_devices": "Approved device addresses"
+        },
+        "data_description": {
+          "connect_enabled": "Not needed for sensors that only broadcast. Only the addresses below can be connected.",
+          "approved_devices": "One per line, as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random."
         }
       }
     },
     "error": {
       "ble_unsupported": "This proxy is offline or does not support Bluetooth proxy. Update the service and retry.",
-      "invalid_role": "Select a valid adapter role.",
-      "unsupported_scan_mode": "This scan mode is not supported by the proxy.",
       "invalid_address": "Enter addresses as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random.",
       "ble_apply_failed": "Could not apply BLE settings on the proxy. Check proxy status and adapter availability, then retry."
     },
     "abort": {
       "no_proxies": "No proxies are registered."
+    }
+  },
+  "selector": {
+    "ble_role": {
+      "options": {
+        "audio_only": "Audio only",
+        "ble_only": "BLE only (no playback)",
+        "dual": "Audio and BLE (experimental)",
+        "disabled": "Do not use this adapter"
+      }
+    },
+    "ble_scan_mode": {
+      "options": {
+        "active": "Active",
+        "passive": "Passive"
+      }
     }
   }
 }

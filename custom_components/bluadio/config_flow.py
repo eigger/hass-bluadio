@@ -11,6 +11,13 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+)
 from yarl import URL
 
 from . import revoke
@@ -24,6 +31,14 @@ from .ble_manager import (
 from .const import DOMAIN
 from .registry import PROXY, SPEAKER, proxy_label
 from .speaker_flow import SpeakerFlow
+
+
+def choice(options, key):
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=list(options), translation_key=key, mode=SelectSelectorMode.LIST
+        )
+    )
 
 
 def origin(value):
@@ -254,7 +269,8 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
 
     def __init__(self):
         self._bridge_id = None
-        self._adapter_ids = []
+        self._adapters = []
+        self._index = 0
         self._enabled = False
         self._adapters_cfg = {}
 
@@ -305,114 +321,117 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         )
 
     async def async_step_ble_proxy(self, user_input=None):
+        """The switch and the first adapter. Further adapters get their own page."""
         bid = self._bridge_id
-        current_all = dict(self.config_entry.options.get(BLE_OPTION_KEY, {}))
-        current = dict(current_all.get(bid, {}))
-        ble_state = self._ble_state(bid)
-        adapters = (ble_state or {}).get("adapters", [])
-        self._adapter_ids = [
-            a["adapter_id"] for a in adapters if isinstance(a.get("adapter_id"), str)
-        ]
-        errors = {}
-        if user_input is not None:
-            enabled = bool(user_input.get("use_bluetooth_proxy", False))
-            self._enabled = enabled
-            saved_adapters = dict(current.get("adapters", {}))
-            if not enabled:
-                return await self._commit(
-                    bid, {"enabled": False, "adapters": saved_adapters}, adapters
-                )
-            if not adapters:
-                errors["base"] = "ble_unsupported"
-            else:
-                self._adapters_cfg = saved_adapters
-                for adapter in adapters:
-                    aid = adapter["adapter_id"]
-                    prefix = aid
-                    role = user_input.get(f"{prefix}_role", "audio_only")
-                    supported_modes = list(
-                        adapter.get("supported_scan_modes") or ["active"]
-                    )
-                    scan_mode = user_input.get(
-                        f"{prefix}_scan_mode", supported_modes[0]
-                    )
-                    if role not in VALID_ROLES:
-                        errors["base"] = "invalid_role"
-                        break
-                    if scan_mode not in supported_modes:
-                        errors["base"] = "unsupported_scan_mode"
-                        break
-                    connect_enabled = bool(
-                        user_input.get(f"{prefix}_connect_enabled", False)
-                    )
-                    try:
-                        approved = parse_approved_devices(
-                            user_input.get(f"{prefix}_approved_devices", "")
-                        )
-                    except ValueError:
-                        errors[f"{prefix}_approved_devices"] = "invalid_address"
-                        continue
-                    self._adapters_cfg[aid] = {
-                        "role": role,
-                        "scan_mode": scan_mode,
-                        "connect_enabled": connect_enabled,
-                        "max_slots": 1,
-                        "approved_devices": approved,
-                    }
-                if not errors:
-                    return await self._commit(
-                        bid,
-                        {"enabled": True, "adapters": self._adapters_cfg},
-                        adapters,
-                    )
-
-        return self._render_ble_form(current, adapters, errors)
-
-    def _render_ble_form(self, current, adapters, errors):
-        fields = {
-            vol.Required(
-                "use_bluetooth_proxy",
-                default=bool(current.get("enabled", False)),
-            ): bool
-        }
-        cur_adapters = current.get("adapters", {})
-        for adapter in adapters:
-            aid = adapter["adapter_id"]
-            acfg = cur_adapters.get(aid, {})
-            supported_modes = list(adapter.get("supported_scan_modes") or ["active"])
-            default_mode = acfg.get("scan_mode", supported_modes[0])
-            if default_mode not in supported_modes:
-                default_mode = supported_modes[0]
-            fields[
-                vol.Required(f"{aid}_role", default=acfg.get("role", "audio_only"))
-            ] = vol.In(list(VALID_ROLES))
-            fields[vol.Required(f"{aid}_scan_mode", default=default_mode)] = vol.In(
-                supported_modes
+        current = self.config_entry.options.get(BLE_OPTION_KEY, {}).get(bid, {})
+        if user_input is None:
+            self._enabled = bool(current.get("enabled", False))
+            self._adapters_cfg = dict(current.get("adapters", {}))
+            self._load_adapters()
+            return self._show_adapter("ble_proxy")
+        self._enabled = user_input["use_bluetooth_proxy"]
+        if self._enabled and not self._adapters:
+            self._load_adapters()  # The proxy may be back since the form opened.
+            return self._show_adapter(
+                "ble_proxy", {} if self._adapters else {"base": "ble_unsupported"}
             )
-            fields[
-                vol.Required(
-                    f"{aid}_connect_enabled",
-                    default=bool(acfg.get("connect_enabled", False)),
+        return await self._save_adapter("ble_proxy", user_input)
+
+    async def async_step_ble_adapter(self, user_input=None):
+        if user_input is None:
+            return self._show_adapter("ble_adapter")
+        return await self._save_adapter("ble_adapter", user_input)
+
+    def _load_adapters(self):
+        self._index = 0
+        self._adapters = [
+            a
+            for a in (self._ble_state(self._bridge_id) or {}).get("adapters", [])
+            if isinstance(a.get("adapter_id"), str)
+        ]
+
+    async def _save_adapter(self, step, user_input):
+        """Keep the values even while the proxy is off, for when it is turned on."""
+        stored = self.config_entry.options.get(BLE_OPTION_KEY, {})
+        # Turning the proxy off must not wait for more pages or a corrected address.
+        turning_off = not self._enabled and stored.get(self._bridge_id, {}).get(
+            "enabled", False
+        )
+        if self._adapters:
+            aid = self._adapters[self._index]["adapter_id"]
+            try:
+                approved = parse_approved_devices(
+                    user_input.get("approved_devices", "")
                 )
-            ] = bool
-            fields[
-                vol.Optional(
-                    f"{aid}_approved_devices",
-                    default=format_approved_devices(acfg.get("approved_devices", [])),
-                )
-            ] = str
-        return self.async_show_form(
-            step_id="ble_proxy",
-            data_schema=vol.Schema(fields),
-            description_placeholders={
-                "compatibility": (
-                    "experimental (unverified — dual mode may cause audio stutter; turn off here to restore audio only)"
-                )
-            },
-            errors=errors,
+            except ValueError:
+                if not turning_off:
+                    return self._show_adapter(
+                        step, {"approved_devices": "invalid_address"}, user_input
+                    )
+                approved = self._adapters_cfg.get(aid, {}).get("approved_devices", [])
+            self._adapters_cfg[aid] = {
+                "role": user_input["role"],
+                "scan_mode": user_input["scan_mode"],
+                "connect_enabled": user_input["connect_enabled"],
+                "max_slots": 1,
+                "approved_devices": approved,
+            }
+            if not turning_off and self._index + 1 < len(self._adapters):
+                self._index += 1
+                return self._show_adapter("ble_adapter")
+        return await self._commit(
+            self._bridge_id,
+            {"enabled": self._enabled, "adapters": self._adapters_cfg},
         )
 
-    async def _commit(self, bid, config, adapters):
+    def _show_adapter(self, step, errors=None, entered=None):
+        """Static field names, so that Home Assistant can translate them."""
+        fields = {}
+        if step == "ble_proxy":
+            fields[vol.Required("use_bluetooth_proxy", default=self._enabled)] = bool
+        name = "-"
+        if self._adapters:
+            adapter = self._adapters[self._index]
+            name = adapter.get("name") or adapter["adapter_id"]
+            saved = self._adapters_cfg.get(adapter["adapter_id"], {})
+            values = entered or {
+                **saved,
+                "approved_devices": format_approved_devices(
+                    saved.get("approved_devices", [])
+                ),
+            }
+            modes = list(adapter.get("supported_scan_modes") or ["active"])
+            mode = values.get("scan_mode")
+            fields.update(
+                {
+                    vol.Required(
+                        "role", default=values.get("role", "audio_only")
+                    ): choice(VALID_ROLES, "ble_role"),
+                    vol.Required(
+                        "scan_mode", default=mode if mode in modes else modes[0]
+                    ): choice(modes, "ble_scan_mode"),
+                    vol.Required(
+                        "connect_enabled",
+                        default=bool(values.get("connect_enabled", False)),
+                    ): bool,
+                    # A default would come back after the user clears the field.
+                    vol.Optional(
+                        "approved_devices",
+                        description={
+                            "suggested_value": values.get("approved_devices", "")
+                        },
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                }
+            )
+        return self.async_show_form(
+            step_id=step,
+            data_schema=vol.Schema(fields),
+            description_placeholders={"adapter": name},
+            errors=errors or {},
+            last_step=self._index + 1 >= len(self._adapters),
+        )
+
+    async def _commit(self, bid, config):
         all_opts = dict(self.config_entry.options.get(BLE_OPTION_KEY, {}))
         all_opts[bid] = config
         new_options = {**self.config_entry.options, BLE_OPTION_KEY: all_opts}
@@ -422,9 +441,8 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             try:
                 await ble.push_config(bid, config)
             except BridgeError:
-                return self._render_ble_form(
-                    config, adapters, {"base": "ble_apply_failed"}
-                )
+                self._index = 0
+                return self._show_adapter("ble_proxy", {"base": "ble_apply_failed"})
         result = self.async_create_entry(data=new_options)
         if ble is not None and not config.get("enabled"):
             await ble.async_apply_options(bid, config)

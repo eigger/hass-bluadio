@@ -97,31 +97,31 @@ async def test_options_flow_and_runtime_disable_offline_first(
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     assert flow["type"] == "form"
     assert flow["step_id"] == "ble_proxy"
-    assert "experimental" in flow["description_placeholders"]["compatibility"]
+    assert flow["description_placeholders"]["adapter"]
 
     # Invalid address rejected.
     bad = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             "use_bluetooth_proxy": True,
-            f"{aid}_role": "dual",
-            f"{aid}_scan_mode": "active",
-            f"{aid}_connect_enabled": True,
-            f"{aid}_approved_devices": "not-a-mac",
+            "role": "dual",
+            "scan_mode": "active",
+            "connect_enabled": True,
+            "approved_devices": "not-a-mac",
         },
     )
     assert bad["type"] == "form"
-    assert bad["errors"][f"{aid}_approved_devices"] == "invalid_address"
+    assert bad["errors"]["approved_devices"] == "invalid_address"
 
     # Valid enable succeeds and activates scanner without reloading entry.
     ok = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             "use_bluetooth_proxy": True,
-            f"{aid}_role": "dual",
-            f"{aid}_scan_mode": "active",
-            f"{aid}_connect_enabled": False,
-            f"{aid}_approved_devices": approved,
+            "role": "dual",
+            "scan_mode": "active",
+            "connect_enabled": False,
+            "approved_devices": approved,
         },
     )
     assert ok["type"] == "create_entry"

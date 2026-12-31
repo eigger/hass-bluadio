@@ -20,12 +20,16 @@ import aiohttp
 from .api import BridgeError
 from .ble_client import BluadioBleakClient
 from .ble_compat import (
+    adapter_entries,
     bluetooth_available,
     is_local_controller_conflict,
     register_remote_scanner,
+    remove_adapter_entries,
     source_registered,
 )
 from .ble_scanner import BluadioRemoteScanner
+from .const import DOMAIN
+from .registry import find_device
 
 _LOGGER = logging.getLogger(__name__)
 ADDRESS_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
@@ -116,6 +120,8 @@ class BleProxyManager:
         self._seq_by_bridge: dict[str, tuple[int, int]] = {}
         self._local_conflicts: dict[str, set[str]] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._listed: str | None = None  # Source last listed as an adapter.
+        self._started = False  # All proxies have been synced once.
 
     def add_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(cb)
@@ -149,6 +155,75 @@ class BleProxyManager:
 
     def is_pending_disable(self, bridge_id: str) -> bool:
         return bool(self._pending_disable_map().get(bridge_id))
+
+    def _configured_sources(self) -> set[str]:
+        """Sources the user has enabled, including those offline right now."""
+        return {
+            f"bluadio:{bid}:{aid}"
+            for bid in self.sessions.bridges
+            if (opts := self.bridge_options(bid))["enabled"]
+            and not self.is_pending_disable(bid)
+            for aid, cfg in opts["adapters"].items()
+            if cfg.get("role") in ("ble_only", "dual")
+        }
+
+    def _unplugged(self, source: str) -> bool:
+        """Whether an online proxy lists its adapters without this one.
+
+        An empty list says nothing: BlueZ may just be restarting.
+        """
+        for bid, bridge in self.sessions.bridges.items():
+            if source.startswith(prefix := f"bluadio:{bid}:"):
+                if not self.supports_ble_proxy(bid):
+                    return False
+                adapters = bridge.data["ble_proxy"].get("adapters") or []
+                known = {a.get("adapter_id") for a in adapters}
+                return bool(known) and source.removeprefix(prefix) not in known
+        return False
+
+    def _lists(self, source: str) -> bool:
+        """Whether this source is the one shown on Home Assistant's Bluetooth page.
+
+        Home Assistant keeps one adapter entry per config entry and moves it to
+        whichever source registered last. Stay with one source, so that several
+        adapters do not keep taking the entry from each other. An unplugged adapter
+        gives way to another one, but keeps the entry while there is no other.
+        """
+        configured = self._configured_sources()
+        present = {s for s in configured if not self._unplugged(s)}
+        listed = next(
+            (e.unique_id for e in adapter_entries(self.hass, self.entry.entry_id)),
+            None,
+        )
+        if listed not in present:
+            listed = self._listed
+        return source in configured and (listed == source or listed not in present)
+
+    def _origin(self, bridge_id: str, source: str) -> dict[str, str | None] | None:
+        if not self._lists(source):
+            return None
+        self._listed = source
+        device = find_device(self.sessions, bridge_id)
+        return {
+            "source_domain": DOMAIN,
+            "source_model": "Bluadio",
+            "source_config_entry_id": self.entry.entry_id,
+            "source_device_id": device.id if device else None,
+        }
+
+    def _drop_unused_adapter(self) -> None:
+        """Unlist an adapter the user turned off, not one that is only offline.
+
+        A running adapter takes the entry over instead, which keeps its name and area.
+        So call this only after the scanners were registered.
+        """
+        configured = self._configured_sources()
+        if any(s.source in configured for s in self._scanners.values()):
+            return
+        entries = adapter_entries(self.hass, self.entry.entry_id)
+        if any(e.unique_id not in configured for e in entries):
+            self._listed = None
+            remove_adapter_entries(self.hass, self.entry.entry_id)
 
     def supports_ble_proxy(self, bridge_id: str) -> bool:
         bridge = self.sessions.bridges.get(bridge_id)
@@ -432,8 +507,15 @@ class BleProxyManager:
     async def start(self) -> None:
         for bid in list(self.sessions.bridges):
             await self.sync_bridge(bid)
+        self._started = True
+        self._drop_unused_adapter()
 
     async def sync_bridge(self, bridge_id: str) -> None:
+        await self._sync_bridge(bridge_id)
+        if self._started and not self._closed:
+            self._drop_unused_adapter()
+
+    async def _sync_bridge(self, bridge_id: str) -> None:
         if self._closed:
             return
         bridge = self.sessions.bridges.get(bridge_id)
@@ -560,6 +642,7 @@ class BleProxyManager:
             self._stop_bridge_ws(bridge_id)
             self._disconnect_bridge_clients(bridge_id)
             self._pending_disable_map()[bridge_id] = True
+            self._drop_unused_adapter()
             await self.sessions.save()
             if bridge and bridge.last_update_success:
                 await self._push_disable(bridge_id)
@@ -633,6 +716,11 @@ class BleProxyManager:
             if target is None:
                 self._unregister_adapter_scanners(key)
                 continue
+            if existing.source != self._listed and self._lists(existing.source):
+                # The listed adapter was turned off or unplugged.
+                # Register again to replace it.
+                self._unregister_adapter_scanners(key)
+                continue
             _adapter, effective_connectable, approved_set = target
             prev_approved = self._scanner_approved.get(key, frozenset())
             removed_entries = prev_approved - approved_set
@@ -666,6 +754,7 @@ class BleProxyManager:
                     scanner,
                     connection_slots=None,
                     manager=self._manager_override,
+                    origin=self._origin(bridge_id, source),
                 )
                 self._scanners[key] = scanner
                 self._unregisters[key] = unreg
@@ -703,6 +792,7 @@ class BleProxyManager:
                     scanner,
                     connection_slots=int(adapter.get("slots_total", 1)),
                     manager=self._manager_override,
+                    origin=self._origin(bridge_id, source),
                 )
                 try:
                     unreg_rx = register_remote_scanner(

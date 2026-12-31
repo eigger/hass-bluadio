@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- List the Bluadio adapter on Home Assistant's Bluetooth page when the Bluetooth proxy is on. Home Assistant shows one adapter per integration entry, so with several proxy adapters only one is listed; all of them keep receiving.
+- Save the Bluetooth proxy settings while the proxy is off, let the approved addresses be cleared, and show readable, translated names for every setting.
+- Stop using dictionary access on device information, which stops working in Home Assistant 2027.12.
+
+- Bluetooth 프록시를 켜면 Home Assistant의 Bluetooth 페이지에 Bluadio 어댑터를 표시합니다. Home Assistant는 통합 항목당 어댑터를 하나만 표시하므로 프록시 어댑터가 여러 개면 하나만 보입니다. 수신은 모두 계속됩니다.
+- Bluetooth 프록시가 꺼져 있어도 나머지 설정을 저장하고, 승인 주소를 모두 지울 수 있게 했습니다. 모든 항목을 알아보기 쉬운 한국어 이름으로 표시합니다.
+- Home Assistant 2027.12부터 동작하지 않는 기기 정보의 딕셔너리식 접근을 제거했습니다.
+
 ## 0.9.0 · 2026-12-31
 
 - Add optional Home Assistant Bluetooth proxy support in integration options (off by default). Requires [Bluadio 0.11.0](https://github.com/eigger/bluadio/releases/tag/v0.11.0); older services continue audio playback unchanged.
