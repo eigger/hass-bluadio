@@ -59,6 +59,10 @@ Bluadio 통합 화면에서 **스피커 추가**를 선택합니다. 출력마�
 
 [재생 설정 · 음질 · 자동화 · 문제 해결](GUIDE.ko.md)
 
+## 선택 기능: Bluetooth 프록시 (실험적)
+
+**설정 → 기기 및 서비스 → Bluadio → 구성**에서 프록시별로 **Bluetooth 프록시 사용**을 켤 수 있습니다(신규·기존 설치 모두 기본 **꺼짐**). 어댑터별 역할(`audio_only`, `ble_only`, `dual`, `disabled`), 지원되는 스캔 모드, 원격 Bleak/GATT 연결용 명시적 승인 주소 목록(어댑터당 1슬롯)을 관리합니다. 겸용 모드는 장시간 실측이 끝나지 않은 실험적 기능이며, 옵션을 끄면 재생을 중단하지 않고 원격 스캐너 등록과 서비스 소유 BLE 작업만 정리합니다.
+
 [개발 및 검증](CONTRIBUTING.md) · [보안](SECURITY.md) · [변경 기록](CHANGELOG.md) · [GitHub 후원](https://github.com/sponsors/eigger)
 
 <!-- hass-standards:support:start -->

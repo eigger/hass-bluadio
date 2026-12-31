@@ -164,6 +164,7 @@ async def handle(call):
         if not bridge.last_update_success:
             return {"online": False}
         state = bridge.data
+        ble = getattr(rt, "ble", None)
         return {
             "online": True,
             "service_version": state.get("service_version"),
@@ -179,6 +180,7 @@ async def handle(call):
             "errors": [
                 s["error_code"] for s in state["speakers"] if s.get("error_code")
             ],
+            **({"ble_proxy": ble.diagnostics(ident)} if ble is not None else {}),
         }
     matches = [
         c

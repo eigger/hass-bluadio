@@ -73,6 +73,18 @@ response_variable: scan_result
 
 Back up Home Assistant and stop playback. HACS manages the integration. Restart Home Assistant after installation. Each proxy has a separate update entity and a **Check for updates** button.
 
+## Bluetooth proxy (optional, experimental)
+
+Open **Settings → Devices & services → Bluadio → Configure** to manage optional Home Assistant Bluetooth proxy support per Bluadio proxy.
+
+- **Default off:** Both new and existing installations keep **Use Bluetooth proxy** turned off. Older Bluadio services without `ble_proxy` or Home Assistant instances without the Bluetooth integration continue to run audio playback normally.
+- **Adapter roles & scan modes:** Choose `audio_only` (default), `ble_only`, `dual` (experimental), or `disabled`. Only scan modes reported as supported by the proxy (`active` on standard BlueZ D-Bus) are offered.
+- **Advertisement-only vs connectable:** Without connection permission enabled, the remote scanner registers with `connectable=false` so BTHome, iBeacon, and similar integrations receive advertisements without allowing GATT connections.
+- **Approved GATT connections:** Enable connection permission separately and enter approved addresses explicitly (`AA:BB:CC:DD:EE:FF` or `AA:BB:CC:DD:EE:FF/random`). Matching is never done by device name. Each adapter starts with 1 atomic slot; active connections remain pinned to their chosen proxy and failed writes, pairs, or unpairs are never automatically retried or failed over.
+- **Local controller deduplication:** If Home Assistant already manages the same physical adapter locally, Bluadio skips registering it remotely and reports `local_conflict`.
+- **Disable & recovery:** Turning **Use Bluetooth proxy** off immediately blocks new BLE requests, unregisters remote scanners, and sends disable to the proxy without stopping or restarting audio playback. If the proxy is offline, `pending_disable` is saved locally and applied first on reconnect. The **Bluetooth proxy** diagnostic sensor and `bluadio.diagnose` expose sanitized metrics (`last_advertisement_age_s`, `dropped_advertisements`, `slots_total`, `slots_free`, `active_connections`, `connect_failures`, `last_error`, `recovery_hint`) without raw MAC addresses, advertisement payloads, or tokens.
+- **Unverified combinations:** 60-minute real-hardware coexistence testing has not been completed in this release. Treat `dual` mode as experimental and turn it off if you observe audio stutter or disconnects.
+
 ## Troubleshooting
 
 Run `wpctl status` as the service user on the proxy and check Audio → Sinks. Only active profiles with distinct PipeWire outputs appear. Jacks sharing an output cannot be selected separately, and unplugging an AUX cable may leave the output visible. Reconnect a USB DAC to the same port to restore the existing player if the output identity is unchanged. Restart playback manually. Wired outputs have been tested with simulated devices.

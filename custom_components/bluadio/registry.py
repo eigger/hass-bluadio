@@ -35,6 +35,7 @@ PROXY_MEMBERS = (
     ("sensor", "-address"),
     ("sensor", "-adapter"),
     ("sensor", "-active"),
+    ("sensor", "-ble-proxy"),
 )
 
 
@@ -342,6 +343,10 @@ async def remove_proxy(runtime, bid):
         raise BridgeError.translated("proxy_pinned")
     # From here on nothing may start on this proxy. Its records would be stuck.
     runtime.removing.add(bid)
+    if (ble := getattr(runtime, "ble", None)) is not None:
+        ble._unregister_bridge_scanners(bid)
+        ble._stop_bridge_ws(bid)
+        ble._disconnect_bridge_clients(bid)
     try:
         await detach(runtime, bid)
     except BridgeError as err:

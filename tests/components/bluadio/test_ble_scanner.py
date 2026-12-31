@@ -1,0 +1,292 @@
+"""Tests for HA remote BLE scanner, capability negotiation, and advertisement flow."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+from copy import deepcopy
+from pathlib import Path
+
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from habluetooth import BluetoothManager, BluetoothScanningMode
+from homeassistant.config_entries import ConfigEntryState
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.bluadio.api import Client
+from custom_components.bluadio.ble_compat import is_local_controller_conflict
+from custom_components.bluadio.ble_manager import BleProxyManager
+
+V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
+
+
+async def _empty_events(self):
+    return
+    yield
+
+
+def _ble_state(bridge_id: str, *, connectable: bool = False, enabled: bool = True):
+    state = deepcopy(V1["http"]["GET /v1/state"]["response"])
+    state["bridge_id"] = bridge_id
+    state["capabilities"] = ["self_update", "ble_proxy"]
+    ble = deepcopy(V1["ble_proxy"]["state"])
+    ble["enabled"] = enabled
+    ble["adapters"][0].update(
+        {
+            "adapter_id": "bt-" + hashlib.sha256(b"AA:BB:CC:DD:EE:01").hexdigest()[:24],
+            "ble_enabled": enabled,
+            "scan_mode": "active" if enabled else "none",
+            "connect_enabled": connectable,
+            "connectable": connectable,
+        }
+    )
+    state["ble_proxy"] = ble
+    return state
+
+
+async def test_default_off_and_older_service_audio_unaffected(
+    hass, contract, monkeypatch
+):
+    """Existing/new installs default BLE off, and older proxies still load audio."""
+    bid = contract["http"]["GET /v1/state"]["response"]["bridge_id"]
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "test",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+    )
+    ble_ws_called = []
+
+    async def ble_events(self):
+        ble_ws_called.append(True)
+        return
+        yield
+
+    monkeypatch.setattr(Client, "ble_events", ble_events)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert not ble_ws_called
+    diag = entry.runtime_data.ble.diagnostics(bid)
+    assert diag["status"] == "off"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_local_controller_conflict_prevents_duplicate_registration():
+    mac = "AA:BB:CC:DD:EE:01"
+    adapter_id = "bt-" + hashlib.sha256(mac.encode()).hexdigest()[:24]
+
+    class FakeLocalScanner:
+        source = mac
+        adapter = mac
+
+    class FakeManager:
+        def __init__(self):
+            self._sources = {mac: FakeLocalScanner()}
+
+    assert is_local_controller_conflict(None, adapter_id, manager=FakeManager()) is True
+    other_id = "bt-" + hashlib.sha256(b"AA:BB:CC:DD:EE:99").hexdigest()[:24]
+    assert is_local_controller_conflict(None, other_id, manager=FakeManager()) is False
+
+
+async def test_bthome_and_ibeacon_flow_to_ha_manager_and_unload(hass, monkeypatch):
+    """Ad-only scanner registers connectable=False and forwards BTHome + iBeacon ads."""
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    state = _ble_state(bid, connectable=False, enabled=True)
+    aid = state["ble_proxy"]["adapters"][0]["adapter_id"]
+
+    async def request(self, method, path, *args, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "test",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": False,
+                            "max_slots": 1,
+                            "approved_devices": [],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # Set up a real habluetooth BluetoothManager without touching host HCI.
+    import habluetooth
+
+    class RecordingManager(BluetoothManager):
+        def _discover_service_info(self, service_info):
+            received.append(
+                (service_info.device, service_info.advertisement, service_info.source)
+            )
+
+    bt_mgr = RecordingManager()
+    bt_mgr._loop = hass.loop
+    prev_mgr = getattr(habluetooth, "_manager", None)
+    habluetooth.set_manager(bt_mgr)
+    received: list[tuple[BLEDevice, AdvertisementData, str]] = []
+
+    def on_adv(device, advertisement):
+        bleak_received.append((device, advertisement))
+
+    bleak_received: list[tuple[BLEDevice, AdvertisementData]] = []
+    unsub_cb = bt_mgr.async_register_bleak_callback(on_adv, {})
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
+    await rt.ble.sync_bridge(bid)
+    try:
+        source = f"bluadio:{bid}:{aid}"
+        assert source in bt_mgr._sources
+        scanner = bt_mgr._sources[source]
+        assert scanner.connectable is False
+        assert scanner.current_mode == BluetoothScanningMode.ACTIVE
+
+        # BTHome v2 advertisement.
+        rt.ble.handle_event(
+            bid,
+            {
+                "source": source,
+                "generation": 1,
+                "seq": 1,
+                "type": "ble.advertisement",
+                "data": {
+                    "adapter_id": aid,
+                    "observed_age_ms": 250,
+                    "address": "11:22:33:44:55:66",
+                    "address_type": "public",
+                    "rssi": -58,
+                    "name": "BTHome Temp",
+                    "tx_power": 0,
+                    "service_uuids": ["0000fcd2-0000-1000-8000-00805f9b34fb"],
+                    "service_data": {
+                        "0000fcd2-0000-1000-8000-00805f9b34fb": "4000010264"
+                    },
+                    "manufacturer_data": {},
+                    "raw": None,
+                    "connectable": False,
+                },
+            },
+        )
+        # iBeacon advertisement.
+        ibeacon_hex = "0215" + "11" * 16 + "00010002c5"
+        rt.ble.handle_event(
+            bid,
+            {
+                "source": source,
+                "generation": 1,
+                "seq": 2,
+                "type": "ble.advertisement",
+                "data": {
+                    "adapter_id": aid,
+                    "observed_age_ms": 100,
+                    "address": "22:33:44:55:66:77",
+                    "address_type": "public",
+                    "rssi": -62,
+                    "name": None,
+                    "tx_power": None,
+                    "service_uuids": [],
+                    "service_data": {},
+                    "manufacturer_data": {"76": ibeacon_hex},
+                    "raw": None,
+                    "connectable": False,
+                },
+            },
+        )
+
+        # Verify advertisements reached HA Bluetooth consumer & excluded from connectable list.
+        assert bt_mgr.async_scanner_count(connectable=False) >= 1
+        assert len(bt_mgr.async_discovered_devices(connectable=False)) == 2
+        assert len(bt_mgr.async_discovered_devices(connectable=True)) == 0
+        bthome = next(r for r in received if r[0].address == "11:22:33:44:55:66")
+        assert bthome[1].service_data[
+            "0000fcd2-0000-1000-8000-00805f9b34fb"
+        ] == bytes.fromhex("4000010264")
+        assert bthome[0].details["source"] == source
+        ibeacon = next(r for r in received if r[0].address == "22:33:44:55:66:77")
+        assert ibeacon[1].manufacturer_data[0x004C] == bytes.fromhex(ibeacon_hex)
+        assert scanner.last_advertisement_monotonic <= time.monotonic()
+
+        # Flood 500 ads while an async audio request runs concurrently.
+        done = asyncio.Event()
+
+        async def audio_op():
+            await asyncio.sleep(0)
+            done.set()
+
+        task = asyncio.create_task(audio_op())
+        for i in range(500):
+            rt.ble.handle_event(
+                bid,
+                {
+                    "source": source,
+                    "generation": 1,
+                    "seq": 3 + i,
+                    "type": "ble.advertisement",
+                    "data": {
+                        "adapter_id": aid,
+                        "observed_age_ms": 0,
+                        "address": "33:44:55:66:77:88",
+                        "address_type": "public",
+                        "rssi": -70,
+                        "name": "Flood",
+                        "service_uuids": [],
+                        "service_data": {},
+                        "manufacturer_data": {"76": f"{i:04x}"},
+                        "raw": None,
+                        "connectable": False,
+                    },
+                },
+            )
+        await asyncio.wait_for(task, 2)
+        assert done.is_set()
+    finally:
+        unsub_cb()
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        habluetooth.set_manager(prev_mgr)
+
+    # Zero duplicate or leaked scanners after unload.
+    assert source not in bt_mgr._sources

@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from . import picker, services
 from .api import BridgeError, Client
+from .ble_manager import BleProxyManager
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
 from .registry import (
@@ -54,8 +55,10 @@ async def async_setup_entry(hass, entry):
     }
     await asyncio.gather(*(bridge.async_refresh() for bridge in bridges.values()))
     entry.runtime_data = Sessions(hass, entry, bridges)
+    entry.runtime_data.ble = BleProxyManager(entry.runtime_data)
     setup_proxies(entry.runtime_data)
     await entry.runtime_data.load()
+    await entry.runtime_data.ble.start()
     # Remove the single speaker prompt left by older versions.
     persistent_notification.async_dismiss(hass, DOMAIN)
     # Move registry records before loading the platforms.
@@ -66,9 +69,15 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.refresh_selects()
     schedule_sync(entry.runtime_data)
     for bridge in bridges.values():
-        entry.async_on_unload(
-            bridge.async_add_listener(lambda: schedule_sync(entry.runtime_data))
-        )
+
+        def _on_bridge(bid=bridge.bridge_id):
+            schedule_sync(entry.runtime_data)
+            if ble := getattr(entry.runtime_data, "ble", None):
+                entry.async_create_background_task(
+                    hass, ble.sync_bridge(bid), "Bluadio BLE sync"
+                )
+
+        entry.async_on_unload(bridge.async_add_listener(_on_bridge))
         entry.async_create_background_task(hass, bridge.watch(), "Bluadio events")
     return True
 
@@ -96,6 +105,9 @@ async def updated(hass, entry):
                 for add in rt.adders[SPEAKER]:
                     add(sid)
         rt.refresh_selects()
+        if (ble := getattr(rt, "ble", None)) is not None:
+            for bid in rt.bridges:
+                await ble.sync_bridge(bid)
 
 
 async def async_remove_config_entry_device(hass, entry, device):

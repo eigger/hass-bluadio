@@ -73,6 +73,18 @@ response_variable: scan_result
 
 Home Assistant를 백업하고 재생을 정지합니다. 통합은 HACS에서 관리하며 설치 후 Home Assistant를 다시 시작합니다. 서비스는 각 프록시의 업데이트 엔티티에서 관리합니다. **업데이트 확인**으로 새 버전을 조회합니다.
 
+## Bluetooth 프록시 (선택 기능, 실험적)
+
+**설정 → 기기 및 서비스 → Bluadio → 구성**에서 프록시별로 Home Assistant Bluetooth 프록시 기능을 설정합니다.
+
+- **기본 꺼짐:** 신규·기존 설치 모두 **Bluetooth 프록시 사용**이 꺼져 있습니다. `ble_proxy` 미지원 구버전 서비스나 Home Assistant Bluetooth 미설정 환경에서도 오디오 재생은 정상 동작합니다.
+- **어댑터 역할·스캔 모드:** `audio_only`(기본), `ble_only`, `dual`(실험적), `disabled` 중 선택합니다. 프록시가 실제 지원한다고 보고한 스캔 모드(표준 BlueZ D-Bus는 `active`)만 표시됩니다.
+- **광고 전용과 연결 허용:** 연결 허용을 끄면 원격 스캐너는 `connectable=false`로 등록되어 BTHome·iBeacon 등 기존 통합이 광고를 받되 GATT 연결은 열리지 않습니다.
+- **승인된 GATT 연결:** 연결 허용을 별도로 켜고 승인 주소를 직접 입력합니다(`AA:BB:CC:DD:EE:FF` 또는 `AA:BB:CC:DD:EE:FF/random`). 기기 이름만으로 승인하지 않습니다. 어댑터당 기본 슬롯은 원자적 1개이며, 활성 연결은 출처에 고정되고 결과가 불확실한 쓰기·페어링·해제는 자동 반복하거나 다른 프록시로 넘기지 않습니다.
+- **로컬 컨트롤러 중복 방지:** Home Assistant가 이미 로컬에서 관리하는 물리 컨트롤러는 원격으로 중복 등록하지 않고 `local_conflict`로 알립니다.
+- **비활성화와 복구:** 옵션을 끄면 즉시 신규 BLE 요청을 차단하고 원격 스캐너를 해제하며 프록시에 꺼짐을 전달합니다. 이때 오디오 재생은 중단하거나 재시작하지 않습니다. 프록시가 오프라인이면 `pending_disable`을 저장하고 재접속 시 꺼짐을 먼저 적용합니다. **Bluetooth 프록시** 진단 센서와 `bluadio.diagnose`는 주소 원문·광고 페이로드·토큰을 제외하고 `last_advertisement_age_s`, `dropped_advertisements`, `slots_total`, `slots_free`, `active_connections`, `connect_failures`, `last_error`, `recovery_hint`만 표시합니다.
+- **미검증 조합 안내:** 60분 실기기 병행 시험은 아직 완료하지 않았습니다. `dual` 모드는 실험적 기능으로 취급하며 오디오 끊김이나 연결 불안정이 생기면 옵션을 끄세요.
+
 ## 문제 해결
 
 프록시에서 서비스 사용자로 `wpctl status`를 실행해 Audio → Sinks에 원하는 출력이 있는지 확인하세요. PipeWire가 별도 출력으로 제공하는 활성 프로필만 표시됩니다. 같은 출력의 여러 잭은 구분하지 못하며 AUX 케이블을 빼도 출력이 남을 수 있습니다. USB DAC는 같은 포트에 다시 꽂으면 출력 식별자가 유지되는 한 기존 플레이어가 복구됩니다. 재생은 직접 다시 시작하세요. 유선 출력은 모의 환경에서 검증했습니다.

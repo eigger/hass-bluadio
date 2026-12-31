@@ -93,3 +93,44 @@ async def test_events_handshake_timeout(monkeypatch):
         async for _ in client.events():
             pass
     cm.__aexit__.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("endpoint", "case"), V1["ble_proxy"]["http"].items())
+async def test_ble_proxy_transport(endpoint, case):
+    session = MagicMock()
+    client = Client(session, "https://bridge", "ab" * 32, "test")
+    method, path = endpoint.replace("/v1/", "").split()
+    if case["status"] == 101:
+        ws = session.ws_connect.return_value.__aenter__.return_value
+        ws.__aiter__.return_value = [
+            aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(e), "")
+            for e in V1["ble_proxy"]["events"]
+        ]
+        assert [e async for e in client.ble_events()] == V1["ble_proxy"]["events"]
+        call = session.ws_connect.call_args
+    else:
+        response = session.request.return_value.__aenter__.return_value
+        response.status = case["status"]
+        response.json = AsyncMock(return_value=case["response"])
+        result = await client.request(
+            method, path, case["body"], params=case.get("query")
+        )
+        assert result == case["response"]
+        call = session.request.call_args
+        assert call.args == (method, "https://bridge/v1/" + path)
+        assert not call.kwargs["allow_redirects"]
+    assert call.kwargs["ssl"].fingerprint == bytes.fromhex("ab" * 32)
+
+
+@pytest.mark.parametrize("case", V1["ble_proxy"]["errors"])
+async def test_ble_proxy_errors(case):
+    session = MagicMock()
+    response = session.request.return_value.__aenter__.return_value
+    response.status = case["status"]
+    response.json = AsyncMock(return_value=case["response"])
+    with pytest.raises(BridgeError) as err:
+        await Client(session, "https://bridge", "ab" * 32).request(
+            "POST", "ble/connections"
+        )
+    assert err.value.code == case["response"]["error_code"]
+    session.request.assert_called_once()
