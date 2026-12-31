@@ -27,7 +27,10 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     from bluadio.api import Control
+    from bluadio.bluez import AVRCP_UUIDS
     from bluadio.runtime import Database, Runtime
+
+    from custom_components.bluadio.avrcp import AvrcpManager
 
     context, fingerprint = module._make_ssl(tmp_path)
     db = Database(tmp_path / "service.sqlite")
@@ -36,7 +39,7 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
         "paired": False,
         "connected": False,
         "name": "BT Sensor",
-        "uuids": [module.BATTERY_SERVICE],
+        "uuids": [module.BATTERY_SERVICE, next(iter(AVRCP_UUIDS))],
         "battery_percentage": 0,
         "battery_source": "bluez_battery1",
         "battery_available": True,
@@ -57,7 +60,10 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
             )
             state = await client.state(enrollment["bridge_id"])
             bridge = SimpleNamespace(
-                last_update_success=True, data=state, client=client
+                last_update_success=True,
+                data=state,
+                client=client,
+                bridge_id=enrollment["bridge_id"],
             )
             sessions = SimpleNamespace(
                 bridges={enrollment["bridge_id"]: bridge},
@@ -140,6 +146,60 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
                 )
             assert sum(call[0] == "connect_device" for call in radio.calls) == connects
             await events.aclose()
+            current = await client.request("GET", "devices/" + record["device_id"])
+            assert "avrcp" in current["capabilities"]
+            await manager.configure(
+                key, current["config_revision"], True, False, "event"
+            )
+            avrcp = AvrcpManager(sessions)
+            sessions.device_streams = {
+                enrollment["bridge_id"]: DeviceStream(bridge, Mock(), avrcp.handle)
+            }
+            sessions.players = {}
+            sessions.owners = {}
+            observed = Mock()
+            avrcp.listeners[key] = observed
+            events = client.device_events()
+            assert await sessions.device_streams[enrollment["bridge_id"]].process(
+                await asyncio.wait_for(anext(events), 2)
+            )
+            current = await client.request("GET", "devices/" + record["device_id"])
+            epoch = current["connection_epoch"]
+            assert (
+                service.devices.observe_avrcp_command(
+                    record["device_id"],
+                    command="pause",
+                    connection_epoch=epoch,
+                    verified_source=False,
+                    multiple_candidates=True,
+                )
+                is None
+            )
+            assert (
+                service.devices.observe_avrcp_command(
+                    record["device_id"],
+                    command="pause",
+                    connection_epoch=epoch,
+                    verified_source=True,
+                )
+                is not None
+            )
+            for _ in range(4):
+                event = await asyncio.wait_for(anext(events), 2)
+                assert await sessions.device_streams[enrollment["bridge_id"]].process(
+                    event
+                )
+                if event["type"] == "avrcp.command":
+                    break
+            observed.assert_called_once_with("pause")
+            await events.aclose()
+            current = await client.request("GET", "devices/" + record["device_id"])
+            await manager.configure(key, current["config_revision"], True, False, "off")
+            for _ in range(30):
+                if any(call[0] == "unregister_avrcp_player" for call in radio.calls):
+                    break
+                await asyncio.sleep(0.05)
+            assert any(call[0] == "unregister_avrcp_player" for call in radio.calls)
             await manager.action(key, "disconnect")
             service.devices.external_bond_users = lambda *_: {"shared_output"}
             with pytest.raises(BridgeError) as rejected:

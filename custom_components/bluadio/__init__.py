@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from . import picker, services
 from .api import BridgeError, Client
+from .avrcp import AvrcpManager
 from .ble_compat import remove_adapter_entries
 from .ble_manager import BleProxyManager
 from .const import DOMAIN, PLATFORMS
@@ -67,8 +68,11 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.device_reset_callbacks = []
     entry.runtime_data.device_registrations = DeviceRegistrations(entry.runtime_data)
     entry.runtime_data.device_stream_tasks = {}
+    entry.runtime_data.avrcp = AvrcpManager(entry.runtime_data)
     entry.runtime_data.device_streams = {
-        bid: DeviceStream(bridge, entry.runtime_data.device_changed)
+        bid: DeviceStream(
+            bridge, entry.runtime_data.device_changed, entry.runtime_data.avrcp.handle
+        )
         for bid, bridge in bridges.items()
     }
     await entry.runtime_data.ble.start()

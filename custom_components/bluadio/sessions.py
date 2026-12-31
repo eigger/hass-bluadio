@@ -68,6 +68,7 @@ class Sessions:
         self.writer = asyncio.Lock()
         self.renewals = {}
         self.playlists = {}  # Runtime only. Never persist media URLs.
+        self.players = {}
         self.adders = {SPEAKER: [], PROXY: []}  # Sensor platforms, by device kind.
         self.uncertain = set()
         self.syncing = set()
@@ -141,6 +142,7 @@ class Sessions:
                 for platform, suffix in (
                     ("binary_sensor", "-device-connection"),
                     ("sensor", "-battery"),
+                    ("event", "-avrcp"),
                     ("button", "-device-connect"),
                     ("button", "-device-disconnect"),
                 ):

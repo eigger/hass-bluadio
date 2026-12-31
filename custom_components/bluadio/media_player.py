@@ -101,11 +101,17 @@ class Player(MediaPlayerEntity):
         return self.sessions.entry.data["speakers"].get(self.unique_id, {})
 
     async def async_added_to_hass(self):
+        self.sessions.players[self.unique_id] = self
+        self.async_on_remove(lambda: self._unregister_player())
         if self.playlist.items and self.key in self.sessions.owners:
             self._metadata(self.playlist.items[self.playlist.index])
             self._update_progress()
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self._refresh_state))
+
+    def _unregister_player(self):
+        if self.sessions.players.get(self.unique_id) is self:
+            self.sessions.players.pop(self.unique_id, None)
 
     def _refresh_state(self):
         self._update_progress()
@@ -517,12 +523,16 @@ class Player(MediaPlayerEntity):
         ):
             await self.sessions.reconcile(self.key)
 
-    async def _advance(self, step, completed=None):
+    async def _advance(self, step, completed=None, guard=None):
         async with self.sessions.locks[self.key]:
             if not self.playlist.items:
                 return
+            if guard is not None and not guard():
+                return
             if not completed:
                 await self._reconcile_ended()
+            if guard is not None and not guard():
+                return
             if completed:
                 speaker = self._reported()
                 if (
@@ -671,6 +681,41 @@ class Player(MediaPlayerEntity):
             self.async_write_ha_state()
         # A slow decoder must not prevent Stop or a replacement track.
         await sessions.seek_result(client, lease, request_id)
+
+    async def avrcp_command(self, command, guard):
+        """Execute at most one verified button action under the playback lock."""
+        if command in ("next", "previous"):
+            await self._advance(1 if command == "next" else -1, guard=guard)
+            return
+        async with self.sessions.locks[self.key]:
+            if not guard():
+                return
+            report = self._reported()
+            state = report.get("playback") if report else None
+            if state not in ("playing", "paused"):
+                return
+            if command == "stop":
+                self.playlist.intent += 1
+                self.playlist.receipt = None
+                self.playlist.next_items = 0
+                self.playlist.items.clear()
+                self._metadata(None)
+                self._held = self.state
+                try:
+                    await self.sessions.release(self.key, wait=True)
+                finally:
+                    self._held = None
+                    self._update_progress()
+                    self.async_write_ha_state()
+                return
+            if command == "play_pause":
+                command = "pause" if state == "playing" else "play"
+            if (command, state) not in (("play", "paused"), ("pause", "playing")):
+                return
+            await self.sessions.command(
+                self.key, "resume" if command == "play" else "pause", {}
+            )
+            self.async_write_ha_state()
 
     async def async_media_stop(self):
         self.playlist.intent += 1

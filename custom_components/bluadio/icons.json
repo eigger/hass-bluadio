@@ -93,6 +93,11 @@
           "off": "mdi:bluetooth-off"
         }
       }
+    },
+    "event": {
+      "media_buttons": {
+        "default": "mdi:gesture-tap-button"
+      }
     }
   }
 }

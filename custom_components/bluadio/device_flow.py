@@ -369,6 +369,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                         "battery", "battery" in device.get("enabled_features", [])
                     ),
                     user_input["reconnect"],
+                    user_input.get("avrcp_mode"),
                 )
             except BridgeError:
                 return self.async_abort(reason="settings_unknown")
@@ -384,6 +385,29 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     "battery", default="battery" in device.get("enabled_features", [])
                 )
             ] = bool
+        if "avrcp" in device.get(
+            "capabilities", []
+        ) and "avrcp" in stream.bridge.data.get("capabilities", []):
+            fields[
+                vol.Required(
+                    "avrcp_mode",
+                    default=self.runtime.data.get("avrcp_modes", {}).get(
+                        self.settings_key, "off"
+                    ),
+                )
+            ] = vol.In(
+                {
+                    "off": "사용 안 함",
+                    "event": "이벤트만",
+                    "control": "재생 제어와 이벤트",
+                }
+                if self.hass.config.language == "ko"
+                else {
+                    "off": "Off",
+                    "event": "Events only",
+                    "control": "Playback control and events",
+                }
+            )
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
 
     async def async_step_offline_settings(self, user_input=None):
@@ -396,6 +420,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     {
                         vol.Optional("battery", default=False): bool,
                         vol.Optional("reconnect", default=False): bool,
+                        vol.Optional("avrcp", default=False): bool,
                     }
                 ),
             )
@@ -404,6 +429,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 self.settings_key,
                 user_input.get("battery", False),
                 user_input.get("reconnect", False),
+                user_input.get("avrcp", False),
             )
         except BridgeError:
             return self.async_abort(reason="settings_unknown")

@@ -147,7 +147,9 @@ class DeviceBattery(SensorEntity):
         if (
             not record
             or self.key in self.sessions.data.get("device_removals", {})
-            or self.key in self.sessions.data.get("device_disable", {})
+            or self.sessions.data.get("device_disable", {})
+            .get(self.key, {})
+            .get("battery", False)
         ):
             return None
         stream = self.sessions.device_streams.get(record["bridge_id"])

@@ -1,0 +1,99 @@
+"""Device media-button events, delivered only after source verification."""
+
+from homeassistant.components.event import EventDeviceClass, EventEntity
+
+from .avrcp import COMMANDS
+from .binary_sensor import DeviceConnection
+from .const import DOMAIN
+from .registry import device_subentry
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    sessions = entry.runtime_data
+    added = set()
+
+    def discover():
+        for key, record in sessions.data.get("bluetooth_devices", {}).items():
+            stream = sessions.device_streams.get(record["bridge_id"])
+            device = (
+                stream.devices.get(record["device_id"])
+                if stream and stream.available and stream.supported()
+                else None
+            )
+            if (
+                key not in added
+                and isinstance(device, dict)
+                and "avrcp" in stream.bridge.data.get("capabilities", [])
+                and isinstance(device.get("capabilities"), list)
+                and "avrcp" in device["capabilities"]
+                and isinstance(device.get("enabled_features"), list)
+                and "avrcp" in device["enabled_features"]
+                and sessions.data.get("avrcp_modes", {}).get(key)
+                in ("event", "control")
+            ):
+                added.add(key)
+                async_add_entities(
+                    [MediaButtons(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
+
+    def reset():
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        added.intersection_update(
+            key
+            for key in added
+            if registry.async_get_entity_id("event", DOMAIN, key + "-avrcp")
+        )
+
+    sessions.device_callbacks.append(discover)
+    sessions.device_reset_callbacks.append(reset)
+    entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover))
+    entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset))
+    discover()
+
+
+class MediaButtons(EventEntity):
+    """One event entity per approved device, with no input replay."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "media_buttons"
+    _attr_device_class = EventDeviceClass.BUTTON
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self._attr_event_types = list(COMMANDS)
+        self.key = key
+        self._attr_unique_id = key + "-avrcp"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def available(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        if not record or self.sessions.data.get("avrcp_modes", {}).get(
+            self.key
+        ) not in ("event", "control"):
+            return False
+        stream = self.sessions.device_streams.get(record["bridge_id"])
+        return bool(
+            stream
+            and stream.available
+            and stream.supported()
+            and record["device_id"] in stream.devices
+        )
+
+    def emit(self, command):
+        self._trigger_event(command)
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self):
+        self.sessions.avrcp.listeners[self.key] = self.emit
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(self._remove_listener)
+
+    def _remove_listener(self):
+        if self.sessions.avrcp.listeners.get(self.key) == self.emit:
+            self.sessions.avrcp.listeners.pop(self.key, None)
+        self.sessions.device_callbacks.remove(self.async_write_ha_state)

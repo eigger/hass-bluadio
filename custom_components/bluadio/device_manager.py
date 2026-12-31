@@ -26,9 +26,10 @@ def display_device_name(device):
 class DeviceStream:
     """Track state only; input events are never replayed or turned into commands."""
 
-    def __init__(self, bridge, changed):
+    def __init__(self, bridge, changed, input_handler=None):
         self.bridge = bridge
         self.changed = changed
+        self.input_handler = input_handler
         self.devices = {}
         self.available = False
         self.stream_id = None
@@ -85,6 +86,25 @@ class DeviceStream:
         if seq != self.sequence + 1:
             return False
         self.sequence = seq
+        if event.get("type") == "device.capabilities_changed":
+            current = self.devices.get(event.get("device_id"))
+            data = event.get("data")
+            if (
+                not isinstance(data, dict)
+                or not current
+                or data.get("device_id") != event.get("device_id")
+                or data.get("device_key") != current.get("device_key")
+                or data.get("adapter_id") != current.get("adapter_id")
+                or data.get("connection_epoch") != current.get("connection_epoch")
+            ):
+                return False
+            self.devices[event["device_id"]] = data
+            self.changed()
+            return True
+        if event.get("type") == "avrcp.command":
+            if self.input_handler is not None:
+                await self.input_handler(self.bridge.bridge_id, event)
+            return True
         if event.get("type") == "battery.changed":
             data = event.get("data")
             device = self.devices.get(event.get("device_id"))
@@ -110,7 +130,6 @@ class DeviceStream:
         return event.get("type") not in (
             "device.connected",
             "device.disconnected",
-            "device.capabilities_changed",
         )
 
     async def watch(self):
@@ -409,11 +428,15 @@ class DeviceRegistrations:
                     return False
             del records[key]
             del queued[key]
+            modes = self.sessions.data.get("avrcp_modes", {})
+            previous_mode = modes.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
                 records[key] = record
                 queued[key] = operation
+                if previous_mode is not None:
+                    modes[key] = previous_mode
                 raise
             self.sessions.device_changed()
             return True
@@ -560,7 +583,9 @@ class DeviceRegistrations:
                 pending[request_id] = operation
                 raise
 
-    async def configure(self, key, expected_revision, battery, reconnect):
+    async def configure(
+        self, key, expected_revision, battery, reconnect, avrcp_mode=None
+    ):
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
 
@@ -607,6 +632,8 @@ class DeviceRegistrations:
                 raise BridgeError("Device settings changed. Open settings again.")
             enabled = current.get("enabled_features")
             caps = current.get("capabilities")
+            if avrcp_mode is not None and avrcp_mode not in ("off", "event", "control"):
+                raise BridgeError("Choose a supported media button mode.")
             if (
                 not isinstance(enabled, list)
                 or not isinstance(caps, list)
@@ -615,9 +642,33 @@ class DeviceRegistrations:
                 raise BridgeError(
                     "Device features are unavailable. Refresh proxy state."
                 )
+            if avrcp_mode not in (None, "off") and (
+                "avrcp" not in caps
+                or "avrcp" not in bridge.data.get("capabilities", [])
+                or current.get("media_input_source") != "avrcp"
+            ):
+                raise BridgeError(
+                    "Media buttons are unavailable. Check the proxy and input source."
+                )
             features = [feature for feature in enabled if feature != "battery"]
             if battery:
                 features.append("battery")
+            if avrcp_mode is not None:
+                features = [feature for feature in features if feature != "avrcp"]
+                if avrcp_mode != "off":
+                    features.append("avrcp")
+                # Suppress both event delivery and control during any mode change.
+                modes = self.sessions.data.setdefault("avrcp_modes", {})
+                previous_mode = modes.get(key)
+                modes[key] = "off"
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    if previous_mode is None:
+                        modes.pop(key, None)
+                    else:
+                        modes[key] = previous_mode
+                    raise
             request_id = str(uuid4())
             operation = {"request_id": request_id, "action": "config"}
             body = {
@@ -649,15 +700,20 @@ class DeviceRegistrations:
             ):
                 raise BridgeError("Settings outcome unknown. Check proxy state.")
             del pending[key]
+            if avrcp_mode is not None:
+                self.sessions.data.setdefault("avrcp_modes", {})[key] = avrcp_mode
             try:
                 await self.sessions.save()
             except BaseException:
                 pending[key] = operation
+                if avrcp_mode is not None:
+                    self.sessions.data["avrcp_modes"][key] = "off"
                 raise
+            self.sessions.device_changed()
 
-    async def queue_disable(self, key, battery, reconnect):
+    async def queue_disable(self, key, battery, reconnect, avrcp=False):
         """Save only explicit disable requests while a proxy is offline."""
-        if not battery and not reconnect:
+        if not battery and not reconnect and not avrcp:
             raise BridgeError("Choose a feature to disable.")
         async with self.lock:
             if getattr(self.sessions, "closed", False):
@@ -671,11 +727,21 @@ class DeviceRegistrations:
             queue[key] = {
                 "battery": battery,
                 "reconnect": reconnect,
+                "avrcp": avrcp,
                 "submitted": False,
             }
+            modes = self.sessions.data.setdefault("avrcp_modes", {})
+            previous_mode = modes.get(key)
+            if avrcp:
+                modes[key] = "off"
             try:
                 await self.sessions.save()
             except BaseException:
+                if avrcp:
+                    if previous_mode is None:
+                        modes.pop(key, None)
+                    else:
+                        modes[key] = previous_mode
                 if previous is None:
                     del queue[key]
                 else:
@@ -721,6 +787,8 @@ class DeviceRegistrations:
                 features = current["enabled_features"]
                 if operation["battery"]:
                     features = [f for f in features if f != "battery"]
+                if operation.get("avrcp"):
+                    features = [f for f in features if f != "avrcp"]
                 reconnect = (
                     "off" if operation["reconnect"] else current.get("reconnect_policy")
                 )
