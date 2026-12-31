@@ -707,5 +707,450 @@
       "command": "stop",
       "args": {}
     }
+  },
+  "ble_proxy": {
+    "version": 1,
+    "capability": "ble_proxy",
+    "state": {
+      "version": 1,
+      "enabled": false,
+      "disconnect_grace_s": 15,
+      "generation": 1,
+      "adapters": [
+        {
+          "adapter_id": "adapter-demo",
+          "name": "Demo adapter",
+          "transport": "unknown",
+          "available": true,
+          "le_supported": true,
+          "role": "audio_only",
+          "ble_enabled": false,
+          "scan_mode": "none",
+          "supported_scan_modes": [
+            "active"
+          ],
+          "connect_enabled": false,
+          "connectable": false,
+          "slots_total": 1,
+          "slots_free": 1,
+          "active_connections": 0,
+          "approved_count": 0,
+          "gatt_operations": [
+            "discover",
+            "read",
+            "write",
+            "write_without_response",
+            "notify",
+            "indicate",
+            "pair",
+            "unpair",
+            "clear_cache"
+          ],
+          "compatibility": "experimental",
+          "compatibility_note": "unverified",
+          "error_code": null,
+          "dropped_advertisements": 0,
+          "last_advertisement_age_s": null
+        }
+      ]
+    },
+    "http": {
+      "GET /v1/ble/config": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "version": 1,
+          "enabled": false,
+          "adapters": {
+            "adapter-demo": {
+              "role": "audio_only",
+              "scan_mode": "active",
+              "connect_enabled": false,
+              "max_slots": 1,
+              "approved_count": 0,
+              "approved_suffixes": []
+            }
+          }
+        }
+      },
+      "PUT /v1/ble/config": {
+        "body": {
+          "enabled": true,
+          "adapters": {
+            "adapter-demo": {
+              "role": "dual",
+              "scan_mode": "active",
+              "connect_enabled": true,
+              "max_slots": 1,
+              "approved_devices": [
+                {
+                  "address": "11:22:33:44:55:66",
+                  "address_type": "public"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200,
+        "response": {
+          "version": 1,
+          "enabled": true,
+          "adapters": {
+            "adapter-demo": {
+              "role": "dual",
+              "scan_mode": "active",
+              "connect_enabled": true,
+              "max_slots": 1,
+              "approved_count": 1,
+              "approved_suffixes": [
+                "55:66"
+              ]
+            }
+          }
+        }
+      },
+      "GET /v1/ble/events": {
+        "body": null,
+        "status": 101,
+        "response": null
+      },
+      "GET /v1/ble/connections": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "generation": 1,
+          "connections": [
+            {
+              "connection_handle": "00000000-0000-4000-8000-000000000010",
+              "session_generation": 1,
+              "adapter_id": "adapter-demo",
+              "address_suffix": "55:66",
+              "connected": true,
+              "mtu": 23,
+              "paired": false,
+              "services_resolved": true,
+              "services_changed": false
+            }
+          ]
+        }
+      },
+      "POST /v1/ble/connections": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "adapter_id": "adapter-demo",
+          "address": "11:22:33:44:55:66",
+          "address_type": "public",
+          "timeout_s": 10,
+          "pair": false
+        },
+        "status": 201,
+        "response": {
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "session_generation": 1,
+          "adapter_id": "adapter-demo",
+          "mtu": 23,
+          "paired": false,
+          "services_resolved": true
+        }
+      },
+      "DELETE /v1/ble/connections/{handle}": {
+        "body": null,
+        "query": {
+          "generation": 1
+        },
+        "status": 200,
+        "response": {
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "disconnected": true
+        }
+      },
+      "GET /v1/ble/connections/{handle}/services": {
+        "body": null,
+        "query": {
+          "generation": 1,
+          "refresh": "false"
+        },
+        "status": 200,
+        "response": {
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "services": [
+            {
+              "uuid": "0000180f-0000-1000-8000-00805f9b34fb",
+              "handle": 16,
+              "primary": true,
+              "characteristics": [
+                {
+                  "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+                  "handle": 18,
+                  "properties": [
+                    "read",
+                    "notify"
+                  ],
+                  "descriptors": [
+                    {
+                      "uuid": "00002902-0000-1000-8000-00805f9b34fb",
+                      "handle": 19
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "POST /v1/ble/connections/{handle}/read": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "generation": 1,
+          "characteristic_handle": 18
+        },
+        "status": 200,
+        "response": {
+          "value": "64"
+        }
+      },
+      "POST /v1/ble/connections/{handle}/write": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "generation": 1,
+          "characteristic_handle": 18,
+          "value": "01",
+          "response": true
+        },
+        "status": 200,
+        "response": {
+          "written": true
+        }
+      },
+      "POST /v1/ble/connections/{handle}/notify": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "generation": 1,
+          "characteristic_handle": 18,
+          "enabled": true
+        },
+        "status": 200,
+        "response": {
+          "notifying": true
+        }
+      },
+      "POST /v1/ble/connections/{handle}/pair": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "generation": 1,
+          "action": "pair"
+        },
+        "status": 200,
+        "response": {
+          "paired": true
+        }
+      },
+      "POST /v1/ble/connections/{handle}/clear-cache": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "generation": 1
+        },
+        "status": 200,
+        "response": {
+          "cleared": true
+        }
+      }
+    },
+    "events": [
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001",
+        "generation": 1,
+        "seq": 0,
+        "type": "ble.snapshot",
+        "data": {
+          "version": 1,
+          "enabled": true,
+          "disconnect_grace_s": 15,
+          "generation": 1,
+          "adapters": [
+            {
+              "adapter_id": "adapter-demo",
+              "name": "Demo adapter",
+              "transport": "unknown",
+              "available": true,
+              "le_supported": true,
+              "role": "audio_only",
+              "ble_enabled": false,
+              "scan_mode": "none",
+              "supported_scan_modes": [
+                "active"
+              ],
+              "connect_enabled": false,
+              "connectable": false,
+              "slots_total": 1,
+              "slots_free": 1,
+              "active_connections": 0,
+              "approved_count": 0,
+              "gatt_operations": [
+                "discover",
+                "read",
+                "write",
+                "write_without_response",
+                "notify",
+                "indicate",
+                "pair",
+                "unpair",
+                "clear_cache"
+              ],
+              "compatibility": "experimental",
+              "compatibility_note": "unverified",
+              "error_code": null,
+              "dropped_advertisements": 0,
+              "last_advertisement_age_s": null
+            }
+          ],
+          "connections": []
+        }
+      },
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001:adapter-demo",
+        "generation": 1,
+        "seq": 1,
+        "type": "ble.advertisement",
+        "data": {
+          "adapter_id": "adapter-demo",
+          "observed_age_ms": 12,
+          "address": "11:22:33:44:55:66",
+          "address_type": "public",
+          "rssi": -58,
+          "name": "BTHome Sensor",
+          "tx_power": 0,
+          "service_uuids": [
+            "0000fcd2-0000-1000-8000-00805f9b34fb"
+          ],
+          "service_data": {
+            "0000fcd2-0000-1000-8000-00805f9b34fb": "4000010264"
+          },
+          "manufacturer_data": {},
+          "raw": null,
+          "connectable": false
+        }
+      },
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001:adapter-demo",
+        "generation": 1,
+        "seq": 2,
+        "type": "ble.connection",
+        "data": {
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "session_generation": 1,
+          "adapter_id": "adapter-demo",
+          "connected": true,
+          "mtu": 23,
+          "services_changed": false
+        }
+      },
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001:adapter-demo",
+        "generation": 1,
+        "seq": 3,
+        "type": "ble.notification",
+        "data": {
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "session_generation": 1,
+          "characteristic_handle": 18,
+          "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+          "value": "63"
+        }
+      },
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001:adapter-demo",
+        "generation": 1,
+        "seq": 4,
+        "type": "ble.dropped",
+        "data": {
+          "adapter_id": "adapter-demo",
+          "dropped_advertisements": 5
+        }
+      },
+      {
+        "source": "bluadio:00000000-0000-4000-8000-000000000001:adapter-demo",
+        "generation": 1,
+        "seq": 5,
+        "type": "ble.error",
+        "data": {
+          "adapter_id": "adapter-demo",
+          "error_code": "adapter_unavailable",
+          "recoverable": true
+        }
+      }
+    ],
+    "errors": [
+      {
+        "status": 409,
+        "response": {
+          "error_code": "ble_disabled",
+          "retryable": false
+        }
+      },
+      {
+        "status": 403,
+        "response": {
+          "error_code": "not_approved",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "slots_exhausted",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "stale_handle",
+          "retryable": false
+        }
+      },
+      {
+        "status": 422,
+        "response": {
+          "error_code": "unsupported_scan_mode",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "dual_mode_unsupported",
+          "retryable": false
+        }
+      },
+      {
+        "status": 422,
+        "response": {
+          "error_code": "payload_too_large",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "bond_not_owned",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "outcome_unknown",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "gatt_failed",
+          "retryable": false
+        }
+      }
+    ]
   }
 }

@@ -344,6 +344,8 @@ class Sessions:
     async def close(self):
         """Let running operations settle, then forbid writes from this runtime."""
         self.closed = True
+        if (ble := getattr(self, "ble", None)) is not None:
+            await ble.close()
         busy = [key for key, lock in self.locks.items() if lock.locked()]
         try:
             async with asyncio.timeout(self.close_timeout):

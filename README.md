@@ -57,6 +57,10 @@ To stop playback, run `media_player.media_stop` on the player under **Developer 
 
 [Playback, audio settings, automations and troubleshooting](GUIDE.md)
 
+## Optional Bluetooth proxy (experimental)
+
+Under **Settings → Devices & services → Bluadio → Configure**, you can optionally enable **Use Bluetooth proxy** per proxy (defaults to **off** for new and existing installs). Choose per-adapter roles (`audio_only`, `ble_only`, `dual`, `disabled`), supported scan modes, and optional explicit device approval for remote Bleak/GATT connections (1 slot per adapter). Dual-mode coexistence is unverified and experimental; turning the option off immediately removes remote scanners and stops service-owned BLE work without interrupting playback.
+
 [Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 
 <!-- hass-standards:support:start -->

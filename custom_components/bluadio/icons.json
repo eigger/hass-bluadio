@@ -67,6 +67,14 @@
       },
       "bluetooth_delay": {
         "default": "mdi:timer-outline"
+      },
+      "ble_proxy": {
+        "default": "mdi:bluetooth-transfer",
+        "state": {
+          "off": "mdi:bluetooth-off",
+          "error": "mdi:bluetooth-off",
+          "unsupported": "mdi:alert-circle-outline"
+        }
       }
     },
     "switch": {

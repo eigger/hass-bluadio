@@ -395,3 +395,18 @@ M1–M5 검증 기록
 - [x] 프록시 업데이트 확인 버튼을 추가했다. 업데이트 직후 첫 확인 전까지의 unknown과 95%에서 멈춘 진행률 표시를 고쳤다. 모의 프록시로만 확인했다. c4c1fd3 기반 작업본을 구현에 참여하지 않은 별도 에이전트가 독립 리뷰했다. 차단 지적은 없었고 페어링 중 코덱 선택이 응답 없이 기다리던 문제와 목록 유지 범위 설명을 고쳤다.
 - [ ] 실제 HA 화면에서 select, 버튼, 아이콘과 다음 서비스 업데이트의 진행 표시를 확인한다.
 - [ ] 연결 유지를 끈 스피커가 전원을 켤 때 스스로 연결한다. 2026-12-31 실기기 기록에서 재생 요청 없이 대기 중 연결된 것을 확인했다. 소리가 없으면 끊도록 bluadio를 수정했으며 실기기 확인이 남았다.
+
+## BLE 프록시 선택 기능 구현과 병행 검증
+
+- [x] 현행 코드 확인. Classic 검색은 단일 관찰자와 `bredr` 필터를 사용하며 기존 HA 통합에는 원격 BLE 스캐너 등록이 없다.
+- [x] Linux Docker에서 `python -m pytest -q tests/test_bluez.py tests/test_audio.py` 69건 통과. macOS 최초 실행은 Linux boot_id 부재로 19건 실패했다. 현행 오디오 회귀 검사만 해당한다.
+- [x] HA 2026.8.0 / habluetooth 6.26.5 및 HA 2026.10.4 / 7.1.2에서 임시 pytest 각 1건 통과. 테스트용 HA Bluetooth 관리자에 비연결 원격 스캐너를 등록하고 `test_play_and_lost_response`의 모의 `play_url` 응답을 보류한 동안 제조사 값 0~999의 광고를 순차 주입했다. 마지막 값 999, 연결 가능 목록 제외, 기존 재생 제어 단언 및 해제를 확인했다. Bluetooth 저장소와 매처는 모의 객체다. 실제 음향·무선·GATT·네트워크는 포함하지 않는다.
+- [x] Raspberry Pi 3 Model B Rev 1.2, Linux 6.18.34+rpt-rpi-v8, BlueZ 5.82에서 내장 UART 컨트롤러 하나의 BR/EDR·LE 활성화와 동시 지원 비트를 확인했다.
+- [x] 동일 어댑터 단기 실측. BLE 검색 후 이중 모드 스피커 표시 이름이 바뀌어 사용자가 동일 기기임을 확인했다. 승인한 A2DP 프로필에 연결하고 해당 PipeWire 노드 일련번호에만 pw-play로 저음량 440Hz 시험음을 보냈다. 2초 후 BlueZ D-Bus에서 Transport=le, DuplicateData=true로 검색했다. 10.79초간 출력 노드 running 10/10회, 장치 경로 24개에서 RSSI 변경 62건을 관측했다. 광고 원문·누락률, 청감, 장시간 안정성, 실제 Bluadio 경유 재생은 미검증이다.
+- [ ] - [x] 동일 컨트롤러에서 세 기능의 단기 병행 확인. HA 관측값의 connectable=false만으로 기기 연결 가능 여부를 판단하지 않고 실제 주소·제조사 코드와 btmon의 ADV_IND를 확인했다. 위 시험과 같은 재생·검색 중 별도 승인 BLE 기기에 연결했다. 검색 시작 후 12.22초 구간에서 연결 시점과 반복 관측 5회 모두 출력 running, 표준 GATT 특성 읽기 5/5회 성공(각 2바이트), 반복 구간에 RSSI 변경 39건을 관측했다. 종료 후 검색 꺼짐, 연결 0개, 기존 페어링 2개 유지 확인. 쓰기·알림·페어링은 시험하지 않았다.
+- [x] 기능 협상(`ble_proxy` v1)·옵션 흐름(`BluadioOptionsFlow`, 기본 꺼짐, 어댑터 역할, 지원 스캔 모드 한정, 연결 별도 옵트인 및 주소 승인, 실험적 경고)과 원격 스캐너(`ble_compat.py`, `ble_scanner.py`) → 원격 Bleak/GATT(`ble_client.py`, 출처 고정·무재시도·무중복 쓰기) → 다중 프록시 조정·진단·복구(`ble_manager.py`, `sensor.py`, `services.py`, `strings.json`, `translations/en.json`, `translations/ko.json`)를 구현했다. `tests/components/bluadio/fixtures/v1.json` 계약을 `bluadio`와 바이트 단위로 일치시켰다.
+- [x] HA 2026.10.4 / `habluetooth 7.1.2`와 최소 버전 HA 2026.8.0 / `habluetooth 6.26.5` 양쪽에서 `ruff format --check .`, `ruff check .`, `pytest -q tests/components/bluadio/` 검증을 실행해 통과했다(`ha-cur`: 391 passed in 34.13s, `ha-min`: 391 passed in 34.18s; `test_api.py`, `test_ble_scanner.py`, `test_ble_gatt.py`, `test_ble_coexistence.py` 포함). BTHome·iBeacon 광고 전달, 비연결 `connectable=false`, 로컬 컨트롤러 중복 방지, 구버전 혼용, Bluetooth 미설정 호환, 미승인 연결 0건, 중복 쓰기 0건, 출처 고정, 오프라인 해제 후 재접속 우선 적용, 토큰 폐기(401) 복구 안내, 진단 프라이버시를 모의 환경에서 확인했다.
+- [x] ‘Bluetooth 프록시 사용’ 기본 꺼짐, 재생 중 켜기·끄기(재로드 없이 오디오 유지), 오프라인 해제 후 재접속 시 꺼짐 우선 적용, 진단 센서·`bluadio.diagnose` 주소/광고/비밀값 비노출을 구현하고 모의 시험했다.
+- [x] 설치·옵션·승인·비활성화·복구·제거 안내를 `README.md`, `README.ko.md`, `GUIDE.md`, `GUIDE.ko.md`에 반영했다.
+- [ ] **조합별 안정성 시험 (미검증)**: 승인된 실기기 환경(SSH 키 없음, 본 작업 범위 외)에서 A2DP 단독 기준선, BLE 단독 기준선, 별도 광고 송신기와 GATT 대상, 허용치, 60분 이상 병행 시험, 2.4GHz Wi-Fi 부하, 실제 음향 및 누락률·최대 공백·GATT 지연 실측이 남아 있다.
+- [ ] **독립 리뷰 대기**: 구현에 참여하지 않은 별도 Codex 세션에서 변경분 및 검증 근거를 독립 검토해야 한다.

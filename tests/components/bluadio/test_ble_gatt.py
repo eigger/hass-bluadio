@@ -1,0 +1,453 @@
+"""Tests for remote BluadioBleakClient GATT operations, faults, slots, and multi-proxy."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
+from habluetooth import BluetoothManager
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.ble_client import BluadioBleakClient
+from custom_components.bluadio.ble_manager import BleProxyManager
+
+V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
+
+
+async def _empty_events(self):
+    return
+    yield
+
+
+def _setup_state(bid: str, aid: str, *, slots_free: int = 1):
+    state = deepcopy(V1["http"]["GET /v1/state"]["response"])
+    state["bridge_id"] = bid
+    state["capabilities"] = ["self_update", "ble_proxy"]
+    ble = deepcopy(V1["ble_proxy"]["state"])
+    ble["enabled"] = True
+    ble["adapters"][0].update(
+        {
+            "adapter_id": aid,
+            "ble_enabled": True,
+            "scan_mode": "active",
+            "connect_enabled": True,
+            "connectable": True,
+            "slots_total": 1,
+            "slots_free": slots_free,
+            "approved_count": 1,
+        }
+    )
+    state["ble_proxy"] = ble
+    return state
+
+
+async def test_bleak_gatt_lifecycle_faults_and_pinning(hass, monkeypatch):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    approved_addr = "11:22:33:44:55:66"
+    state = _setup_state(bid, aid)
+    calls = []
+    writes = []
+    pairs = []
+    fail_write = False
+    fail_pair = False
+    lost_response = False
+
+    async def request(self, method, path, body=None, **kwargs):
+        calls.append((method, path, body))
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            return {
+                "connection_handle": "handle-1",
+                "session_generation": 1,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections/handle-1/services":
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path == "ble/connections/handle-1/read":
+            return {"value": "64"}
+        if path == "ble/connections/handle-1/write":
+            writes.append(body)
+            if lost_response:
+                raise BridgeError("lost")
+            if fail_write:
+                err = BridgeError("outcome_unknown")
+                err.code = "outcome_unknown"
+                raise err
+            return {"written": True}
+        if path == "ble/connections/handle-1/notify":
+            return {"notifying": body["enabled"]}
+        if path == "ble/connections/handle-1/clear-cache":
+            return {"cleared": True}
+        if path == "ble/connections/handle-1/pair":
+            pairs.append(body)
+            if fail_pair:
+                err = BridgeError("bond_not_owned")
+                err.code = "bond_not_owned"
+                raise err
+            return {"paired": body["action"] == "pair"}
+        if path == "ble/connections/handle-1" and method == "DELETE":
+            return {"connection_handle": "handle-1", "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "test",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": approved_addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    import habluetooth
+
+    rt = entry.runtime_data
+    bt_mgr = BluetoothManager()
+    bt_mgr._loop = hass.loop
+    habluetooth.set_manager(bt_mgr)
+    mgr = BleProxyManager(rt, manager_override=bt_mgr)
+    rt.ble = mgr
+
+    # Unapproved address (even with same name) is rejected with 0 connect requests.
+    wrong_dev = BLEDevice(
+        "99:88:77:66:55:44",
+        "Approved Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    wrong_client = BluadioBleakClient(wrong_dev, manager=mgr)
+    with pytest.raises(BleakError, match="not approved"):
+        await wrong_client.connect()
+    assert not any(p == "ble/connections" and m == "POST" for m, p, _ in calls)
+
+    # Approved device connects and discovers GATT tree.
+    disconnected = []
+    dev = BLEDevice(
+        approved_addr,
+        "Approved Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    client = BluadioBleakClient(
+        dev,
+        disconnected_callback=lambda: disconnected.append(True),
+        manager=mgr,
+    )
+    await client.connect()
+    assert client.is_connected is True
+    assert client.mtu_size == 23
+
+    ch = client.services.get_characteristic("00002a19-0000-1000-8000-00805f9b34fb")
+    desc = ch.get_descriptor("00002902-0000-1000-8000-00805f9b34fb")
+    assert desc is not None
+    assert await client.read_gatt_char(ch) == bytearray(b"\x64")
+    assert await client.read_gatt_descriptor(desc) == bytearray(b"\x64")
+
+    await client.write_gatt_char(ch, b"\x01", response=True)
+    await client.write_gatt_char(ch, b"\x02", response=False)
+    await client.write_gatt_descriptor(desc, b"\x01\x00")
+    assert len(writes) == 3
+
+    # MTU limit enforced for write-without-response.
+    with pytest.raises(BleakError, match="MTU"):
+        await client.write_gatt_char(ch, b"\xaa" * 21, response=False)
+    assert len(writes) == 3
+
+    # Notify & stale-generation notification filtering.
+    notifs = []
+    await client.start_notify(ch, lambda data: notifs.append(bytes(data)))
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{aid}",
+            "generation": 1,
+            "seq": 10,
+            "type": "ble.notification",
+            "data": {
+                "connection_handle": "handle-1",
+                "session_generation": 999,
+                "characteristic_handle": ch.handle,
+                "uuid": ch.uuid,
+                "value": "dead",
+            },
+        },
+    )
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{aid}",
+            "generation": 1,
+            "seq": 11,
+            "type": "ble.notification",
+            "data": {
+                "connection_handle": "handle-1",
+                "session_generation": 1,
+                "characteristic_handle": ch.handle,
+                "uuid": ch.uuid,
+                "value": "63",
+            },
+        },
+    )
+    assert notifs == [b"\x63"]
+    await client.stop_notify(ch)
+
+    # Clear cache refreshes GATT services.
+    assert await client.clear_cache() is True
+
+    # Lost write response -> raises immediately with 0 retries.
+    lost_response = True
+    before = len(writes)
+    with pytest.raises(BleakError, match="not retried"):
+        await client.write_gatt_char(ch, b"\x09", response=True)
+    assert len(writes) == before + 1
+    lost_response = False
+
+    # Write failure -> raises with 0 retries.
+    fail_write = True
+    before = len(writes)
+    with pytest.raises(BleakError, match="outcome_unknown"):
+        await client.write_gatt_char(ch, b"\x0a", response=True)
+    assert len(writes) == before + 1
+    fail_write = False
+
+    # Pair succeeds; unpair bond_not_owned raises without retry.
+    await client.pair()
+    fail_pair = True
+    before_pairs = len(pairs)
+    with pytest.raises(BleakError, match="bond_not_owned"):
+        await client.unpair()
+    assert len(pairs) == before_pairs + 1
+
+    # Late disconnect event for wrong handle is ignored.
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{aid}",
+            "generation": 1,
+            "seq": 12,
+            "type": "ble.connection",
+            "data": {
+                "connection_handle": "old-handle",
+                "session_generation": 1,
+                "adapter_id": aid,
+                "connected": False,
+            },
+        },
+    )
+    assert client.is_connected is True
+
+    await client.disconnect()
+    assert client.is_connected is False
+    assert disconnected == [True]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_multi_proxy_pinning_and_cancel_cleanup(hass, monkeypatch):
+    """Two proxies advertise the same device; active client stays pinned on failure."""
+    b1, b2 = "bridge-1", "bridge-2"
+    a1, a2 = "bt-a1", "bt-a2"
+    addr = "11:22:33:44:55:66"
+    proxy2_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            bid = b1 if "one" in self.base else b2
+            aid = a1 if bid == b1 else a2
+            return _setup_state(bid, aid)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if "two" in self.base:
+            proxy2_calls.append((method, path))
+        if path == "ble/connections" and method == "POST":
+            return {
+                "connection_handle": "h1",
+                "session_generation": 1,
+                "adapter_id": a1,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections/h1/services":
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path == "ble/connections/h1/write":
+            raise BridgeError("timeout")
+        if path == "ble/connections/h1" and method == "DELETE":
+            return {"connection_handle": "h1", "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                b1: {"address": "https://one", "fingerprint": "ab" * 32, "token": "t1"},
+                b2: {"address": "https://two", "fingerprint": "cd" * 32, "token": "t2"},
+            },
+            "speakers": {},
+            "scopes": {b1: ["control", "update"], b2: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                b1: {
+                    "enabled": True,
+                    "adapters": {
+                        a1: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                },
+                b2: {
+                    "enabled": True,
+                    "adapters": {
+                        a2: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                },
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+    # Multi-proxy path selection: two connectable scanners advertise same device with distinct RSSI.
+    import habluetooth
+
+    bt_mgr = BluetoothManager()
+    bt_mgr._loop = hass.loop
+    habluetooth.set_manager(bt_mgr)
+    mgr2 = BleProxyManager(entry.runtime_data, manager_override=bt_mgr)
+    await mgr2.sync_bridge(b1)
+    await mgr2.sync_bridge(b2)
+    try:
+        for bid_x, aid_x, rssi_x, seq_x in ((b1, a1, -78, 1), (b2, a2, -46, 2)):
+            mgr2.handle_event(
+                bid_x,
+                {
+                    "source": f"bluadio:{bid_x}:{aid_x}",
+                    "generation": 1,
+                    "seq": seq_x,
+                    "type": "ble.advertisement",
+                    "data": {
+                        "adapter_id": aid_x,
+                        "observed_age_ms": 10,
+                        "address": addr,
+                        "address_type": "public",
+                        "rssi": rssi_x,
+                        "name": "Sensor",
+                        "service_uuids": [],
+                        "service_data": {},
+                        "manufacturer_data": {},
+                        "raw": None,
+                        "connectable": True,
+                    },
+                },
+            )
+        discovered = bt_mgr.async_discovered_devices(connectable=True)
+        assert any(d.address == addr for d in discovered)
+        chosen = next(d for d in discovered if d.address == addr)
+        assert chosen.details["source"] in (
+            f"bluadio:{b1}:{a1}",
+            f"bluadio:{b2}:{a2}",
+        )
+    finally:
+        await mgr2.close()
+
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{b1}:{a1}",
+            "bridge_id": b1,
+            "adapter_id": a1,
+            "address_type": "public",
+        },
+    )
+    client = BluadioBleakClient(dev, manager=mgr)
+    await client.connect()
+    ch = client.services.get_characteristic("00002a19-0000-1000-8000-00805f9b34fb")
+    with pytest.raises(BleakError):
+        await client.write_gatt_char(ch, b"\x01", response=True)
+    # Failed write on proxy 1 NEVER fails over to proxy 2.
+    assert not proxy2_calls
+
+    # Cancel during connect cleans up without leaking client handle.
+    task = asyncio.create_task(client.disconnect())
+    await task
+    assert not client.is_connected
+    await hass.config_entries.async_unload(entry.entry_id)

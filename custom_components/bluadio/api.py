@@ -115,3 +115,21 @@ class Client:
                 yield json.loads(message.data)
         finally:
             await cm.__aexit__(None, None, None)
+
+    async def ble_events(self):
+        """Dedicated WebSocket for BLE proxy advertisements and GATT events."""
+        cm = self.session.ws_connect(
+            self.base + "ble/events",
+            ssl=self.pin,
+            headers=self.headers,
+            heartbeat=30,
+        )
+        async with asyncio.timeout(self.ws_connect_timeout):
+            socket = await cm.__aenter__()
+        try:
+            async for message in socket:
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    break
+                yield json.loads(message.data)
+        finally:
+            await cm.__aexit__(None, None, None)

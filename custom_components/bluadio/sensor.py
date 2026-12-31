@@ -46,7 +46,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def add_proxy(bid):
         if sub := group(entry, PROXY):
             async_add_entities(
-                [kind(sessions, bid) for kind in (Address, Adapter, ActiveSpeaker)],
+                [
+                    kind(sessions, bid)
+                    for kind in (Address, Adapter, ActiveSpeaker, BleProxyStatus)
+                ],
                 config_subentry_id=sub.subentry_id,
             )
 
@@ -144,6 +147,47 @@ class ActiveSpeaker(ProxySensor):
             for sid in a.get("active_speaker_ids", [])
         ]
         return ", ".join(names)[:255] or "none"
+
+
+class BleProxyStatus(ProxySensor):
+    """Sanitized BLE proxy diagnostics without addresses, raw ads, or secrets."""
+
+    _attr_translation_key = "ble_proxy"
+    _attr_device_class = SensorDeviceClass.ENUM
+    available = True
+
+    def __init__(self, sessions, bid):
+        super().__init__(sessions, bid)
+        self._attr_unique_id = f"{bid}-ble-proxy"
+        self._attr_options = [
+            "off",
+            "scanning",
+            "connected",
+            "pending_disable",
+            "unsupported",
+            "error",
+        ]
+
+    def _info(self):
+        ble = getattr(self.sessions, "ble", None)
+        if ble is None:
+            return {"status": "off"}
+        return ble.diagnostics(self.bridge.bridge_id)
+
+    @property
+    def native_value(self):
+        return self._info().get("status", "off")
+
+    @property
+    def extra_state_attributes(self):
+        info = self._info()
+        return {k: v for k, v in info.items() if k != "status"}
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        ble = getattr(self.sessions, "ble", None)
+        if ble is not None:
+            self.async_on_remove(ble.add_listener(self.async_write_ha_state))
 
 
 class LastError(SensorEntity):

@@ -346,6 +346,17 @@
       },
       "bluetooth_delay": {
         "name": "Reported Bluetooth delay"
+      },
+      "ble_proxy": {
+        "name": "Bluetooth proxy",
+        "state": {
+          "off": "Off",
+          "scanning": "Scanning",
+          "connected": "Connected",
+          "pending_disable": "Pending disable",
+          "unsupported": "Unsupported",
+          "error": "Error"
+        }
       }
     },
     "switch": {
@@ -423,6 +434,34 @@
           "description": "Select the Bluadio speaker."
         }
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Select proxy",
+        "description": "Choose the Bluadio proxy to configure Bluetooth proxy settings for.",
+        "data": {
+          "bridge": "Proxy"
+        }
+      },
+      "ble_proxy": {
+        "title": "Bluetooth proxy settings",
+        "description": "Defaults to off. Dual mode is {compatibility}. Device connections require an explicit approved address list.",
+        "data": {
+          "use_bluetooth_proxy": "Use Bluetooth proxy"
+        }
+      }
+    },
+    "error": {
+      "ble_unsupported": "This proxy is offline or does not support Bluetooth proxy. Update the service and retry.",
+      "invalid_role": "Select a valid adapter role.",
+      "unsupported_scan_mode": "This scan mode is not supported by the proxy.",
+      "invalid_address": "Enter addresses as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random.",
+      "ble_apply_failed": "Could not apply BLE settings on the proxy. Check proxy status and adapter availability, then retry."
+    },
+    "abort": {
+      "no_proxies": "No proxies are registered."
     }
   }
 }

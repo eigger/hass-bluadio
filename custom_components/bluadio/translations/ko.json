@@ -346,6 +346,17 @@
       },
       "bluetooth_delay": {
         "name": "Bluetooth 보고 지연"
+      },
+      "ble_proxy": {
+        "name": "Bluetooth 프록시",
+        "state": {
+          "off": "꺼짐",
+          "scanning": "검색 중",
+          "connected": "연결됨",
+          "pending_disable": "해제 대기 중",
+          "unsupported": "미지원",
+          "error": "오류"
+        }
       }
     },
     "switch": {
@@ -423,6 +434,34 @@
           "description": "작업을 실행할 스피커를 선택하세요."
         }
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "프록시 선택",
+        "description": "Bluetooth 프록시를 설정할 Bluadio 프록시를 선택하세요.",
+        "data": {
+          "bridge": "프록시"
+        }
+      },
+      "ble_proxy": {
+        "title": "Bluetooth 프록시 설정",
+        "description": "기본값은 꺼짐입니다. 겸용 모드는 {compatibility}. 기기 연결은 별도 승인 주소 목록이 필요합니다.",
+        "data": {
+          "use_bluetooth_proxy": "Bluetooth 프록시 사용"
+        }
+      }
+    },
+    "error": {
+      "ble_unsupported": "이 프록시는 Bluetooth 프록시 기능을 지원하지 않거나 오프라인입니다. 서비스를 업데이트하고 다시 시도하세요.",
+      "invalid_role": "유효한 어댑터 역할을 선택하세요.",
+      "unsupported_scan_mode": "프록시가 지원하지 않는 스캔 모드입니다.",
+      "invalid_address": "형식이 올바르지 않습니다. AA:BB:CC:DD:EE:FF 또는 AA:BB:CC:DD:EE:FF/random 형식으로 입력하세요.",
+      "ble_apply_failed": "프록시에 BLE 설정을 적용하지 못했습니다. 프록시 상태와 Bluetooth 어댑터를 확인한 뒤 다시 시도하세요."
+    },
+    "abort": {
+      "no_proxies": "등록된 프록시가 없습니다."
     }
   }
 }
