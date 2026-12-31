@@ -11,11 +11,12 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
-    TextSelector,
-    TextSelectorConfig,
 )
 from yarl import URL
 
@@ -24,8 +25,6 @@ from .api import BridgeError, Client
 from .ble_manager import (
     BLE_OPTION_KEY,
     VALID_ROLES,
-    format_approved_devices,
-    parse_approved_devices,
 )
 from .const import DOMAIN
 from .coordinator import check_address, remember
@@ -340,29 +339,54 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
     async def _save_adapter(self, step, user_input):
         """Keep the values even while the proxy is off, for when it is turned on."""
         stored = self.config_entry.options.get(BLE_OPTION_KEY, {})
-        # Turning the proxy off must not wait for more pages or a corrected address.
+        # Turning the proxy off must not wait for more adapter pages.
         turning_off = not self._enabled and stored.get(self._bridge_id, {}).get(
             "enabled", False
         )
         if self._adapters:
             aid = self._adapters[self._index]["adapter_id"]
-            try:
-                approved = parse_approved_devices(
-                    user_input.get("approved_devices", "")
+            adapter = self._adapters[self._index]
+            if (
+                not turning_off
+                and (
+                    "allow_all" not in adapter
+                    or (self._ble_state(self._bridge_id) or {}).get("enabled")
                 )
-            except ValueError:
-                if not turning_off:
-                    return self._show_adapter(
-                        step, {"approved_devices": "invalid_address"}, user_input
-                    )
-                approved = self._adapters_cfg.get(aid, {}).get("approved_devices", [])
+                and user_input["scan_mode"] == "passive"
+                and "passive"
+                not in self._adapters[self._index].get("supported_scan_modes", [])
+            ):
+                return self._show_adapter(
+                    step, {"scan_mode": "unsupported_passive"}, user_input
+                )
+            slots = user_input.get("max_slots", 1)
+            if (
+                self._enabled
+                and "allow_all" not in adapter
+                and (
+                    user_input["connect_enabled"]
+                    or slots > 1
+                    or user_input["scan_mode"] == "auto"
+                )
+            ):
+                return self._show_adapter(
+                    step, {"base": "update_ble_service"}, user_input
+                )
+            if not turning_off and (not 1 <= slots <= 8 or slots != int(slots)):
+                return self._show_adapter(
+                    step, {"max_slots": "invalid_slots"}, user_input
+                )
             self._adapters_cfg[aid] = {
                 "role": user_input["role"],
                 "scan_mode": user_input["scan_mode"],
                 "connect_enabled": user_input["connect_enabled"],
-                "max_slots": 1,
-                "approved_devices": approved,
+                "max_slots": int(slots)
+                if not turning_off
+                else self._adapters_cfg.get(aid, {}).get("max_slots", 1),
+                "allow_all": user_input["connect_enabled"],
             }
+            if turning_off and aid in stored[self._bridge_id].get("adapters", {}):
+                self._adapters_cfg[aid] = stored[self._bridge_id]["adapters"][aid]
             if not turning_off and self._index + 1 < len(self._adapters):
                 self._index += 1
                 return self._show_adapter("ble_adapter")
@@ -381,14 +405,9 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             adapter = self._adapters[self._index]
             name = adapter.get("name") or adapter["adapter_id"]
             saved = self._adapters_cfg.get(adapter["adapter_id"], {})
-            values = entered or {
-                **saved,
-                "approved_devices": format_approved_devices(
-                    saved.get("approved_devices", [])
-                ),
-            }
-            modes = list(adapter.get("supported_scan_modes") or ["active"])
-            mode = values.get("scan_mode")
+            values = entered or saved
+            modes = ["auto", "active", "passive"]
+            mode = values.get("scan_mode", "auto")
             fields.update(
                 {
                     vol.Required(
@@ -396,18 +415,27 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
                     ): choice(VALID_ROLES, "ble_role"),
                     vol.Required(
                         "scan_mode", default=mode if mode in modes else modes[0]
-                    ): choice(modes, "ble_scan_mode"),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=modes,
+                            translation_key="ble_scan_mode",
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Required(
                         "connect_enabled",
-                        default=bool(values.get("connect_enabled", False)),
+                        default=bool(
+                            values.get("connect_enabled")
+                            and (entered or values.get("allow_all"))
+                        ),
                     ): bool,
-                    # A default would come back after the user clears the field.
-                    vol.Optional(
-                        "approved_devices",
-                        description={
-                            "suggested_value": values.get("approved_devices", "")
-                        },
-                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                    vol.Required(
+                        "max_slots", default=values.get("max_slots", 1)
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=1, max=8, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
                 }
             )
         return self.async_show_form(
@@ -427,8 +455,12 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         if ble is not None and config.get("enabled"):
             try:
                 await ble.push_config(bid, config)
-            except BridgeError:
+            except BridgeError as err:
                 self._index = 0
+                if err.code == "unsupported_scan_mode":
+                    return self._show_adapter(
+                        "ble_proxy", {"base": "unsupported_passive"}
+                    )
                 return self._show_adapter("ble_proxy", {"base": "ble_apply_failed"})
         result = self.async_create_entry(data=new_options)
         if ble is not None and not config.get("enabled"):

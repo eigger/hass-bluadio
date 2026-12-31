@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.ble_client import BluadioBleakClient
 from custom_components.bluadio.ble_manager import BleProxyManager
+from custom_components.bluadio.ble_scanner import scanner_source
 
 V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
 
@@ -423,8 +424,8 @@ async def test_multi_proxy_pinning_and_cancel_cleanup(hass, monkeypatch):
         assert any(d.address == addr for d in discovered)
         chosen = next(d for d in discovered if d.address == addr)
         assert chosen.details["source"] in (
-            f"bluadio:{b1}:{a1}",
-            f"bluadio:{b2}:{a2}",
+            scanner_source(b1, a1),
+            scanner_source(b2, a2),
         )
     finally:
         await mgr2.close()

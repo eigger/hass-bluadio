@@ -451,13 +451,14 @@
         "data": {
           "use_bluetooth_proxy": "Bluetooth 프록시 사용",
           "role": "어댑터 역할",
-          "scan_mode": "스캔 방식",
-          "connect_enabled": "기기 연결 허용",
-          "approved_devices": "연결을 승인한 기기 주소"
+          "scan_mode": "스캔 모드",
+          "connect_enabled": "모든 BLE 기기 연결 허용",
+          "max_slots": "연결 슬롯 수"
         },
         "data_description": {
-          "connect_enabled": "신호만 보내는 센서에는 필요 없습니다. 아래에 적은 주소만 연결할 수 있습니다.",
-          "approved_devices": "한 줄에 하나씩 AA:BB:CC:DD:EE:FF 또는 AA:BB:CC:DD:EE:FF/random 형식으로 입력하세요."
+          "connect_enabled": "끄면 광고만 수신합니다. 켜면 주소 등록 없이 Home Assistant가 연결할 수 있습니다.",
+          "max_slots": "어댑터당 동시 연결 1~8개. 재생이 끊기면 1로 낮추세요.",
+          "scan_mode": "대부분의 설정에서는 자동 모드를 권장합니다. 자동 모드는 블루투스 기기의 배터리 소모를 줄이면서도 새로운 기기 및 업데이트를 신속하게 감지합니다."
         }
       },
       "ble_adapter": {
@@ -465,20 +466,23 @@
         "description": "Bluetooth 어댑터: {adapter}",
         "data": {
           "role": "어댑터 역할",
-          "scan_mode": "스캔 방식",
-          "connect_enabled": "기기 연결 허용",
-          "approved_devices": "연결을 승인한 기기 주소"
+          "scan_mode": "스캔 모드",
+          "connect_enabled": "모든 BLE 기기 연결 허용",
+          "max_slots": "연결 슬롯 수"
         },
         "data_description": {
-          "connect_enabled": "신호만 보내는 센서에는 필요 없습니다. 아래에 적은 주소만 연결할 수 있습니다.",
-          "approved_devices": "한 줄에 하나씩 AA:BB:CC:DD:EE:FF 또는 AA:BB:CC:DD:EE:FF/random 형식으로 입력하세요."
+          "connect_enabled": "끄면 광고만 수신합니다. 켜면 주소 등록 없이 Home Assistant가 연결할 수 있습니다.",
+          "max_slots": "어댑터당 동시 연결 1~8개. 재생이 끊기면 1로 낮추세요.",
+          "scan_mode": "대부분의 설정에서는 자동 모드를 권장합니다. 자동 모드는 블루투스 기기의 배터리 소모를 줄이면서도 새로운 기기 및 업데이트를 신속하게 감지합니다."
         }
       }
     },
     "error": {
       "ble_unsupported": "이 프록시는 Bluetooth 프록시 기능을 지원하지 않거나 오프라인입니다. 서비스를 업데이트하고 다시 시도하세요.",
-      "invalid_address": "형식이 올바르지 않습니다. AA:BB:CC:DD:EE:FF 또는 AA:BB:CC:DD:EE:FF/random 형식으로 입력하세요.",
-      "ble_apply_failed": "프록시에 BLE 설정을 적용하지 못했습니다. 프록시 상태와 Bluetooth 어댑터를 확인한 뒤 다시 시도하세요."
+      "ble_apply_failed": "프록시에 BLE 설정을 적용하지 못했습니다. 프록시 상태와 Bluetooth 어댑터를 확인한 뒤 다시 시도하세요.",
+      "invalid_slots": "1~8 사이의 정수를 입력하세요.",
+      "unsupported_passive": "이 어댑터에서 수동 스캔을 사용할 수 없습니다. 자동 또는 활성을 선택하세요.",
+      "update_ble_service": "이 설정을 사용하려면 먼저 프록시의 Bluadio 서비스를 업데이트하세요."
     },
     "abort": {
       "no_proxies": "등록된 프록시가 없습니다."
@@ -495,8 +499,9 @@
     },
     "ble_scan_mode": {
       "options": {
-        "active": "능동",
-        "passive": "수동"
+        "auto": "자동 (권장, 기기 배터리 절약)",
+        "active": "활성(기기 배터리 소모량 많음, 업데이트 속도 빠름)",
+        "passive": "수동 모드(기기 배터리 소모량이 가장 적음, 일부 세부 정보가 누락될 수 있음)"
       }
     }
   }
