@@ -18,6 +18,7 @@ from .const import DOMAIN
 
 SPEAKER = "speaker"
 PROXY = "proxy"
+DEVICE = "bluetooth_device"
 
 # Everything on a speaker's device page, as platform and unique ID suffix.
 MEMBERS = (
@@ -66,11 +67,11 @@ def ensure_group(runtime, kind):
     entry = runtime.entry
     if not (sub := group(entry, kind)):
         korean = runtime.hass.config.language == "ko"
-        title = (
-            ("프록시" if korean else "Proxies")
-            if kind == PROXY
-            else ("스피커" if korean else "Speakers")
-        )
+        title = {
+            PROXY: "프록시" if korean else "Proxies",
+            SPEAKER: "스피커" if korean else "Speakers",
+            DEVICE: "Bluetooth 장치" if korean else "Bluetooth devices",
+        }[kind]
         sub = ConfigSubentry(
             data=MappingProxyType({}),
             subentry_type=kind,
@@ -79,6 +80,22 @@ def ensure_group(runtime, kind):
         )
         runtime.hass.config_entries.async_add_subentry(entry, sub)
     return sub.subentry_id
+
+
+def device_uses_speaker(runtime, record):
+    sid = record.get("speaker_id")
+    speaker = runtime.entry.data.get("speakers", {}).get(sid, {})
+    return bool(
+        speaker.get("device_key") == record.get("device_key")
+        and record["bridge_id"] in speaker.get("routes", {})
+    )
+
+
+def device_subentry(runtime, record):
+    """Put a verified speaker's entities in its existing subentry."""
+    return ensure_group(
+        runtime, SPEAKER if device_uses_speaker(runtime, record) else DEVICE
+    )
 
 
 def move_members(runtime, ident, target, members):
@@ -244,8 +261,21 @@ def move_device(devices, device, entry, target):
         )
 
 
+def speaker_has_bluetooth(runtime, sid):
+    speaker = runtime.entry.data.get("speakers", {}).get(sid, {})
+    return any(
+        item.get("speaker_id") == sid
+        for item in runtime.data.get("bluetooth_devices", {}).values()
+    ) or any(
+        item.get("body", {}).get("device_key") == speaker.get("device_key")
+        for item in runtime.data.get("device_registrations", {}).values()
+    )
+
+
 def delete_speaker(runtime, sid):
     """Record exactly one removal before starting asynchronous cleanup."""
+    if speaker_has_bluetooth(runtime, sid):
+        raise BridgeError.translated("speaker_devices")
     speaker = runtime.entry.data["speakers"][sid]
     if not speaker.get("deleting"):
         save_speaker(runtime, sid, dict(speaker, deleting=True))
@@ -261,6 +291,7 @@ def mark_deleted(runtime):
             speaker.get("subentry_id")
             and not speaker.get("deleting")
             and not legacy(runtime.entry, sid)
+            and not speaker_has_bluetooth(runtime, sid)
         ):
             delete_speaker(runtime, sid)
             deleted = True
@@ -369,8 +400,19 @@ async def remove_proxy(runtime, bid):
     speakers = entry.data["speakers"]
     if any(s.get("fixed") == bid and len(s["routes"]) > 1 for s in speakers.values()):
         raise BridgeError.translated("proxy_pinned")
-    # From here on nothing may start on this proxy. Its records would be stuck.
-    runtime.removing.add(bid)
+    # Serialize against registration before retiring the proxy's credentials.
+    manager = getattr(runtime, "device_registrations", None)
+    if manager is not None:
+        async with manager.lock:
+            records = runtime.data.get("bluetooth_devices", {}).values()
+            pending_devices = runtime.data.get("device_registrations", {}).values()
+            if any(item.get("bridge_id") == bid for item in records) or any(
+                item.get("bridge_id") == bid for item in pending_devices
+            ):
+                raise BridgeError.translated("proxy_devices")
+            runtime.removing.add(bid)
+    else:
+        runtime.removing.add(bid)
     if (ble := getattr(runtime, "ble", None)) is not None:
         ble._unregister_bridge_scanners(bid)
         ble._stop_bridge_ws(bid)

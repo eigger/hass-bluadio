@@ -15,10 +15,14 @@ from .ble_compat import remove_adapter_entries
 from .ble_manager import BleProxyManager
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
+from .device_manager import DeviceRegistrations, DeviceStream
 from .registry import (
+    DEVICE,
     PROXY,
     SPEAKER,
     delete_speaker,
+    device_uses_speaker,
+    ensure_group,
     group,
     reconcile,
     remove_proxy,
@@ -59,6 +63,14 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.ble = BleProxyManager(entry.runtime_data)
     setup_proxies(entry.runtime_data)
     await entry.runtime_data.load()
+    entry.runtime_data.device_callbacks = []
+    entry.runtime_data.device_reset_callbacks = []
+    entry.runtime_data.device_registrations = DeviceRegistrations(entry.runtime_data)
+    entry.runtime_data.device_stream_tasks = {}
+    entry.runtime_data.device_streams = {
+        bid: DeviceStream(bridge, entry.runtime_data.device_changed)
+        for bid, bridge in bridges.items()
+    }
     await entry.runtime_data.ble.start()
     # Remove the single speaker prompt left by older versions.
     persistent_notification.async_dismiss(hass, DOMAIN)
@@ -69,6 +81,9 @@ async def async_setup_entry(hass, entry):
     reconcile(entry.runtime_data)  # Something may have been deleted meanwhile.
     entry.runtime_data.refresh_selects()
     schedule_sync(entry.runtime_data)
+    entry.async_create_background_task(
+        hass, entry.runtime_data.watch_device_cleanup(), "Bluadio device cleanup"
+    )
     for bridge in bridges.values():
 
         def _on_bridge(bid=bridge.bridge_id):
@@ -80,6 +95,7 @@ async def async_setup_entry(hass, entry):
 
         entry.async_on_unload(bridge.async_add_listener(_on_bridge))
         entry.async_create_background_task(hass, bridge.watch(), "Bluadio events")
+        entry.runtime_data.restart_device_stream(bridge.bridge_id)
     return True
 
 
@@ -105,6 +121,20 @@ async def updated(hass, entry):
                 rt.add_switch(sid)
                 for add in rt.adders[SPEAKER]:
                     add(sid)
+        device_group_missing = any(
+            not device_uses_speaker(rt, record)
+            for record in rt.data.get("bluetooth_devices", {}).values()
+        ) and not group(entry, DEVICE)
+        if device_group_missing:
+            ensure_group(rt, DEVICE)
+        if missing or device_group_missing:
+            # Entity platforms finish processing subentry removals on the next turn.
+            await asyncio.sleep(0)
+            if rt.closed or entry.runtime_data is not rt:
+                return
+            for reset in tuple(rt.device_reset_callbacks):
+                reset()
+            rt.device_changed()
         rt.refresh_selects()
         if (ble := getattr(rt, "ble", None)) is not None:
             for bid in rt.bridges:
@@ -120,6 +150,10 @@ async def async_remove_config_entry_device(hass, entry, device):
             if entry.state is not ConfigEntryState.LOADED:
                 raise BridgeError.translated("not_loaded")
             await remove_proxy(entry.runtime_data, ident)
+        elif ident.startswith("bluetooth:") and ident.removeprefix(
+            "bluetooth:"
+        ) in entry.runtime_data.data.get("bluetooth_devices", {}):
+            raise BridgeError.translated("device_remove_flow")
         elif ident in entry.data["speakers"]:
             if entry.state is not ConfigEntryState.LOADED:
                 raise BridgeError.translated("not_loaded")

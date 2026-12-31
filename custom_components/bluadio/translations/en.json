@@ -120,6 +120,15 @@
     },
     "output_pairing": {
       "message": "Choose again after pairing has finished."
+    },
+    "proxy_devices": {
+      "message": "Remove this proxy’s Bluetooth devices and resolve pending registrations first."
+    },
+    "speaker_devices": {
+      "message": "Remove this speaker’s Bluetooth device registration first. The speaker and pairing are preserved."
+    },
+    "device_remove_flow": {
+      "message": "Confirm removal in the Bluetooth device management flow."
     }
   },
   "config_subentries": {
@@ -228,6 +237,115 @@
         "unsupported": "Unsupported API.",
         "reconfigure_successful": "Proxy registered again."
       }
+    },
+    "bluetooth_device": {
+      "entry_type": "Bluetooth devices",
+      "initiate_flow": {
+        "user": "Add Bluetooth device"
+      },
+      "step": {
+        "user": {
+          "title": "Manage Bluetooth devices",
+          "data": {
+            "action": "Action"
+          }
+        },
+        "adapter": {
+          "title": "Choose a Bluetooth adapter",
+          "description": "Scanning begins after you choose an adapter.",
+          "data": {
+            "adapter": "Adapter"
+          }
+        },
+        "scan": {
+          "title": "Choose a Bluetooth device",
+          "description": "Scan status: {status}. Put the device in pairing mode. Submit without a selection to refresh. Selecting a device authorizes pairing and battery observation; automatic reconnection and other features remain off.",
+          "data": {
+            "candidate": "Device",
+            "pairing_mode": "Pairing method"
+          }
+        },
+        "wait": {
+          "title": "Registration in progress",
+          "description": "Pairing PIN: {pin}. Submit to check the request. The PIN is not stored. If the proxy is offline, reopen this flow later to check it.",
+          "data": {
+            "cancel": "Cancel registration"
+          }
+        },
+        "resume": {
+          "title": "Check a previous registration",
+          "data": {
+            "request_id": "Request"
+          }
+        },
+        "proxy": {
+          "title": "Choose a proxy",
+          "data": {
+            "bridge": "Proxy"
+          }
+        },
+        "remove": {
+          "title": "Choose a device to remove",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "confirm_remove": {
+          "title": "Confirm device removal",
+          "description": "Remove the Bluetooth registration and features for {device}, including when shared with a speaker. The speaker registration and OS pairing are preserved. If offline, removal waits for the proxy to return.",
+          "data": {
+            "confirm": "Confirm removal"
+          }
+        },
+        "failed": {
+          "title": "Review registration result",
+          "description": "Registration failed or was cancelled. Check the device and proxy before acknowledging and starting a new scan.",
+          "data": {
+            "acknowledge": "Acknowledge result"
+          }
+        },
+        "choose_settings": {
+          "title": "Choose a device to configure",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "settings": {
+          "title": "Bluetooth device settings",
+          "description": "Enabling automatic reconnection allows the proxy to reconnect this device. Other approved features are preserved.",
+          "data": {
+            "battery": "Battery observation",
+            "reconnect": "Automatic reconnection"
+          }
+        },
+        "offline_settings": {
+          "title": "Disable features while offline",
+          "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
+          "data": {
+            "battery": "Disable battery observation",
+            "reconnect": "Disable automatic reconnection"
+          }
+        }
+      },
+      "abort": {
+        "not_loaded": "Bluadio is not loaded. Try again shortly.",
+        "pending_unavailable": "The proxy for the pending request is unavailable. Restore it and check again.",
+        "unsupported": "No available proxy supports Bluetooth devices with control access. Check the proxy version and permissions.",
+        "no_adapter": "No Bluetooth adapter is available. Check the proxy adapter and try again.",
+        "scan_failed": "The scan could not be confirmed. Check the proxy and try again.",
+        "candidate_expired": "The candidate is no longer in the scan. Scan again.",
+        "registration_unknown": "Registration was not confirmed. Reopen Add Bluetooth device to check the saved request; do not repeat pairing.",
+        "registration_failed": "Registration failed or was cancelled. Check the proxy before retrying.",
+        "added": "Bluetooth device registered.",
+        "no_devices": "No Bluetooth devices are registered.",
+        "cancelled": "Removal cancelled.",
+        "removal_failed": "Removal could not be saved. Check the proxy.",
+        "removal_queued": "Removal requested. If the proxy is offline, it will be processed when it returns.",
+        "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
+        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
+        "settings_saved": "Device settings saved.",
+        "disable_queued": "Disable request saved. It will be applied when the proxy returns."
+      }
     }
   },
   "entity": {
@@ -242,6 +360,9 @@
       },
       "status": {
         "name": "Status"
+      },
+      "bluetooth_device_connection": {
+        "name": "Bluetooth connection"
       }
     },
     "select": {
@@ -367,6 +488,12 @@
     "button": {
       "check_update": {
         "name": "Check for updates"
+      },
+      "bluetooth_device_connect": {
+        "name": "Connect"
+      },
+      "bluetooth_device_disconnect": {
+        "name": "Disconnect"
       }
     }
   },
@@ -442,7 +569,7 @@
         "title": "Select proxy",
         "description": "Choose the Bluadio proxy to configure Bluetooth proxy settings for.",
         "data": {
-          "bridge": "Proxy"
+          "bridge": "Proxy to configure"
         }
       },
       "ble_proxy": {
@@ -450,15 +577,15 @@
         "description": "Bluetooth adapter: {adapter}\n\nThe settings below are saved while the proxy is off and apply once it is on. **Audio and BLE** is experimental and may interrupt playback. Turn the proxy off to return to audio only.",
         "data": {
           "use_bluetooth_proxy": "Use Bluetooth proxy",
-          "role": "Adapter role",
-          "scan_mode": "Scanning mode",
-          "connect_enabled": "Allow connections to all BLE devices",
-          "max_slots": "Connection slots"
+          "role": "Role for this adapter",
+          "scan_mode": "BLE scanning mode",
+          "connect_enabled": "Allow BLE device connections",
+          "max_slots": "BLE connection limit"
         },
         "data_description": {
-          "connect_enabled": "Off receives advertisements only. On lets Home Assistant connect without registering addresses.",
-          "max_slots": "1–8 simultaneous connections per adapter. Reduce to 1 if playback stalls.",
-          "scan_mode": "Auto is recommended for most setups. It saves battery on your Bluetooth devices while still catching new devices and updates quickly."
+          "connect_enabled": "Leave off for advertisements only. Turn on to let Home Assistant connect without registering addresses.",
+          "max_slots": "Allow 1–8 simultaneous BLE connections on this adapter. Reduce the limit to 1 if playback stalls.",
+          "scan_mode": "Auto is recommended for most setups. It balances device battery use with timely discovery and updates."
         }
       },
       "ble_adapter": {

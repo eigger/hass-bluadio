@@ -12,11 +12,20 @@
         "state": {
           "on": "mdi:lan-connect"
         }
+      },
+      "bluetooth_device_connection": {
+        "default": "mdi:bluetooth-connect"
       }
     },
     "button": {
       "check_update": {
         "default": "mdi:update"
+      },
+      "bluetooth_device_connect": {
+        "default": "mdi:bluetooth-connect"
+      },
+      "bluetooth_device_disconnect": {
+        "default": "mdi:bluetooth-off"
       }
     },
     "select": {

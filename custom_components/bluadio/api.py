@@ -133,3 +133,21 @@ class Client:
                 yield json.loads(message.data)
         finally:
             await cm.__aexit__(None, None, None)
+
+    async def device_events(self):
+        """Dedicated authenticated stream for Bluetooth device changes."""
+        cm = self.session.ws_connect(
+            self.base + "devices/events",
+            ssl=self.pin,
+            headers=self.headers,
+            heartbeat=30,
+        )
+        async with asyncio.timeout(self.ws_connect_timeout):
+            socket = await cm.__aenter__()
+        try:
+            async for message in socket:
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    break
+                yield json.loads(message.data)
+        finally:
+            await cm.__aexit__(None, None, None)
