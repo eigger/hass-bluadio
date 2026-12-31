@@ -338,6 +338,8 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         return await self._save_adapter("ble_proxy", user_input)
 
     async def async_step_ble_adapter(self, user_input=None):
+        if user_input is None:
+            return self._show_adapter("ble_adapter")
         return await self._save_adapter("ble_adapter", user_input)
 
     def _load_adapters(self):
@@ -350,23 +352,31 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
 
     async def _save_adapter(self, step, user_input):
         """Keep the values even while the proxy is off, for when it is turned on."""
+        stored = self.config_entry.options.get(BLE_OPTION_KEY, {})
+        # Turning the proxy off must not wait for more pages or a corrected address.
+        turning_off = not self._enabled and stored.get(self._bridge_id, {}).get(
+            "enabled", False
+        )
         if self._adapters:
+            aid = self._adapters[self._index]["adapter_id"]
             try:
                 approved = parse_approved_devices(
                     user_input.get("approved_devices", "")
                 )
             except ValueError:
-                return self._show_adapter(
-                    step, {"approved_devices": "invalid_address"}, user_input
-                )
-            self._adapters_cfg[self._adapters[self._index]["adapter_id"]] = {
+                if not turning_off:
+                    return self._show_adapter(
+                        step, {"approved_devices": "invalid_address"}, user_input
+                    )
+                approved = self._adapters_cfg.get(aid, {}).get("approved_devices", [])
+            self._adapters_cfg[aid] = {
                 "role": user_input["role"],
                 "scan_mode": user_input["scan_mode"],
                 "connect_enabled": user_input["connect_enabled"],
                 "max_slots": 1,
                 "approved_devices": approved,
             }
-            if self._index + 1 < len(self._adapters):
+            if not turning_off and self._index + 1 < len(self._adapters):
                 self._index += 1
                 return self._show_adapter("ble_adapter")
         return await self._commit(
@@ -418,6 +428,7 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             data_schema=vol.Schema(fields),
             description_placeholders={"adapter": name},
             errors=errors or {},
+            last_step=self._index + 1 >= len(self._adapters),
         )
 
     async def _commit(self, bid, config):

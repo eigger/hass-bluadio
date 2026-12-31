@@ -166,21 +166,37 @@ class BleProxyManager:
             if cfg.get("role") in ("ble_only", "dual")
         }
 
+    def _unplugged(self, source: str) -> bool:
+        """Whether an online proxy lists its adapters without this one.
+
+        An empty list says nothing: BlueZ may just be restarting.
+        """
+        for bid, bridge in self.sessions.bridges.items():
+            if source.startswith(prefix := f"bluadio:{bid}:"):
+                if not self.supports_ble_proxy(bid):
+                    return False
+                adapters = bridge.data["ble_proxy"].get("adapters") or []
+                known = {a.get("adapter_id") for a in adapters}
+                return bool(known) and source.removeprefix(prefix) not in known
+        return False
+
     def _lists(self, source: str) -> bool:
         """Whether this source is the one shown on Home Assistant's Bluetooth page.
 
         Home Assistant keeps one adapter entry per config entry and moves it to
         whichever source registered last. Stay with one source, so that several
-        adapters do not keep taking the entry from each other.
+        adapters do not keep taking the entry from each other. An unplugged adapter
+        gives way to another one, but keeps the entry while there is no other.
         """
         configured = self._configured_sources()
+        present = {s for s in configured if not self._unplugged(s)}
         listed = next(
             (e.unique_id for e in adapter_entries(self.hass, self.entry.entry_id)),
             None,
         )
-        if listed not in configured:
+        if listed not in present:
             listed = self._listed
-        return source in configured and (listed == source or listed not in configured)
+        return source in configured and (listed == source or listed not in present)
 
     def _origin(self, bridge_id: str, source: str) -> dict[str, str | None] | None:
         if not self._lists(source):
@@ -502,9 +518,9 @@ class BleProxyManager:
                         client._mark_disconnected()
             self._bridge_epochs[bridge_id] = epoch
         opts = self.bridge_options(bridge_id)
+        self._drop_unused_adapter()  # The roles alone can turn BLE off, too.
         # Always enforce an offline disable FIRST before starting any BLE work.
         if self.is_pending_disable(bridge_id) or not opts["enabled"]:
-            self._drop_unused_adapter()
             self._unregister_bridge_scanners(bridge_id)
             self._stop_bridge_ws(bridge_id)
             self._disconnect_bridge_clients(bridge_id)
@@ -687,7 +703,8 @@ class BleProxyManager:
                 self._unregister_adapter_scanners(key)
                 continue
             if existing.source != self._listed and self._lists(existing.source):
-                # The listed adapter was turned off. Register again to replace it.
+                # The listed adapter was turned off or unplugged.
+                # Register again to replace it.
                 self._unregister_adapter_scanners(key)
                 continue
             _adapter, effective_connectable, approved_set = target

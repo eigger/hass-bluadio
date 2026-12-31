@@ -30,7 +30,12 @@ def bluetooth(monkeypatch, request):
 def state(monkeypatch):
     state = _ble_state(BID)
 
-    async def request(self, method, path, *args, **kwargs):
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "ble/config":
+            state["ble_proxy"]["enabled"] = body["enabled"]
+            for adapter in state["ble_proxy"]["adapters"]:
+                cfg = body["adapters"].get(adapter["adapter_id"], {})
+                adapter["ble_enabled"] = body["enabled"] and cfg.get("role") == "dual"
         if path == "state":
             return deepcopy(state)
         if path == "update":
@@ -198,3 +203,91 @@ async def test_every_setting_has_a_name(hass, bluetooth, state, language):
             for option in kind.config["options"]:
                 key = f"{kind.config['translation_key']}.options.{option}"
                 assert choices[f"component.bluadio.selector.{key}"]
+
+
+FORM = {"role": "dual", "scan_mode": "active", "connect_enabled": False}
+
+
+async def test_audio_only_role_removes_the_adapter(hass, bluetooth, state):
+    entry = await start(hass, state["ble_proxy"]["adapters"][0]["adapter_id"])
+    assert listed(hass, entry)
+    flows = hass.config_entries.options
+    flow = await flows.async_init(entry.entry_id)
+    assert flow["last_step"] is True
+    done = await flows.async_configure(
+        flow["flow_id"], {**FORM, "use_bluetooth_proxy": True, "role": "audio_only"}
+    )
+    assert done["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options["ble_proxy"][BID]["enabled"] is True
+    assert not entry.runtime_data.ble._scanners
+    assert not listed(hass, entry)
+
+
+async def test_turning_off_needs_one_page(hass, bluetooth, state):
+    """Neither the other adapters nor a wrong address may keep BLE running."""
+    first = state["ble_proxy"]["adapters"][0]
+    aid = first["adapter_id"]
+    state["ble_proxy"]["adapters"].append({**first, "adapter_id": OTHER})
+    entry = await start(hass, aid, OTHER)
+    approved = [{"address": "AA:BB:CC:DD:EE:77", "address_type": "public"}]
+    saved = options(aid, OTHER)
+    for adapter in saved["ble_proxy"][BID]["adapters"].values():
+        adapter["approved_devices"] = approved
+    hass.config_entries.async_update_entry(entry, options=saved)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.options
+    flow = await flows.async_init(entry.entry_id)
+    assert flow["last_step"] is False
+    done = await flows.async_configure(
+        flow["flow_id"],
+        {**FORM, "use_bluetooth_proxy": False, "approved_devices": "wrong"},
+    )
+    assert done["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert state["ble_proxy"]["enabled"] is False
+    assert not entry.runtime_data.ble._scanners
+    assert not listed(hass, entry)
+    after = entry.options["ble_proxy"][BID]
+    assert after["enabled"] is False
+    for adapter in (aid, OTHER):
+        assert after["adapters"][adapter]["role"] == "dual"
+        assert after["adapters"][adapter]["approved_devices"] == approved
+
+
+async def test_second_page_can_be_shown_again(hass, bluetooth, state):
+    first = state["ble_proxy"]["adapters"][0]
+    state["ble_proxy"]["adapters"].append(
+        {**first, "adapter_id": OTHER, "name": "dongle"}
+    )
+    entry = await start(hass)
+    flows = hass.config_entries.options
+    flow = await flows.async_init(entry.entry_id)
+    await flows.async_configure(flow["flow_id"], {**FORM, "use_bluetooth_proxy": True})
+    again = await flows.async_configure(flow["flow_id"])
+    assert again["step_id"] == "ble_adapter"
+    assert again["description_placeholders"] == {"adapter": "dongle"}
+    assert again["last_step"] is True
+
+
+async def test_replaced_adapter_gives_way(hass, bluetooth, state):
+    first = state["ble_proxy"]["adapters"][0]
+    aid = first["adapter_id"]
+    other = {**first, "adapter_id": OTHER}
+    entry = await start(hass, aid, OTHER)
+    bridge = entry.runtime_data.bridges[BID]
+
+    async def report(*adapters):
+        state["ble_proxy"]["adapters"] = list(adapters)
+        for _ in range(2):
+            await bridge.async_refresh()
+            await hass.async_block_till_done()
+        return [e.unique_id for e in listed(hass, entry)]
+
+    # No adapter at all, as while BlueZ restarts, changes nothing.
+    assert await report() == [f"bluadio:{BID}:{aid}"]
+    assert await report(first, other) == [f"bluadio:{BID}:{aid}"]
+    # Once the listed one is gone, the running one takes over and keeps the entry.
+    assert await report(other) == [f"bluadio:{BID}:{OTHER}"]
+    assert await report(first, other) == [f"bluadio:{BID}:{OTHER}"]
