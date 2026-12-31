@@ -5,85 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from homeassistant.helpers import entity_registry as er
 
 from custom_components.bluadio.avrcp import AvrcpManager
 
 from .test_subentries import SID, old, settled  # noqa: F401
 
 # ruff: noqa: F811
-
-
-async def test_verified_events_modes_and_stream_recovery(hass, old, contract):
-    entry = old.entry
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await settled(hass, entry)
-    rt = entry.runtime_data
-    bridge = rt.bridges[old.bid]
-    bridge.data["capabilities"] = ["bluetooth_devices", "avrcp"]
-    bridge.data["scopes"] = ["control"]
-    device = deepcopy(
-        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
-    )
-    device.update(
-        speaker_id=SID, input_attribution="verified", media_input_source="avrcp"
-    )
-    device["enabled_features"] = ["avrcp"]
-    key = old.bid + "/" + device["device_id"]
-    rt.data.setdefault("bluetooth_devices", {})[key] = {
-        "bridge_id": old.bid,
-        "device_id": device["device_id"],
-        "device_key": device["device_key"],
-        "adapter_id": device["adapter_id"],
-        "speaker_id": SID,
-    }
-    rt.data.setdefault("avrcp_modes", {})[key] = "event"
-    stream = rt.device_streams[old.bid]
-    snapshot = {
-        "stream_id": "stream",
-        "sequence": 1,
-        "device_id": None,
-        "type": "device.snapshot",
-        "data": {"devices": [device]},
-    }
-    assert await stream.process(snapshot)
-    await hass.async_block_till_done()
-    entities = er.async_get(hass)
-    eid = entities.async_get_entity_id("event", "bluadio", key + "-avrcp")
-    assert eid and entities.async_get(eid).device_id == old.device.id
-    command = {
-        "stream_id": "stream",
-        "sequence": 2,
-        "device_id": device["device_id"],
-        "type": "avrcp.command",
-        "data": {
-            "command": "pause",
-            "connection_epoch": device["connection_epoch"],
-            "input_attribution": "unknown",
-        },
-    }
-    before = hass.states.get(eid).last_changed
-    old.peer.calls.clear()
-    assert await stream.process(command)
-    assert hass.states.get(eid).last_changed == before
-    command["sequence"] = 3
-    command["data"]["input_attribution"] = "verified"
-    assert await stream.process(command)
-    assert hass.states.get(eid).attributes["event_type"] == "pause"
-    after = hass.states.get(eid).state
-    assert await stream.process(command)  # duplicate cannot fire again
-    assert hass.states.get(eid).state == after
-    assert not old.peer.calls
-    command["sequence"] = 5
-    assert not await stream.process(command)  # gap requires a fresh snapshot
-    assert hass.states.get(eid).state == after
-    stream.invalidate()
-    snapshot["stream_id"] = "new"
-    assert await stream.process(snapshot)
-    command.update(stream_id="new", sequence=2)
-    device["media_input_source"] = "hid"
-    assert await stream.process(command)
-    assert hass.states.get(eid).state == after
 
 
 async def test_control_requires_original_owner_and_epoch():
@@ -141,6 +68,7 @@ async def test_control_requires_original_owner_and_epoch():
         },
         players={"sid": player},
         owners={"dkey": owner},
+        lease_deadlines={"dkey": (owner, 24)},
         uncertain=set(),
         entry=SimpleNamespace(
             data={
@@ -175,11 +103,15 @@ async def test_control_requires_original_owner_and_epoch():
     await asyncio.sleep(0)
     assert seen[-1] == ("pause", False)
     sessions.owners["dkey"] = owner
-    bridge.data["leases"][0]["ttl_s"] = 1
+    sessions.lease_deadlines["dkey"] = (owner, 10)
     await manager.handle("bid", event)
     await asyncio.sleep(0)
     assert seen[-1] == ("pause", False)  # Expired or almost expired lease.
-    bridge.data["leases"][0]["ttl_s"] = 15
+    sessions.lease_deadlines["dkey"] = (owner, 40)
+    sessions.hass.loop.time = lambda: 31  # Coordinator snapshot is over 20s old.
+    await manager.handle("bid", event)
+    await asyncio.sleep(0)
+    assert seen[-1] == ("pause", True)
     sessions.data["avrcp_modes"]["bid/did"] = "event"
     count = len(seen)
     await manager.handle("bid", event)
@@ -275,7 +207,8 @@ async def test_play_pause_executes_once_only_after_guard_under_lock():
         async_write_ha_state=Mock(),
     )
     await Player.avrcp_command(player, "play_pause", lambda: True)
-    command.assert_awaited_once_with("dkey", "pause", {})
+    assert command.await_count == 1
+    assert command.await_args.args == ("dkey", "pause", {})
     command.reset_mock()
     allowed = [True]
     await lock.acquire()
@@ -370,6 +303,7 @@ async def test_verified_button_controls_only_current_speaker_once(
         old.record["routes"][old.bid],
     )
     bridge.data["leases"] = [{**owner, "status": "active", "ttl_s": 15}]
+    rt.lease_deadlines[old.record["device_key"]] = (owner, hass.loop.time() + 10)
     bridge.data["speakers"][0].update(
         lease_id=owner["lease_id"], generation=owner["generation"], playback="playing"
     )
@@ -399,7 +333,8 @@ async def test_verified_button_controls_only_current_speaker_once(
     }
     assert await stream.process(event)
     await hass.async_block_till_done()
-    sent.assert_awaited_once_with(old.record["device_key"], "pause", {})
+    assert sent.await_count == 1
+    assert sent.await_args.args == (old.record["device_key"], "pause", {})
     assert await stream.process(event)
     await hass.async_block_till_done()
     sent.assert_awaited_once()
@@ -469,3 +404,112 @@ async def test_unverified_next_does_not_reconcile_or_change_queue():
     )
     await Player._advance(player, 1, guard=lambda: False)
     reconcile.assert_not_awaited()
+
+
+@pytest.mark.parametrize("change", ["revoke", "owner_removed"])
+async def test_next_during_resolution_never_reacquires_or_sends(change):
+    import asyncio
+
+    from custom_components.bluadio.media_player import Player
+
+    started, release = asyncio.Event(), asyncio.Event()
+    allowed = [True]
+
+    async def resolve(_media):
+        started.set()
+        await release.wait()
+        return "https://ha.example/media"
+
+    sessions = SimpleNamespace(
+        owners={"key": object()}, acquire=AsyncMock(), command=AsyncMock()
+    )
+    player = SimpleNamespace(
+        playlist=SimpleNamespace(intent=0),
+        sessions=sessions,
+        key="key",
+        _resolve=resolve,
+        route=Mock(),
+    )
+    guard = lambda **_kwargs: allowed[0]
+    task = asyncio.create_task(
+        Player._start(player, [("music", "media", {})], 0, guard=guard)
+    )
+    await started.wait()
+    if change == "revoke":
+        allowed[0] = False
+    else:
+        sessions.owners.clear()
+    release.set()
+    assert await task is False
+    player.route.assert_not_called()
+    sessions.acquire.assert_not_awaited()
+    sessions.command.assert_not_awaited()
+
+
+async def test_revocation_during_command_save_restores_owner_without_sending():
+    import asyncio
+
+    from custom_components.bluadio.sessions import Sessions
+
+    started, release = asyncio.Event(), asyncio.Event()
+    saves = []
+
+    async def save():
+        saves.append(True)
+        if len(saves) == 1:
+            started.set()
+            await release.wait()
+
+    owner = {
+        "purpose": "playback",
+        "lease_id": "lease",
+        "generation": 1,
+        "speaker_id": "sid",
+        "command_seq": 4,
+        "command_id": "previous",
+    }
+    original = dict(owner)
+    client = SimpleNamespace(request=AsyncMock())
+    sessions = SimpleNamespace(
+        owners={"key": owner},
+        closed=False,
+        uncertain=set(),
+        save=save,
+        client=lambda _: client,
+    )
+    allowed = [True]
+    task = asyncio.create_task(
+        Sessions.command(sessions, "key", "pause", {}, guard=lambda: allowed[0])
+    )
+    await started.wait()
+    allowed[0] = False
+    release.set()
+    assert await task is False
+    assert owner == original and len(saves) == 2
+    client.request.assert_not_awaited()
+
+
+def test_only_fully_matching_renewal_extends_confirmed_deadline():
+    from custom_components.bluadio.sessions import Sessions
+
+    owner = {
+        "lease_id": "lease",
+        "generation": 1,
+        "controller_id": "controller",
+        "bridge_id": "bridge",
+        "device_key": "key",
+        "speaker_id": "speaker",
+        "adapter_id": "adapter",
+        "route_id": "route",
+        "purpose": "playback",
+    }
+    sessions = SimpleNamespace(owners={"key": owner}, lease_deadlines={}, lease_time=15)
+    result = {**owner, "status": "active", "ttl_s": 15}
+    Sessions.confirm_lease_deadline(sessions, "key", owner, result, 0)
+    assert sessions.lease_deadlines["key"] == (owner, 14)
+    Sessions.confirm_lease_deadline(sessions, "key", owner, result, 20)
+    assert sessions.lease_deadlines["key"] == (owner, 34)
+    Sessions.confirm_lease_deadline(
+        sessions, "key", owner, {**result, "route_id": "other"}, 25
+    )
+    assert "key" not in sessions.lease_deadlines

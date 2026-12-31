@@ -1,7 +1,5 @@
 """Verified AVRCP input and explicitly approved playback control."""
 
-import math
-
 from .api import BridgeError
 
 COMMANDS = ("play", "pause", "play_pause", "stop", "next", "previous")
@@ -86,16 +84,12 @@ class AvrcpManager:
         play = getattr(playlist, "play", None)
         intent = getattr(playlist, "intent", None)
 
-        def guard():
+        def guard(*, reserved=False):
             match = self.eligible(bridge_id, event, "control")
             current = self.sessions.owners.get(record["device_key"])
             speaker = self.sessions.entry.data.get("speakers", {}).get(sid, {})
             bridge = self.sessions.bridges.get(bridge_id)
-            elapsed = (
-                self.sessions.hass.loop.time() - bridge.observed_at
-                if bridge
-                else float("inf")
-            )
+            deadline = self.sessions.lease_deadlines.get(record["device_key"])
             leases = (
                 bridge.data.get("leases", [])
                 if bridge and isinstance(bridge.data, dict)
@@ -138,10 +132,6 @@ class AvrcpManager:
                             "purpose",
                         )
                     )
-                    and type(lease.get("ttl_s")) in (int, float)
-                    and math.isfinite(lease["ttl_s"])
-                    and lease["ttl_s"] > elapsed + 1
-                    and lease["ttl_s"] <= self.sessions.lease_time + 1
                     for lease in leases
                 )
             )
@@ -151,7 +141,8 @@ class AvrcpManager:
                 and current.get("accepted") is True
                 and current.get("lease_id") == lease_id
                 and current.get("generation") == generation
-                and current.get("command_seq") == command_seq
+                and (current.get("command_seq") or 0)
+                == (command_seq or 0) + int(reserved)
                 and getattr(player, "playlist", None) is playlist
                 and getattr(playlist, "play", None) == play
                 and getattr(playlist, "intent", None) == intent
@@ -166,7 +157,9 @@ class AvrcpManager:
                 and record["device_key"] not in self.sessions.uncertain
                 and bridge
                 and bridge.last_update_success
-                and elapsed >= 0
+                and deadline is not None
+                and deadline[0] is owner
+                and self.sessions.hass.loop.time() < deadline[1]
                 and lease_ok
                 and player._reported()
                 and self.sessions.players.get(sid) is player

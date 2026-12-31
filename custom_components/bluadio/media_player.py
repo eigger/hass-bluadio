@@ -444,7 +444,7 @@ class Player(MediaPlayerEntity):
             if not keep:
                 self.playlist.next_items = 0
 
-    async def _start(self, queue, index, *, single=False, completed=None):
+    async def _start(self, queue, index, *, single=False, completed=None, guard=None):
         intent = self.playlist.intent
         if completed:
             async with asyncio.timeout(10):
@@ -462,6 +462,8 @@ class Player(MediaPlayerEntity):
             url = await self._resolve(queue[index][1])
             if intent != self.playlist.intent:
                 return
+        if guard is not None and (not guard() or self.key not in self.sessions.owners):
+            return False
         if not (route := self.route()):
             raise BridgeError.translated(
                 "adapter_busy" if self.route(free=False) else "route"
@@ -470,6 +472,8 @@ class Player(MediaPlayerEntity):
         self._held = MediaPlayerState.BUFFERING
         try:
             if self.key not in self.sessions.owners:
+                if guard is not None:
+                    return False
                 await self.sessions.acquire(
                     self.key,
                     self.unique_id,
@@ -492,13 +496,20 @@ class Player(MediaPlayerEntity):
                 args["output_preference"] = preference
             if state.get("player_extensions") == 1:
                 args.update(hold_at_end=not single, sound_mode=self.sound_mode)
-            await self.sessions.command(self.key, "play_url", args)
+            if guard is not None:
+                if not guard() or not await self.sessions.command(
+                    self.key, "play_url", args, guard=lambda: guard(reserved=True)
+                ):
+                    return False
+            else:
+                await self.sessions.command(self.key, "play_url", args)
             owner = self.sessions.owners.get(self.key)
             if owner:
                 self.playlist.play = owner["lease_id"], owner["command_seq"]
                 self.playlist.receipt = owner.get("command_id")
                 self.playlist.items, self.playlist.index = queue, index
                 self._metadata(queue[index])
+            return True
         finally:
             self._held = None
             # A short track may have finished before the POST response arrived.
@@ -574,7 +585,9 @@ class Player(MediaPlayerEntity):
             ):
                 pick = random.randrange(index, len(queue))
                 queue[index], queue[pick] = queue[pick], queue[index]
-            await self._start(queue, index, completed=completed)
+            started = await self._start(queue, index, completed=completed, guard=guard)
+            if guard is not None and not started:
+                return
             if pinned:
                 self.playlist.next_items -= 1
             elif step < 0:
@@ -713,7 +726,10 @@ class Player(MediaPlayerEntity):
             if (command, state) not in (("play", "paused"), ("pause", "playing")):
                 return
             await self.sessions.command(
-                self.key, "resume" if command == "play" else "pause", {}
+                self.key,
+                "resume" if command == "play" else "pause",
+                {},
+                guard=lambda: guard(reserved=True),
             )
             self.async_write_ha_state()
 
