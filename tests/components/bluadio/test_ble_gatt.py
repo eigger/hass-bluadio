@@ -740,6 +740,8 @@ async def test_r12_delayed_resync_does_not_drop_newer_connection(hass, monkeypat
     addr_old = "11:22:33:44:55:66"
     addr_new = "11:22:33:44:55:77"
     state = _setup_state(bid, aid)
+    state["ble_proxy"]["adapters"][0]["slots_total"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_free"] = 2
     next_handle = iter(["handle-old", "handle-new"])
     resync_calls = []
 
@@ -1226,5 +1228,160 @@ async def test_r17_new_connection_before_state_refresh_survives_epoch_update(
     await mgr.sync_bridge(bid)
     assert client_legacy.is_connected is False
     assert client_new.is_connected is False
+
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_item2_unresolved_empty_services_lost_response_and_orphan_cleanup(
+    hass, monkeypatch
+):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr = "11:22:33:44:55:66"
+    state = _setup_state(bid, aid)
+    calls = []
+    mode = ["unresolved"]
+    seen_timeouts = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        calls.append((method, path, body, kwargs.get("params")))
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            seen_timeouts.append((body["timeout_s"], kwargs.get("timeout")))
+            if mode[0] == "lost":
+                raise BridgeError("lost")
+            return {
+                "connection_handle": "h-test",
+                "session_generation": 1,
+                "epoch": "epoch-1",
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": mode[0] != "unresolved",
+            }
+        if path == "ble/connections/h-test/services":
+            if mode[0] == "empty_services":
+                return {"connection_handle": "h-test", "services": []}
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path.startswith("ble/requests/") and method == "DELETE":
+            return {"status": "cancelled", "disconnected": True}
+        if path.startswith("ble/connections/") and method == "DELETE":
+            return {"connection_handle": path.split("/")[-1], "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+
+    # 1) services_resolved=False rejected and disconnected immediately.
+    c1 = BluadioBleakClient(dev, manager=mgr, timeout=10.0)
+    with pytest.raises(BleakError, match="did not resolve"):
+        await c1.connect()
+    assert not c1.is_connected
+    assert any(m == "DELETE" and p == "ble/connections/h-test" for m, p, *_ in calls)
+    assert seen_timeouts[-1] == (10.0, 15.0)
+
+    # 2) Empty GATT services list rejected and disconnected immediately.
+    calls.clear()
+    mode[0] = "empty_services"
+    c2 = BluadioBleakClient(dev, manager=mgr, timeout=10.0)
+    with pytest.raises(BleakError, match="no GATT services"):
+        await c2.connect()
+    assert not c2.is_connected
+    assert any(m == "DELETE" and p == "ble/connections/h-test" for m, p, *_ in calls)
+
+    # 3) Lost HTTP response triggers DELETE ble/requests/{rid}, and pair=True aligns >=30s.
+    calls.clear()
+    mode[0] = "lost"
+    c3 = BluadioBleakClient(dev, manager=mgr, timeout=10.0)
+    with pytest.raises(BleakError):
+        await c3.connect(pair=True)
+    assert seen_timeouts[-1] == (30.0, 35.0)
+    assert any(m == "DELETE" and p.startswith("ble/requests/") for m, p, *_ in calls)
+
+    # 4) Orphaned remote handle in snapshot is released via DELETE ble/connections/{handle}.
+    calls.clear()
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}",
+            "generation": 1,
+            "seq": 2,
+            "type": "ble.snapshot",
+            "data": {
+                "version": 1,
+                "enabled": True,
+                "generation": 1,
+                "adapters": state["ble_proxy"]["adapters"],
+                "connections": [
+                    {
+                        "connection_handle": "h-orphan",
+                        "request_id": "00000000-0000-4000-8000-000000000099",
+                        "session_generation": 1,
+                        "adapter_id": aid,
+                        "connected": True,
+                        "mtu": 23,
+                    }
+                ],
+            },
+        },
+    )
+    await hass.async_block_till_done()
+    assert any(m == "DELETE" and p == "ble/connections/h-orphan" for m, p, *_ in calls)
 
     await hass.config_entries.async_unload(entry.entry_id)

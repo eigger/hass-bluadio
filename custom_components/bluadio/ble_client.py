@@ -194,6 +194,10 @@ class BluadioBleakClient(BaseBleakClient):
             )
         client = self._client()
         req_id = str(uuid4())
+        base = max(1.0, min(60.0, float(self._timeout)))
+        req_timeout_s = min(60.0, max(30.0, base) if pair else base)
+        http_timeout = req_timeout_s + 5.0
+        mgr.begin_connect(self._bridge_id, self._adapter_id, req_id)
         try:
             resp = await client.request(
                 "POST",
@@ -203,19 +207,26 @@ class BluadioBleakClient(BaseBleakClient):
                     "adapter_id": self._adapter_id,
                     "address": self.address,
                     "address_type": self._address_type,
-                    "timeout_s": max(1.0, min(60.0, float(self._timeout))),
+                    "timeout_s": req_timeout_s,
                     "pair": bool(pair),
                 },
-                timeout=max(5.0, float(self._timeout) + 5.0),
+                timeout=http_timeout,
             )
         except asyncio.CancelledError:
+            mgr.schedule_cancel_connect(self._bridge_id, self._adapter_id, req_id)
             mgr.record_connect_failure(self._bridge_id, "cancelled")
             raise
         except BridgeError as err:
+            if err.status is None:
+                await mgr.cancel_connect_request(
+                    self._bridge_id, self._adapter_id, req_id
+                )
             mgr.record_connect_failure(self._bridge_id, err.code or "connection_failed")
             raise BleakError(
                 f"Bluadio BLE connect failed ({err.code or 'connection_failed'})."
             ) from err
+        finally:
+            mgr.end_connect(self._bridge_id, self._adapter_id, req_id)
 
         handle = resp.get("connection_handle")
         generation = resp.get("session_generation")
@@ -232,6 +243,10 @@ class BluadioBleakClient(BaseBleakClient):
         )
         self._mtu = int(resp.get("mtu", 23))
         self._paired = bool(resp.get("paired", False))
+        if resp.get("services_resolved") is not True:
+            mgr.record_connect_failure(self._bridge_id, "services_unresolved")
+            await self.disconnect()
+            raise BleakError("Bluadio BLE device did not resolve GATT services.")
         self._connected = True
         mgr.register_client(handle, self)
         try:
@@ -252,7 +267,10 @@ class BluadioBleakClient(BaseBleakClient):
             params={"generation": str(gen), "refresh": "true" if refresh else "false"},
             timeout=self._timeout,
         )
-        self._build_services(list(resp.get("services", [])))
+        raw_services = list(resp.get("services", []))
+        if not raw_services:
+            raise BleakError("Bluadio BLE device returned no GATT services.")
+        self._build_services(raw_services)
         self._services_changed = False
 
     async def clear_cache(self) -> bool:

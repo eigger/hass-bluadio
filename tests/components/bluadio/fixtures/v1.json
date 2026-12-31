@@ -822,6 +822,7 @@
           "connections": [
             {
               "connection_handle": "00000000-0000-4000-8000-000000000010",
+              "request_id": "00000000-0000-4000-8000-000000000011",
               "session_generation": 1,
               "adapter_id": "adapter-demo",
               "address_suffix": "55:66",
@@ -832,6 +833,29 @@
               "services_changed": false
             }
           ]
+        }
+      },
+      "GET /v1/ble/requests/{request_id}": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "status": "succeeded",
+          "op": "connect",
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "error_code": null
+        }
+      },
+      "DELETE /v1/ble/requests/{request_id}": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "request_id": "00000000-0000-4000-8000-000000000011",
+          "status": "cancelled",
+          "op": "connect",
+          "connection_handle": "00000000-0000-4000-8000-000000000010",
+          "error_code": "cancelled",
+          "disconnected": true
         }
       },
       "POST /v1/ble/connections": {
