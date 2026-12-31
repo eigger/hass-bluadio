@@ -59,6 +59,7 @@ class BluadioBleakClient(BaseBleakClient):
         self._manager = manager or kwargs.get("manager")
         self._handle: str | None = None
         self._generation: int | None = None
+        self._epoch: str | None = None
         self._mtu: int = 23
         self._connected = False
         self._paired = False
@@ -172,6 +173,7 @@ class BluadioBleakClient(BaseBleakClient):
             self._manager.unregister_client(self._handle, self)
         self._handle = None
         self._generation = None
+        self._epoch = None
         if was and self._disconnected_callback is not None:
             self._disconnected_callback()
 
@@ -222,6 +224,7 @@ class BluadioBleakClient(BaseBleakClient):
             raise BleakError("Bluadio returned an invalid BLE connection handle.")
         self._handle = handle
         self._generation = generation
+        self._epoch = mgr.bridge_epoch(self._bridge_id)
         self._mtu = int(resp.get("mtu", 23))
         self._paired = bool(resp.get("paired", False))
         self._connected = True

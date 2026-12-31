@@ -95,6 +95,7 @@ class BleProxyManager:
         self._client_seq = 0
         self._client_registered_seq: dict[str, int] = {}
         self._resync_seq: dict[str, int] = {}
+        self._bridge_epochs: dict[str, str] = {}
         self._ws_tasks: dict[str, asyncio.Task] = {}
         self._errors: dict[str, str] = {}
         self._connect_failures: dict[str, int] = {}
@@ -246,6 +247,14 @@ class BleProxyManager:
         if task := self._ws_tasks.pop(bridge_id, None):
             task.cancel()
 
+    def bridge_epoch(self, bridge_id: str) -> str | None:
+        bridge = self.sessions.bridges.get(bridge_id)
+        if bridge and bridge.last_update_success and bridge.data:
+            epoch = bridge.data.get("epoch")
+            if isinstance(epoch, str) and epoch:
+                return epoch
+        return self._bridge_epochs.get(bridge_id)
+
     def _disconnect_bridge_clients(self, bridge_id: str) -> None:
         for handle, client in list(self._clients.items()):
             if client._bridge_id == bridge_id:
@@ -263,6 +272,17 @@ class BleProxyManager:
         bridge = self.sessions.bridges.get(bridge_id)
         if not bridge:
             return
+        if bridge.last_update_success and (epoch := self.bridge_epoch(bridge_id)):
+            prev_epoch = self._bridge_epochs.get(bridge_id)
+            for handle, client in list(self._clients.items()):
+                if (
+                    client._bridge_id == bridge_id
+                    and client._epoch is not None
+                    and client._epoch != epoch
+                ):
+                    client._mark_disconnected()
+            if prev_epoch != epoch:
+                self._bridge_epochs[bridge_id] = epoch
         opts = self.bridge_options(bridge_id)
         # Always enforce an offline disable FIRST before starting any BLE work.
         if self.is_pending_disable(bridge_id) or not opts["enabled"]:
@@ -447,6 +467,7 @@ class BleProxyManager:
         generation: int | None,
         *,
         max_registered_seq: int | None = None,
+        authoritative: bool = False,
     ) -> None:
         live_handles = {
             c.get("connection_handle"): c for c in connections if isinstance(c, dict)
@@ -457,13 +478,14 @@ class BleProxyManager:
             remote = live_handles.get(handle)
             remote_gen = remote.get("session_generation") if remote else None
             if not remote:
-                if type(generation) is int and client._generation > generation:
-                    continue
                 if (
                     max_registered_seq is not None
                     and self._client_registered_seq.get(handle, 0) > max_registered_seq
                 ):
-                    if type(generation) is int and client._generation < generation:
+                    if authoritative:
+                        if type(generation) is int and client._generation != generation:
+                            client._mark_disconnected()
+                    elif type(generation) is int and client._generation < generation:
                         client._mark_disconnected()
                     continue
                 client._mark_disconnected()
@@ -501,7 +523,13 @@ class BleProxyManager:
             max_registered_seq=start_client_seq,
         )
 
-    def handle_event(self, bridge_id: str, event: dict[str, Any]) -> None:
+    def handle_event(
+        self,
+        bridge_id: str,
+        event: dict[str, Any],
+        *,
+        snapshot_max_seq: int | None = None,
+    ) -> None:
         """Process one event from ``/v1/ble/events``."""
         if self._closed or self.is_pending_disable(bridge_id):
             return
@@ -537,7 +565,13 @@ class BleProxyManager:
                     if type(data.get("generation")) is int
                     else (gen if type(gen) is int else None)
                 )
-                self._reconcile_connections(bridge_id, data["connections"], snap_gen)
+                self._reconcile_connections(
+                    bridge_id,
+                    data["connections"],
+                    snap_gen,
+                    max_registered_seq=snapshot_max_seq,
+                    authoritative=True,
+                )
             self._notify_listeners()
             return
         aid = data.get("adapter_id")
@@ -587,8 +621,16 @@ class BleProxyManager:
             ):
                 return
             try:
+                ws_open_client_seq = self._client_seq
+                first_snapshot = True
                 async for event in bridge.client.ble_events():
-                    self.handle_event(bridge_id, event)
+                    if first_snapshot and event.get("type") == "ble.snapshot":
+                        self.handle_event(
+                            bridge_id, event, snapshot_max_seq=ws_open_client_seq
+                        )
+                        first_snapshot = False
+                    else:
+                        self.handle_event(bridge_id, event)
                     delay = 1
             except asyncio.CancelledError:
                 raise

@@ -894,3 +894,179 @@ async def test_r12_delayed_resync_does_not_drop_newer_connection(hass, monkeypat
     assert client_new.is_connected is True
 
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_r15_service_restart_generation_reset_clears_stale_connections(
+    hass, monkeypatch
+):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr = "11:22:33:44:55:66"
+    addr2 = "11:22:33:44:55:77"
+    state = _setup_state(bid, aid)
+    state["epoch"] = "epoch-1"
+    state["ble_proxy"]["generation"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_total"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_free"] = 2
+    post_queue = iter(
+        [
+            {"connection_handle": "h-gen2", "session_generation": 2},
+            {"connection_handle": "h-epoch", "session_generation": 2},
+            {"connection_handle": "h-pre", "session_generation": 2},
+            {"connection_handle": "h-post", "session_generation": 1},
+        ]
+    )
+    resync_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            item = next(post_queue)
+            return {
+                **item,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections" and method == "GET":
+            started = asyncio.Event()
+            release = asyncio.Event()
+            resync_calls.append((started, release))
+            started.set()
+            await release.wait()
+            return {"generation": 1, "connections": []}
+        if path.startswith("ble/connections/") and path.endswith("/services"):
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path.startswith("ble/connections/") and method == "DELETE":
+            return {"connection_handle": path.split("/")[-1], "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 2,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"},
+                                {"address": addr2, "address_type": "public"},
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    dev2 = BLEDevice(
+        addr2,
+        "Sensor2",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+
+    # Scenario A: Fresh WS initial snapshot with generation reset 2 -> 1 clears old client.
+    disc_a = []
+    client_old = BluadioBleakClient(
+        dev, disconnected_callback=lambda: disc_a.append(True), manager=mgr
+    )
+    await client_old.connect()
+    assert client_old.is_connected is True
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}",
+            "generation": 1,
+            "seq": 1,
+            "type": "ble.snapshot",
+            "data": {
+                "version": 1,
+                "enabled": True,
+                "generation": 1,
+                "adapters": state["ble_proxy"]["adapters"],
+                "connections": [],
+            },
+        },
+    )
+    assert client_old.is_connected is False
+    assert disc_a == [True]
+
+    # Scenario B: GET /v1/state epoch change on restart clears stale client.
+    client_epoch = BluadioBleakClient(dev, manager=mgr)
+    await client_epoch.connect()
+    assert client_epoch.is_connected is True
+    state["epoch"] = "epoch-2"
+    state["ble_proxy"]["generation"] = 1
+    await entry.runtime_data.bridges[bid].async_refresh()
+    await mgr.sync_bridge(bid)
+    assert client_epoch.is_connected is False
+
+    # Scenario C: HTTP resync with generation reset 2 -> 1 clears stale client while
+    # preserving R12 delayed-response protection for a newer connection.
+    client_pre = BluadioBleakClient(dev, manager=mgr)
+    await client_pre.connect()
+    assert client_pre.is_connected is True
+
+    resync = asyncio.create_task(mgr._resync_connections(bid))
+    while len(resync_calls) < 1:
+        await asyncio.sleep(0)
+    await resync_calls[0][0].wait()
+
+    client_post = BluadioBleakClient(dev2, manager=mgr)
+    await client_post.connect()
+    assert client_post.is_connected is True
+
+    resync_calls[0][1].set()
+    await resync
+    assert client_pre.is_connected is False
+    assert client_post.is_connected is True
+
+    await hass.config_entries.async_unload(entry.entry_id)
