@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 · 2026-12-31
 
 - Follow a proxy to its new IP address, for example from Wi-Fi to Ethernet, without registering it again. The new address is used only when the registered one stops answering and the pinned certificate and proxy ID match. Stop playback before moving a proxy, because it may end during the move.
 - Name proxies by their ID, such as **Bluadio 1a2b3c4d**, instead of their IP address. Forms show the address next to the name. Names you gave and existing entity IDs do not change.
 - **Check your automations:** for proxies without a name of your own, the options of a speaker's proxy select and the `proxy` attribute now show the new name instead of the IP address.
+- **Known problem:** Do not use the Bluetooth proxy for now. On a Raspberry Pi with Wi-Fi and built-in Bluetooth, playback stops after about 40 seconds while scanning. Keep **Use Bluetooth proxy** off.
+- Tested with simulated proxies against Home Assistant 2026.8.0 and 2026.10.4. Moving a real proxy from Wi-Fi to Ethernet is not yet verified. If the address does not change by itself, use **Reconfigure**.
 
 - 프록시의 IP 주소가 Wi-Fi에서 유선랜으로 바뀌는 등 달라져도 다시 등록하지 않고 따라갑니다. 등록된 주소가 응답하지 않고, 고정한 인증서와 프록시 ID가 일치할 때만 새 주소를 사용합니다. 옮기는 동안 재생이 끝날 수 있으니 먼저 재생을 멈추세요.
 - 프록시 이름을 IP 주소 대신 **Bluadio 1a2b3c4d**처럼 ID로 표시합니다. 설정 화면에는 주소를 함께 보여 줍니다. 직접 붙인 이름과 기존 엔티티 ID는 바뀌지 않습니다.
 - **자동화 확인:** 이름을 직접 붙이지 않은 프록시는 스피커의 프록시 선택 항목과 `proxy` 속성이 IP 주소 대신 새 이름으로 바뀝니다.
+- **알려진 문제:** Bluetooth 프록시는 당분간 사용하지 마세요. Wi-Fi와 내장 Bluetooth를 쓰는 라즈베리 파이에서 스캔 중 재생하면 약 40초 만에 끊깁니다. **Bluetooth 프록시 사용**을 끈 상태로 두세요.
+- Home Assistant 2026.8.0과 2026.10.4에서 모의 프록시로 검증했습니다. 실제 프록시를 Wi-Fi에서 유선랜으로 옮기는 시험은 아직 하지 않았습니다. 주소가 자동으로 바뀌지 않으면 **재구성**을 이용하세요.
 
 ## 0.9.1 · 2026-12-31
 
