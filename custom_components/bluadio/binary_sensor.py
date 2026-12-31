@@ -8,7 +8,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
-from .registry import PROXY, SPEAKER, group, speaker_device
+from .registry import PROXY, SPEAKER, device_subentry, group, speaker_device
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -39,6 +39,37 @@ async def async_setup_entry(hass, entry, async_add_entities):
         add(sid)
     for bid in sessions.bridges:
         add_proxy(bid)
+
+    added_devices = set()
+
+    def discover_devices():
+        for key in sessions.data.get("bluetooth_devices", {}):
+            if key not in added_devices:
+                added_devices.add(key)
+                target = device_subentry(
+                    sessions, sessions.data["bluetooth_devices"][key]
+                )
+                async_add_entities(
+                    [DeviceConnection(sessions, key)], config_subentry_id=target
+                )
+
+    def reset_devices():
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        added_devices.intersection_update(
+            key
+            for key in added_devices
+            if registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, key + "-device-connection"
+            )
+        )
+
+    sessions.device_callbacks.append(discover_devices)
+    sessions.device_reset_callbacks.append(reset_devices)
+    entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_devices))
+    entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset_devices))
+    discover_devices()
 
 
 class Status(BinarySensorEntity):
@@ -113,3 +144,71 @@ class Connection(BinarySensorEntity):
     async def async_added_to_hass(self):
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+
+
+class DeviceConnection(BinarySensorEntity):
+    """Report a registered device's connection without changing its link."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+    _attr_translation_key = "bluetooth_device_connection"
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        record = sessions.data["bluetooth_devices"][key]
+        self._attr_unique_id = key + "-device-connection"
+        sid = record.get("speaker_id")
+        speaker = sessions.entry.data.get("speakers", {}).get(sid, {})
+        if speaker.get("device_key") == record["device_key"] and record[
+            "bridge_id"
+        ] in speaker.get("routes", {}):
+            self._attr_device_info = speaker_device(sessions, sid)
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, "bluetooth:" + key)},
+                name=record.get("name") or "Bluetooth device",
+                model="Bluetooth device",
+            )
+
+    def device_state(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        if not record:
+            return None
+        stream = self.sessions.device_streams.get(record["bridge_id"])
+        if not stream or not stream.available or not stream.supported():
+            return None
+        return stream.devices.get(record["device_id"])
+
+    @property
+    def available(self):
+        return self.device_state() is not None
+
+    @property
+    def is_on(self):
+        device = self.device_state()
+        value = device.get("connected") if device else None
+        return value if type(value) is bool else None
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "cleanup_pending": self.key in self.sessions.data.get("device_disable", {}),
+            "removal_pending": self.key
+            in self.sessions.data.get("device_removals", {}),
+            "action_pending": self.key in self.sessions.data.get("device_actions", {}),
+            "cleanup_error": self.sessions.data.get("device_disable", {})
+            .get(self.key, {})
+            .get("rejected"),
+            "removal_error": self.sessions.data.get("device_removals", {})
+            .get(self.key, {})
+            .get("rejected"),
+        }
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )

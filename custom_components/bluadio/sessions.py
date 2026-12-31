@@ -13,6 +13,8 @@ from .api import BridgeError
 from .const import DOMAIN
 from .registry import PROXY, SPEAKER, link, mark_deleted, proxy_choice, proxy_name
 
+DEVICE_CLEANUP_INTERVAL = 15
+
 
 def newer_records():
     return ConfigEntryError(
@@ -72,8 +74,98 @@ class Sessions:
         self.removing = set()  # Proxies being removed. Nothing may start there.
         self.unchecked = set(bridges)
         self.seen = set()
+        self.device_removal_tasks = set()
+        self.device_disable_tasks = set()
         self.closed = False
         self.retired = False
+
+    def restart_device_stream(self, bridge_id):
+        """Reopen the stream to obtain an authoritative post-registration snapshot."""
+        if self.closed:
+            return
+        if task := self.device_stream_tasks.get(bridge_id):
+            task.cancel()
+        stream = self.device_streams[bridge_id]
+        stream.invalidate()
+        self.device_stream_tasks[bridge_id] = self.entry.async_create_background_task(
+            self.hass, stream.watch(), "Bluadio device events"
+        )
+
+    def device_changed(self):
+        """Notify device entities and discovery after a confirmed state change."""
+        for callback in tuple(self.device_callbacks):
+            callback()
+        self.schedule_device_cleanup()
+
+    def schedule_device_cleanup(self):
+        if self.closed:
+            return
+        for key in tuple(self.data.get("device_disable", {})):
+            if key not in self.device_disable_tasks:
+                self.device_disable_tasks.add(key)
+                self.entry.async_create_background_task(
+                    self.hass,
+                    self.process_device_disable(key),
+                    "Bluadio device cleanup",
+                )
+        for key in tuple(self.data.get("device_removals", {})):
+            if key not in self.device_removal_tasks:
+                self.device_removal_tasks.add(key)
+                self.entry.async_create_background_task(
+                    self.hass,
+                    self.process_device_removal(key),
+                    "Bluadio device removal",
+                )
+
+    async def watch_device_cleanup(self):
+        """Periodically look up uncertain outcomes; never replay a sent request."""
+        while not self.closed:
+            self.schedule_device_cleanup()
+            await asyncio.sleep(DEVICE_CLEANUP_INTERVAL)
+
+    async def process_device_disable(self, key):
+        try:
+            await self.device_registrations.process_disable(key)
+        except BridgeError:
+            pass
+        finally:
+            self.device_disable_tasks.discard(key)
+
+    async def process_device_removal(self, key):
+        try:
+            if await self.device_registrations.process_remove(key):
+                from homeassistant.helpers import device_registry as dr
+                from homeassistant.helpers import entity_registry as er
+
+                registry = er.async_get(self.hass)
+                for platform, suffix in (
+                    ("binary_sensor", "-device-connection"),
+                    ("button", "-device-connect"),
+                    ("button", "-device-disconnect"),
+                ):
+                    entity_id = registry.async_get_entity_id(
+                        platform, DOMAIN, key + suffix
+                    )
+                    if (
+                        entity_id
+                        and registry.async_get(entity_id).config_entry_id
+                        == self.entry.entry_id
+                    ):
+                        registry.async_remove(entity_id)
+                devices = dr.async_get(self.hass)
+                device = devices.async_get_device_by_identifier(
+                    (DOMAIN, "bluetooth:" + key), self.entry.entry_id
+                )
+                if (
+                    device
+                    and device.identifiers == {(DOMAIN, "bluetooth:" + key)}
+                    and device.config_entries == {self.entry.entry_id}
+                ):
+                    devices.async_remove_device(device.id)
+        except BridgeError:
+            pass  # Keep the pending record for a later lookup.
+        finally:
+            self.device_removal_tasks.discard(key)
 
     def candidates(self, *, candidate_ids=None):
         """Return one entry per device and adapter, taken from the latest scan.

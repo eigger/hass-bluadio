@@ -1,0 +1,785 @@
+"""Authoritative Bluetooth device snapshots for one authenticated proxy."""
+
+import asyncio
+import re
+from urllib.parse import quote
+
+import aiohttp
+
+from .api import BridgeError
+
+
+def display_device_name(device):
+    """Keep a readable name without control characters or hardware addresses."""
+    value = (
+        device.get("display_name") or device.get("name") or device.get("device_name")
+    )
+    if not isinstance(value, str):
+        return "Bluetooth device"
+    value = re.sub(r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", "[address]", value)
+    return (
+        "".join(char for char in value if char.isprintable()).strip()[:80]
+        or "Bluetooth device"
+    )
+
+
+class DeviceStream:
+    """Track state only; input events are never replayed or turned into commands."""
+
+    def __init__(self, bridge, changed):
+        self.bridge = bridge
+        self.changed = changed
+        self.devices = {}
+        self.available = False
+        self.stream_id = None
+        self.sequence = 0
+
+    def supported(self):
+        return bool(
+            self.bridge.last_update_success
+            and self.bridge.data
+            and isinstance(self.bridge.data.get("capabilities"), list)
+            and "bluetooth_devices" in self.bridge.data["capabilities"]
+            and isinstance(self.bridge.data.get("scopes"), list)
+            and "control" in self.bridge.data["scopes"]
+        )
+
+    def invalidate(self):
+        self.available = False
+        self.stream_id = None
+        self.sequence = 0
+        self.changed()
+
+    def snapshot(self, data):
+        devices = data.get("devices") if isinstance(data, dict) else None
+        if not isinstance(devices, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("device_id"), str)
+            for item in devices
+        ):
+            raise ValueError("Invalid device snapshot")
+        ids = [item["device_id"] for item in devices]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate device identity")
+        self.devices = dict(zip(ids, devices, strict=True))
+        self.available = True
+        self.changed()
+
+    async def process(self, event):
+        """Return False to reopen the stream after a gap or invalid event."""
+        if not isinstance(event, dict):
+            return False
+        stream = event.get("stream_id")
+        seq = event.get("sequence")
+        if not isinstance(stream, str) or not stream or type(seq) is not int or seq < 1:
+            return False
+        if self.stream_id is None:
+            if seq != 1 or event.get("type") != "device.snapshot":
+                return False
+            self.snapshot(event.get("data"))
+            self.stream_id, self.sequence = stream, seq
+            return True
+        if stream != self.stream_id:
+            return False
+        if seq <= self.sequence:
+            return True
+        if seq != self.sequence + 1:
+            return False
+        self.sequence = seq
+        # Reopen to obtain a snapshot ordered after this connection.
+        return event.get("type") not in (
+            "device.connected",
+            "device.disconnected",
+            "device.capabilities_changed",
+        )
+
+    async def watch(self):
+        delay = 1
+        while True:
+            if not self.supported():
+                self.invalidate()
+                await asyncio.sleep(30)
+                continue
+            try:
+                async for event in self.bridge.client.device_events():
+                    if not self.supported() or not await self.process(event):
+                        break
+                    delay = 1
+            except (
+                aiohttp.ClientError,
+                BridgeError,
+                ValueError,
+                TypeError,
+                OSError,
+                TimeoutError,
+            ):
+                pass
+            self.invalidate()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+
+class DeviceRegistrations:
+    """Persist intent before submitting; an uncertain result is never resent."""
+
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self.lock = asyncio.Lock()
+
+    async def register(self, bridge_id, candidate, pairing_mode="just_works"):
+        from uuid import uuid4
+
+        sessions = self.sessions
+        if pairing_mode not in ("just_works", "display_pin"):
+            raise BridgeError("Choose a supported pairing method.")
+        bridge = sessions.bridges[bridge_id]
+        if not DeviceStream(bridge, lambda: None).supported() or sessions.closed:
+            raise BridgeError("Proxy unavailable or Bluetooth devices unsupported.")
+        required = ("scan_id", "candidate_id", "device_key", "adapter_id")
+        if any(
+            not isinstance(candidate.get(k), str) or not candidate[k] for k in required
+        ):
+            raise BridgeError("Scan again and select a current candidate.")
+        async with self.lock:
+            if sessions.closed or bridge_id in sessions.removing:
+                raise BridgeError("Proxy is being removed. Choose another proxy.")
+            if any(
+                speaker.get("deleting")
+                and speaker.get("device_key") == candidate["device_key"]
+                for speaker in sessions.entry.data.get("speakers", {}).values()
+            ):
+                raise BridgeError("Speaker removal is pending. Wait for it to finish.")
+            pending = sessions.data.setdefault("device_registrations", {})
+            for operation in pending.values():
+                if (operation["bridge_id"], operation["body"]["device_key"]) == (
+                    bridge_id,
+                    candidate["device_key"],
+                ):
+                    raise BridgeError(
+                        "Registration is pending. Check its result first."
+                    )
+            request_id = str(uuid4())
+            body = {
+                **{k: candidate[k] for k in required},
+                "request_id": request_id,
+                "enabled_features": ["battery"],
+                "reconnect_policy": "off",
+                "pairing_mode": pairing_mode,
+            }
+            pending[request_id] = {"bridge_id": bridge_id, "body": body}
+            try:
+                await sessions.save()
+            except BaseException:
+                pending.pop(request_id, None)
+                raise
+            # Even a timeout or crash may follow acceptance. The saved request is
+            # only looked up, never submitted again.
+            try:
+                result = await bridge.client.request("POST", "devices", body)
+            except BridgeError as err:
+                # These service errors are raised before a request or pairing job
+                # is created. Other failures remain pending for lookup.
+                if err.status is not None and err.code in {
+                    "already_registered",
+                    "busy",
+                    "adapter_unavailable",
+                    "candidate_expired",
+                    "identity_conflict",
+                    "invalid_argument",
+                    "same_headset_unsupported",
+                }:
+                    operation = pending.pop(request_id)
+                    try:
+                        await sessions.save()
+                    except BaseException:
+                        pending[request_id] = operation
+                        raise
+                raise
+            if result.get("request_id") != request_id or not result.get("job_id"):
+                raise BridgeError("Registration outcome unknown. Check its result.")
+            return request_id
+
+    async def lookup(self, request_id):
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            operation = self.sessions.data.get("device_registrations", {}).get(
+                request_id
+            )
+            if not operation:
+                raise BridgeError("Registration request not found locally.")
+            bridge = self.sessions.bridges.get(operation["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError(
+                    "Proxy unavailable. Check the request when it returns."
+                )
+            # Keep pending on missing/unknown/failed lookups. Never infer that
+            # a missing request means it is safe to submit another one.
+            result = await bridge.client.lookup(request_id)
+            if result.get("kind") != "device_registration":
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            return result
+
+    async def finish(self, request_id):
+        """Save a confirmed registration before clearing its pending record."""
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            pending = self.sessions.data.get("device_registrations", {})
+            operation = pending.get(request_id)
+            if not operation:
+                raise BridgeError("Registration request not found locally.")
+            bridge_id = operation["bridge_id"]
+            bridge = self.sessions.bridges.get(bridge_id)
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError(
+                    "Proxy unavailable. Check the request when it returns."
+                )
+            result = await bridge.client.lookup(request_id)
+            if result.get("kind") != "device_registration":
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            if result.get("status") != "succeeded":
+                return result
+            did = result.get("device_id")
+            if not isinstance(did, str) or not did:
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            device = await bridge.client.request(
+                "GET", "devices/" + quote(did, safe="")
+            )
+            body = operation["body"]
+            if (
+                device.get("device_id") != did
+                or device.get("device_key") != body["device_key"]
+                or device.get("adapter_id") != body["adapter_id"]
+            ):
+                raise BridgeError("Registration identity mismatch. Check proxy state.")
+            records = self.sessions.data.setdefault("bluetooth_devices", {})
+            key = bridge_id + "/" + did
+            previous = records.get(key)
+            records[key] = {
+                "bridge_id": bridge_id,
+                "device_id": did,
+                "device_key": body["device_key"],
+                "adapter_id": body["adapter_id"],
+                "speaker_id": device.get("speaker_id"),
+                "name": display_device_name(device),
+            }
+            del pending[request_id]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                pending[request_id] = operation
+                if previous is None:
+                    records.pop(key, None)
+                else:
+                    records[key] = previous
+                raise
+            self.sessions.restart_device_stream(bridge_id)
+            self.sessions.device_changed()
+            return result
+
+    async def queue_remove(self, key):
+        """Record explicit removal; the Bluetooth bond is never unpaired here."""
+        from uuid import uuid4
+
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            records = self.sessions.data.get("bluetooth_devices", {})
+            if key not in records:
+                raise BridgeError("Device is no longer registered.")
+            queued = self.sessions.data.setdefault("device_removals", {})
+            if key in queued and queued[key].get("rejected"):
+                old = queued.pop(key)
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    queued[key] = old
+                    raise
+            if key in queued and queued[key]["submitted"]:
+                record = records[key]
+                bridge = self.sessions.bridges.get(record["bridge_id"])
+                if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                    raise BridgeError(
+                        "Previous removal is unconfirmed. Restore the proxy."
+                    )
+                result = await bridge.client.lookup(queued[key]["request_id"])
+                if (
+                    result.get("kind") != "device_delete"
+                    or result.get("status") not in ("failed", "cancelled")
+                    or result.get("error_code") == "outcome_unknown"
+                ):
+                    raise BridgeError(
+                        "Previous removal is unconfirmed. Check proxy state."
+                    )
+                old = queued.pop(key)
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    queued[key] = old
+                    raise
+            if key not in queued:
+                queued[key] = {"request_id": str(uuid4()), "submitted": False}
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    del queued[key]
+                    raise
+            self.sessions.device_changed()
+
+    async def process_remove(self, key):
+        """Send once when online; resolve any uncertain result by request lookup."""
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            records = self.sessions.data.get("bluetooth_devices", {})
+            queued = self.sessions.data.get("device_removals", {})
+            record, operation = records.get(key), queued.get(key)
+            if key in self.sessions.data.get("device_disable", {}):
+                return False
+            if not record or not operation:
+                raise BridgeError("No removal is pending for this device.")
+            if operation.get("rejected"):
+                return False
+            bridge = self.sessions.bridges.get(record["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                return False
+            if not await self._settle_action(bridge, key):
+                return False
+            request_id = operation["request_id"]
+            if operation["submitted"]:
+                result = await bridge.client.lookup(request_id)
+                if (
+                    result.get("kind") != "device_delete"
+                    or result.get("status") != "succeeded"
+                ):
+                    return False
+            else:
+                operation["submitted"] = True
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    operation["submitted"] = False
+                    raise
+                try:
+                    result = await bridge.client.request(
+                        "DELETE",
+                        "devices/" + quote(record["device_id"], safe=""),
+                        params={
+                            "request_id": request_id,
+                            "unpair": "false",
+                            "confirm_shared": "true",
+                        },
+                    )
+                except BridgeError as err:
+                    if (
+                        err.status is not None
+                        and err.code in ("busy", "shared_device", "invalid_argument")
+                        and await self._not_recorded(bridge, request_id)
+                    ):
+                        operation.update(submitted=False, rejected=err.code)
+                        try:
+                            await self.sessions.save()
+                        except BaseException:
+                            operation.pop("rejected", None)
+                            operation["submitted"] = True
+                            raise
+                    raise
+                if result.get("device_id") != record["device_id"]:
+                    return False
+            del records[key]
+            del queued[key]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                records[key] = record
+                queued[key] = operation
+                raise
+            self.sessions.device_changed()
+            return True
+
+    async def action(self, key, action):
+        """Submit one explicitly requested connect/disconnect operation."""
+        from uuid import uuid4
+
+        if action not in ("connect", "disconnect"):
+            raise ValueError("Unsupported action")
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key)
+            if (
+                not record
+                or key in self.sessions.data.get("device_removals", {})
+                or key in self.sessions.data.get("device_disable", {})
+            ):
+                raise BridgeError("Device unavailable or cleanup pending.")
+            bridge = self.sessions.bridges.get(record["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError("Proxy unavailable. Check its connection.")
+            pending = self.sessions.data.setdefault("device_actions", {})
+            if key in pending:
+                prior = pending[key]
+                result = await bridge.client.lookup(prior["request_id"])
+                if (
+                    result.get("kind") != "device_" + prior["action"]
+                    or result.get("status") not in ("succeeded", "failed", "cancelled")
+                    or result.get("error_code") == "outcome_unknown"
+                ):
+                    raise BridgeError(
+                        "Previous device action is unconfirmed. Check proxy state."
+                    )
+                del pending[key]
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    pending[key] = prior
+                    raise
+            request_id = str(uuid4())
+            operation = {"request_id": request_id, "action": action}
+            pending[key] = operation
+            try:
+                await self.sessions.save()
+            except BaseException:
+                del pending[key]
+                raise
+            try:
+                result = await bridge.client.request(
+                    "POST",
+                    "devices/" + quote(record["device_id"], safe="") + "/" + action,
+                    {"request_id": request_id},
+                )
+            except BridgeError as err:
+                if (
+                    err.status is not None
+                    and err.code
+                    in (
+                        "busy",
+                        "bond_missing",
+                        "adapter_unavailable",
+                        "invalid_argument",
+                        "use_speaker_lease",
+                        "not_found",
+                    )
+                    and await self._not_recorded(bridge, request_id)
+                ):
+                    del pending[key]
+                    try:
+                        await self.sessions.save()
+                    except BaseException:
+                        pending[key] = operation
+                        raise
+                raise
+            if result.get("device_id") != record["device_id"]:
+                raise BridgeError("Device action outcome unknown. Check proxy state.")
+            del pending[key]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                pending[key] = operation
+                raise
+
+    async def cancel_registration(self, request_id):
+        """Send cancellation at most once; retain the request until confirmed."""
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            operation = self.sessions.data.get("device_registrations", {}).get(
+                request_id
+            )
+            if not operation:
+                raise BridgeError("Registration request not found locally.")
+            bridge = self.sessions.bridges.get(operation["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError(
+                    "Proxy unavailable. Check the request when it returns."
+                )
+            result = await bridge.client.lookup(request_id)
+            if result.get("kind") != "device_registration":
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            if result.get("status") != "pending":
+                return
+            jid = result.get("job_id")
+            if not isinstance(jid, str) or not jid:
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            if operation.get("cancel_submitted"):
+                return
+            operation["cancel_submitted"] = True
+            try:
+                await self.sessions.save()
+            except BaseException:
+                operation.pop("cancel_submitted", None)
+                raise
+            await bridge.client.request("DELETE", "pairings/" + quote(jid, safe=""))
+
+    async def discard_failed(self, request_id):
+        """Forget only a confirmed terminal failure, never an unknown outcome."""
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            pending = self.sessions.data.get("device_registrations", {})
+            operation = pending.get(request_id)
+            if not operation:
+                raise BridgeError("Registration request not found locally.")
+            bridge = self.sessions.bridges.get(operation["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError(
+                    "Proxy unavailable. Check the request when it returns."
+                )
+            result = await bridge.client.lookup(request_id)
+            if (
+                result.get("kind") != "device_registration"
+                or result.get("status") not in ("failed", "cancelled")
+                or result.get("error_code") == "outcome_unknown"
+            ):
+                raise BridgeError("Registration outcome unknown. Check proxy state.")
+            del pending[request_id]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                pending[request_id] = operation
+                raise
+
+    async def configure(self, key, expected_revision, battery, reconnect):
+        """Change only explicitly exposed settings, preserving other approvals."""
+        from uuid import uuid4
+
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key)
+            if (
+                not record
+                or key in self.sessions.data.get("device_removals", {})
+                or key in self.sessions.data.get("device_disable", {})
+            ):
+                raise BridgeError("Device unavailable or cleanup pending.")
+            bridge = self.sessions.bridges.get(record["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                raise BridgeError("Proxy unavailable. Check its connection.")
+            pending = self.sessions.data.setdefault("device_actions", {})
+            if key in pending:
+                prior = pending[key]
+                previous = await bridge.client.lookup(prior["request_id"])
+                if (
+                    previous.get("kind") != "device_" + prior["action"]
+                    or previous.get("status")
+                    not in ("succeeded", "failed", "cancelled")
+                    or previous.get("error_code") == "outcome_unknown"
+                ):
+                    raise BridgeError(
+                        "Previous device action is unconfirmed. Check proxy state."
+                    )
+                del pending[key]
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    pending[key] = prior
+                    raise
+            path = "devices/" + quote(record["device_id"], safe="")
+            current = await bridge.client.request("GET", path)
+            if (
+                current.get("device_id") != record["device_id"]
+                or current.get("device_key") != record["device_key"]
+                or current.get("adapter_id") != record["adapter_id"]
+                or current.get("config_revision") != expected_revision
+            ):
+                raise BridgeError("Device settings changed. Open settings again.")
+            enabled = current.get("enabled_features")
+            caps = current.get("capabilities")
+            if (
+                not isinstance(enabled, list)
+                or not isinstance(caps, list)
+                or (battery and "battery" not in caps)
+            ):
+                raise BridgeError(
+                    "Device features are unavailable. Refresh proxy state."
+                )
+            features = [feature for feature in enabled if feature != "battery"]
+            if battery:
+                features.append("battery")
+            request_id = str(uuid4())
+            operation = {"request_id": request_id, "action": "config"}
+            body = {
+                "request_id": request_id,
+                "config_revision": expected_revision + 1,
+                "enabled_features": features,
+                "reconnect_policy": "auto" if reconnect else "off",
+            }
+            pending[key] = operation
+            try:
+                await self.sessions.save()
+            except BaseException:
+                del pending[key]
+                raise
+            try:
+                result = await bridge.client.request("PUT", path + "/config", body)
+            except BridgeError as err:
+                if err.code in ("stale_revision", "invalid_argument"):
+                    del pending[key]
+                    try:
+                        await self.sessions.save()
+                    except BaseException:
+                        pending[key] = operation
+                        raise
+                raise
+            if (
+                result.get("device_id") != record["device_id"]
+                or result.get("config_revision") != expected_revision + 1
+            ):
+                raise BridgeError("Settings outcome unknown. Check proxy state.")
+            del pending[key]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                pending[key] = operation
+                raise
+
+    async def queue_disable(self, key, battery, reconnect):
+        """Save only explicit disable requests while a proxy is offline."""
+        if not battery and not reconnect:
+            raise BridgeError("Choose a feature to disable.")
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            if key not in self.sessions.data.get("bluetooth_devices", {}):
+                raise BridgeError("Device is no longer registered.")
+            queue = self.sessions.data.setdefault("device_disable", {})
+            if key in queue and not queue[key].get("rejected"):
+                raise BridgeError("A disable request is already pending.")
+            previous = queue.get(key)
+            queue[key] = {
+                "battery": battery,
+                "reconnect": reconnect,
+                "submitted": False,
+            }
+            try:
+                await self.sessions.save()
+            except BaseException:
+                if previous is None:
+                    del queue[key]
+                else:
+                    queue[key] = previous
+                raise
+            self.sessions.device_changed()
+
+    async def process_disable(self, key):
+        """Apply the saved disable before allowing new device actions."""
+        from uuid import uuid4
+
+        async with self.lock:
+            if getattr(self.sessions, "closed", False):
+                raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            queue = self.sessions.data.get("device_disable", {})
+            operation = queue.get(key)
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key)
+            if not operation or not record or operation.get("rejected"):
+                return False
+            bridge = self.sessions.bridges.get(record["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                return False
+            if not await self._settle_action(bridge, key):
+                return False
+            path = "devices/" + quote(record["device_id"], safe="")
+            if operation["submitted"]:
+                result = await bridge.client.lookup(operation["request_id"])
+                if (
+                    result.get("kind") != "device_config"
+                    or result.get("status") != "succeeded"
+                ):
+                    return False
+            else:
+                current = await bridge.client.request("GET", path)
+                if (
+                    current.get("device_id") != record["device_id"]
+                    or current.get("device_key") != record["device_key"]
+                    or current.get("adapter_id") != record["adapter_id"]
+                    or type(current.get("config_revision")) is not int
+                    or not isinstance(current.get("enabled_features"), list)
+                ):
+                    raise BridgeError("Device state is invalid. Check the proxy.")
+                features = current["enabled_features"]
+                if operation["battery"]:
+                    features = [f for f in features if f != "battery"]
+                reconnect = (
+                    "off" if operation["reconnect"] else current.get("reconnect_policy")
+                )
+                if reconnect not in ("off", "auto"):
+                    raise BridgeError("Device state is invalid. Check the proxy.")
+                request_id = str(uuid4())
+                body = {
+                    "request_id": request_id,
+                    "config_revision": current["config_revision"] + 1,
+                    "enabled_features": features,
+                    "reconnect_policy": reconnect,
+                }
+                operation.update(submitted=True, request_id=request_id)
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    operation.pop("request_id", None)
+                    operation["submitted"] = False
+                    raise
+                try:
+                    result = await bridge.client.request("PUT", path + "/config", body)
+                except BridgeError as err:
+                    if (
+                        err.status is not None
+                        and err.code
+                        in (
+                            "stale_revision",
+                            "invalid_argument",
+                            "busy",
+                            "adapter_unavailable",
+                        )
+                        and await self._not_recorded(bridge, request_id)
+                    ):
+                        operation.update(submitted=False, rejected=err.code)
+                        try:
+                            await self.sessions.save()
+                        except BaseException:
+                            operation.pop("rejected", None)
+                            operation["submitted"] = True
+                            raise
+                    raise
+                if (
+                    result.get("device_id") != record["device_id"]
+                    or result.get("config_revision") != body["config_revision"]
+                ):
+                    return False
+            del queue[key]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                queue[key] = operation
+                raise
+            self.sessions.device_changed()
+            return True
+
+    async def _settle_action(self, bridge, key):
+        """Resolve earlier explicit device actions before cleanup."""
+        pending = self.sessions.data.get("device_actions", {})
+        operation = pending.get(key)
+        if not operation:
+            return True
+        result = await bridge.client.lookup(operation["request_id"])
+        if (
+            result.get("kind") != "device_" + operation["action"]
+            or result.get("status") not in ("succeeded", "failed", "cancelled")
+            or result.get("error_code") == "outcome_unknown"
+        ):
+            return False
+        del pending[key]
+        try:
+            await self.sessions.save()
+        except BaseException:
+            pending[key] = operation
+            raise
+        return True
+
+    async def _not_recorded(self, bridge, request_id):
+        """Only a definitive not-found lookup permits retiring a rejected request."""
+        try:
+            await bridge.client.lookup(request_id)
+        except BridgeError as err:
+            return err.status == 404 and err.code == "not_found"
+        return False

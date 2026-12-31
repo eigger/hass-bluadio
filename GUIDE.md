@@ -107,3 +107,11 @@ Deleting a **Proxies** or **Speakers** group does not delete devices: the regist
 ## Hardware testing
 
 **Tested on real hardware with one setup:** a Divoom DitooPro was paired and played audio through a Raspberry Pi. Other speakers, several proxies and long-running playback have only been tested with simulated devices or not at all.
+
+### Bluetooth device registration (experimental)
+
+This requires a proxy that advertises `bluetooth_devices` and grants control access. Open **Add Bluetooth device** on the integration, choose **Add**, select a proxy and Bluetooth adapter, then put the device in pairing mode. Refresh the scan until the intended device appears. Selecting it approves pairing and battery observation; automatic reconnection and other device features are off. Choose the device's pairing method. If a PIN is displayed while registration is pending, enter it on the device; Bluadio does not save the PIN. Use the registration screen to check or cancel the request. Closing the screen does not cancel a request.
+
+Reopen **Add Bluetooth device** and choose **Check previous registration** to check a previous request after a restart or connection loss. If its outcome cannot be confirmed, restore the same proxy and check again; do not repeat pairing. A confirmed failure can be acknowledged after checking the device and proxy. An unknown outcome remains pending for investigation. Connection status and explicit connect/disconnect buttons are provided for registered devices; shared activity can prevent disconnection. Device settings allow battery observation and automatic reconnection to be changed while the proxy is online. Review the setting before enabling reconnection. While offline, you can queue battery observation or automatic reconnection to be disabled; enabling features requires the proxy to be online.
+
+Choose **Remove** and confirm to remove the Bluetooth registration. If the proxy is offline, the request waits for it to return. Confirmation permits removing the device registration even when it is shared with a speaker. Removal preserves OS pairing and existing speaker registrations. A request with an unconfirmed result remains pending and is checked by request ID rather than resent. Support depends on proxy version; test results below do not establish support for a particular adapter or device.
