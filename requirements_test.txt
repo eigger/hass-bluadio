@@ -2,3 +2,6 @@
 # The plugin pins the exact homeassistant, so it is not listed separately.
 pytest-homeassistant-custom-component==0.13.375
 habluetooth==7.1.2
+# Home Assistant's Bluetooth integration needs these through usb.
+aiousbwatcher==1.1.2
+serialx==1.11.0

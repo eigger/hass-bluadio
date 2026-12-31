@@ -440,3 +440,13 @@ M1–M5 검증 기록
 - [x] **2차 독립 리뷰 P1 차단 결함 수정(PR #42, R25)**:
   - R25: `BluadioRemoteScanner.forget_address()`와 `BleProxyManager._invalidate_connectable_address()`를 추가해 서비스 광고가 `connectable=False`로 전환되거나 HA 로컬 승인이 철회되면 기존 스캐너 캐시(`_previous_service_info`), `habluetooth` `_connectable_history`, 동일 출처의 `_all_history`를 즉시 무효화한다. 다른 정상 승인 연결 가능 스캐너가 동일 주소를 보고 있으면 `_connectable_history`를 최선 후보로 즉시 재시드해 경로 전환을 지연 없이 처리하고, 일시적 슬롯 부족은 승인 철회와 구분해 유지한다(`test_r25_connectable_true_to_false_invalidates_history_and_fails_over`).
   - 검증 결과: `cmp -s` fixture 일치, 수정 BLE 파일 `ruff check`/`format --check`, `check_integration.py` 통과, `ha-min`(HA 2026.8.0 / `habluetooth 6.26.5`) **405 passed in 34.51s**, `ha-cur`(HA 2026.10.4 / `habluetooth 7.1.2`) **405 passed in 35.33s**. 실기기·장시간 공존·실제 BlueZ 재시작은 여전히 미검증 범위다.
+
+## BLE 프록시 어댑터 표시와 실기기 관측 (2026-12-31)
+
+- [x] 광고는 수신하지만 HA Bluetooth 페이지에 어댑터가 없던 문제를 고쳤다. `async_register_scanner`에 출처 정보(`source_domain`, `source_config_entry_id` 등)를 넘기지 않은 것이 원인이다. HA는 통합 항목당 어댑터 항목을 하나만 유지하므로 여러 어댑터 중 하나만 표시한다. 옵션 해제와 통합 제거 시 항목을 지운다.
+- [x] `DeviceInfo`의 딕셔너리식 접근을 제거했다(HA 2027.12 중단 예정).
+- [x] 프록시가 꺼져 있어도 어댑터 설정을 저장하고, 승인 주소를 비울 수 있게 했다. 항목과 선택지에 한국어·영어 이름을 붙였다.
+- [x] 모의 환경 HA 2026.8.0, 2026.10.4에서 각 411건 통과. 사용 중단 경고가 나오는 더 최신 HA와 실기기에서는 미확인.
+- [ ] **실기기 병행 실패 관측.** 서비스 0.11.0, Pi 내장 어댑터, `dual`. BLE 검색 중 재생을 시작하고 약 40초 뒤 상태 조회가 실패했다. 16초 뒤 복구됐지만 재생은 끝나 있었고, 사용자는 진행률 미표시와 끊김을 보고했다. BLE를 끈 뒤 사용자는 정상이라고 보고했으나, 확인한 HA 기록의 재생은 약 19초 만에 탐색 조작과 함께 끝나 40초를 넘기지 않았다. 같은 날 09:10에는 BLE 없이 약 131초 재생했다. 서비스 로그에서 17:19:50 `Ended playback: Home Assistant stopped renewing it`를 확인했다. PID가 같아 서비스 재시작은 아니며, 임대 갱신이 약 15초 끊겨 재생이 종료됐다. Pi는 Wi-Fi로 연결돼 있다. 해당 구간 시스템 로그에 Wi-Fi 연결 해제, 메모리 부족, 전원 부족(`throttled=0x0`) 기록이 없다. 재생 전 스캔 중에는 `hci0: Frame reassembly failed (-84)`가 2회 있었다.
+- [ ] **비교 측정(17:29:23부터 5분, 유선 PC에서 Pi로).** 스캔 중 17:29:40에 재생을 시작하자 17:29:45~17:30:36의 새 TCP 접속이 18회 모두 실패했다. Bluadio 포트와 SSH 포트가 함께 실패해 서비스만의 문제가 아니다. 같은 구간의 핑은 거의 도착했고(중앙값 약 45~60ms), 공유기 핑 손실은 없었다. 17:30:31에 프록시를 끄자 회복돼 이후 TCP 실패가 없었다. 프록시 없는 재생은 이 측정에서 약 15초뿐이라 비교 근거가 제한적이다. 단순 전파 손실로는 설명되지 않으며 근본 원인은 미확정이다.
+- [ ] 후속: 끊김 원인 확인과 수정, 진행률 미표시 확인(끊김에 따른 음원 수신 지연으로 추정), 실기기에서 어댑터 등록 확인. 그때까지 README에 프록시 사용 금지를 안내한다.

@@ -141,19 +141,45 @@ def is_local_controller_conflict(
     return False
 
 
+def adapter_entries(hass: Any, entry_id: str) -> list[Any]:
+    """Bluetooth adapter entries that Home Assistant made for this config entry."""
+    return [
+        entry
+        for entry in hass.config_entries.async_entries("bluetooth")
+        if entry.data.get("source_config_entry_id") == entry_id
+    ]
+
+
+def remove_adapter_entries(hass: Any, entry_id: str) -> None:
+    """Remove the adapter entries and the stored advertisements of their scanners."""
+    if not (entries := adapter_entries(hass, entry_id)) or not bluetooth_available(
+        hass
+    ):
+        return
+    bt = _load_ha_bluetooth()
+    for entry in entries:
+        bt.async_remove_scanner(hass, entry.unique_id)
+
+
 def register_remote_scanner(
     hass: Any,
     scanner: Any,
     connection_slots: int | None = None,
     manager: Any | None = None,
+    origin: dict[str, str | None] | None = None,
 ) -> Callable[[], None]:
-    """Register a BaseHaRemoteScanner across supported HA / habluetooth versions."""
+    """Register a BaseHaRemoteScanner across supported HA / habluetooth versions.
+
+    With ``origin``, Home Assistant also lists the scanner as a Bluetooth adapter.
+    """
     bt = _load_ha_bluetooth()
     if manager is None and bt is not None and hasattr(bt, "async_register_scanner"):
         fn = bt.async_register_scanner
         sig = inspect.signature(fn)
         if "connection_slots" in sig.parameters:
-            unreg = fn(hass, scanner, connection_slots=connection_slots)
+            unreg = fn(
+                hass, scanner, connection_slots=connection_slots, **(origin or {})
+            )
         else:
             unreg = fn(hass, scanner)
     else:

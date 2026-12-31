@@ -59,7 +59,10 @@ To stop playback, run `media_player.media_stop` on the player under **Developer 
 
 ## Optional Bluetooth proxy (experimental)
 
-Under **Settings → Devices & services → Bluadio → Configure**, you can optionally enable **Use Bluetooth proxy** per proxy (defaults to **off** for new and existing installs). Choose per-adapter roles (`audio_only`, `ble_only`, `dual`, `disabled`), supported scan modes, and optional explicit device approval for remote Bleak/GATT connections (1 slot per adapter). Dual-mode coexistence is unverified and experimental; turning the option off immediately removes remote scanners and stops service-owned BLE work without interrupting playback.
+> [!WARNING]
+> **Do not use the Bluetooth proxy for now.** On a Raspberry Pi connected by Wi-Fi and using its built-in Bluetooth, playing audio while scanning blocked the Pi's network connections and stopped playback after about 40 seconds. The cause is still being investigated. Keep **Use Bluetooth proxy** off. If you already turned it on, turn it off under **Configure** and start playback again.
+
+Under **Settings → Devices & services → Bluadio → Configure**, you can optionally enable **Use Bluetooth proxy** per proxy (defaults to **off** for new and existing installs). Choose per-adapter roles (audio only, BLE only, both, or unused), supported scan modes, and optional explicit device approval for remote Bleak/GATT connections (1 slot per adapter). Turning the option off immediately removes remote scanners and stops service-owned BLE work without interrupting playback.
 
 [Development and verification](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [GitHub Sponsors](https://github.com/sponsors/eigger)
 

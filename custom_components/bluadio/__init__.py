@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from . import picker, services
 from .api import BridgeError, Client
+from .ble_compat import remove_adapter_entries
 from .ble_manager import BleProxyManager
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
@@ -147,6 +148,7 @@ async def revoke(client):
 
 
 async def async_remove_entry(hass, entry):
+    remove_adapter_entries(hass, entry.entry_id)
     await asyncio.gather(
         *(revoke(c) for c in clients(hass, entry).values()),
         return_exceptions=True,

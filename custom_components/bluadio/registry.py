@@ -174,22 +174,30 @@ def home(speaker):
     return next(iter(routes)) if len(routes) == 1 else None
 
 
+def parent_id(runtime, speaker):
+    """Device ID of the only proxy that can play this speaker, or None."""
+    bid = home(speaker)
+    proxy = find_device(runtime, bid) if bid else None
+    return proxy.id if proxy else None
+
+
 def speaker_device(runtime, sid):
     """Describe a speaker's device, below its proxy if only one can play it."""
     speaker = runtime.entry.data["speakers"][sid]
-    info = DeviceInfo(
-        model="Speaker", identifiers={(DOMAIN, sid)}, name=speaker["name"]
+    via = parent_id(runtime, speaker)
+    return DeviceInfo(
+        model="Speaker",
+        identifiers={(DOMAIN, sid)},
+        name=speaker["name"],
+        **({"via_device_id": via} if via else {}),
     )
-    if (bid := home(speaker)) and (proxy := find_device(runtime, bid)):
-        info["via_device_id"] = proxy.id
-    return info
 
 
 def show_proxy(runtime, sid):
     """Update the link of an existing device after its routes or pin changed."""
     if not (device := find_device(runtime, sid)):
         return  # The first entity creates it with the link.
-    via = speaker_device(runtime, sid).get("via_device_id")
+    via = parent_id(runtime, runtime.entry.data["speakers"][sid])
     if device.via_device_id != via:
         dr.async_get(runtime.hass).async_update_device(device.id, via_device_id=via)
 
