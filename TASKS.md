@@ -415,4 +415,7 @@ M1–M5 검증 기록
   - R07: `ServicesChanged` 이후와 `clear_cache()` 이후에도 이전 `BleakGATTCharacteristic`/`BleakGATTDescriptor` 객체 사용을 `BleakError`로 차단해 0 I/O를 보장했다(`test_r07_stale_gatt_objects_blocked_after_services_changed`).
   - R08: `.hass-standards.json`의 `readme.descriptions`를 현재 `README.md`/`README.ko.md` 헤더 설명과 일치시켜 `check_integration.py` Standards 검사를 통과시켰고 `test_r08_readme_descriptions_match_hass_standards` 회귀 테스트를 추가했다.
   - 검증 결과: `ruff format --check .`, `ruff check .`, `check_integration.py` 통과 (`ha-cur`: 394 passed in 34.51s, `ha-min`: 394 passed in 35.06s).
-- [ ] **독립 재리뷰 대기**: R01–R08 수정분에 대한 별도 세션 재검토가 남아 있다.
+- [x] **2차 독립 리뷰 결함 수정(PR #41, R12)**:
+  - R12: `BleProxyManager`에 단조 증가 `_client_seq`/`_client_registered_seq`와 브리지별 `_resync_seq`를 추가했다. `_resync_connections()` 요청 시작 시점 이후 생성된 신규 연결은 같은 세대의 지연된 이전 목록 응답(누락)으로 해제하지 않고, 더 최신 재동기화나 `ble.snapshot`이 먼저 반영된 경우 이전 응답을 폐기하도록 수정했다(`test_r12_delayed_resync_does_not_drop_newer_connection`).
+  - 검증 결과: `ruff format --check .`, `ruff check .`, `check_integration.py .` 통과 (`ha-cur`: 395 passed in 35.65s, `ha-min`: 395 passed in 35.63s).
+- [ ] **3차 독립 리뷰 대기**: R09–R12 수정분에 대한 별도 세션 재검토가 남아 있다.

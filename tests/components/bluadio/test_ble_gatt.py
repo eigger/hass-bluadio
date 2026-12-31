@@ -732,3 +732,165 @@ async def test_r07_stale_gatt_objects_blocked_after_services_changed(hass, monke
     assert await client.read_gatt_descriptor(new_desc) == bytearray(b"\x64")
     assert len(io_calls) == 2
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_r12_delayed_resync_does_not_drop_newer_connection(hass, monkeypatch):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr_old = "11:22:33:44:55:66"
+    addr_new = "11:22:33:44:55:77"
+    state = _setup_state(bid, aid)
+    next_handle = iter(["handle-old", "handle-new"])
+    resync_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            h = next(next_handle)
+            return {
+                "connection_handle": h,
+                "session_generation": 1,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections" and method == "GET":
+            started = asyncio.Event()
+            release = asyncio.Event()
+            result = {"payload": {"generation": 1, "connections": []}}
+            resync_calls.append((started, release, result))
+            started.set()
+            await release.wait()
+            return result["payload"]
+        if path.startswith("ble/connections/") and path.endswith("/services"):
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path.startswith("ble/connections/") and method == "DELETE":
+            return {"connection_handle": path.split("/")[-1], "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 2,
+                            "approved_devices": [
+                                {"address": addr_old, "address_type": "public"},
+                                {"address": addr_new, "address_type": "public"},
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+
+    dev_old = BLEDevice(
+        addr_old,
+        "Old",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    dev_new = BLEDevice(
+        addr_new,
+        "New",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+
+    client_old = BluadioBleakClient(dev_old, manager=mgr)
+    await client_old.connect()
+    assert client_old.is_connected is True
+
+    # Start first resync (stale empty response) and pause it mid-flight.
+    resync1 = asyncio.create_task(mgr._resync_connections(bid))
+    while len(resync_calls) < 1:
+        await asyncio.sleep(0)
+    await resync_calls[0][0].wait()
+
+    # While resync1 is in flight, establish a newer connection.
+    client_new = BluadioBleakClient(dev_new, manager=mgr)
+    await client_new.connect()
+    assert client_new.is_connected is True
+
+    # Release stale resync1: old handle must disconnect, new handle must stay connected.
+    resync_calls[0][1].set()
+    await resync1
+    assert client_old.is_connected is False
+    assert client_new.is_connected is True
+
+    # Overlapping resyncs: stale resync2 finishes AFTER newer resync3.
+    resync2 = asyncio.create_task(mgr._resync_connections(bid))
+    while len(resync_calls) < 2:
+        await asyncio.sleep(0)
+    await resync_calls[1][0].wait()
+
+    resync3 = asyncio.create_task(mgr._resync_connections(bid))
+    while len(resync_calls) < 3:
+        await asyncio.sleep(0)
+    await resync_calls[2][0].wait()
+
+    resync_calls[2][2]["payload"] = {
+        "generation": 1,
+        "connections": [
+            {
+                "connection_handle": "handle-new",
+                "session_generation": 1,
+                "connected": True,
+                "mtu": 23,
+                "services_changed": False,
+            }
+        ],
+    }
+    resync_calls[2][1].set()
+    await resync3
+    assert client_new.is_connected is True
+
+    # Now the delayed older resync2 arrives with an empty list and must be ignored.
+    resync_calls[1][1].set()
+    await resync2
+    assert client_new.is_connected is True
+
+    await hass.config_entries.async_unload(entry.entry_id)

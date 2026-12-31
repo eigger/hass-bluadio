@@ -92,6 +92,9 @@ class BleProxyManager:
         self._scanners: dict[tuple[str, str], BluadioRemoteScanner] = {}
         self._unregisters: dict[tuple[str, str], Callable[[], None]] = {}
         self._clients: dict[str, BluadioBleakClient] = {}
+        self._client_seq = 0
+        self._client_registered_seq: dict[str, int] = {}
+        self._resync_seq: dict[str, int] = {}
         self._ws_tasks: dict[str, asyncio.Task] = {}
         self._errors: dict[str, str] = {}
         self._connect_failures: dict[str, int] = {}
@@ -220,11 +223,14 @@ class BleProxyManager:
         self._notify_listeners()
 
     def register_client(self, handle: str, client: BluadioBleakClient) -> None:
+        self._client_seq += 1
         self._clients[handle] = client
+        self._client_registered_seq[handle] = self._client_seq
 
     def unregister_client(self, handle: str, client: BluadioBleakClient) -> None:
         if self._clients.get(handle) is client:
             self._clients.pop(handle, None)
+            self._client_registered_seq.pop(handle, None)
 
     def _unregister_bridge_scanners(self, bridge_id: str) -> None:
         for key in list(self._unregisters):
@@ -245,6 +251,7 @@ class BleProxyManager:
             if client._bridge_id == bridge_id:
                 client._mark_disconnected()
                 self._clients.pop(handle, None)
+                self._client_registered_seq.pop(handle, None)
 
     async def start(self) -> None:
         for bid in list(self.sessions.bridges):
@@ -438,6 +445,8 @@ class BleProxyManager:
         bridge_id: str,
         connections: list[dict[str, Any]],
         generation: int | None,
+        *,
+        max_registered_seq: int | None = None,
     ) -> None:
         live_handles = {
             c.get("connection_handle"): c for c in connections if isinstance(c, dict)
@@ -447,9 +456,20 @@ class BleProxyManager:
                 continue
             remote = live_handles.get(handle)
             remote_gen = remote.get("session_generation") if remote else None
+            if not remote:
+                if type(generation) is int and client._generation > generation:
+                    continue
+                if (
+                    max_registered_seq is not None
+                    and self._client_registered_seq.get(handle, 0) > max_registered_seq
+                ):
+                    if type(generation) is int and client._generation < generation:
+                        client._mark_disconnected()
+                    continue
+                client._mark_disconnected()
+                continue
             if (
-                not remote
-                or not remote.get("connected")
+                not remote.get("connected")
                 or (type(generation) is int and client._generation != generation)
                 or (type(remote_gen) is int and client._generation != remote_gen)
             ):
@@ -464,12 +484,22 @@ class BleProxyManager:
         bridge = self.sessions.bridges.get(bridge_id)
         if not bridge or not bridge.last_update_success:
             return
+        start_client_seq = self._client_seq
+        my_resync = self._resync_seq.get(bridge_id, 0) + 1
+        self._resync_seq[bridge_id] = my_resync
         try:
             data = await bridge.client.request("GET", "ble/connections")
         except BridgeError:
             return
+        if self._resync_seq.get(bridge_id) != my_resync:
+            return
         gen = data.get("generation") if type(data.get("generation")) is int else None
-        self._reconcile_connections(bridge_id, list(data.get("connections", [])), gen)
+        self._reconcile_connections(
+            bridge_id,
+            list(data.get("connections", [])),
+            gen,
+            max_registered_seq=start_client_seq,
+        )
 
     def handle_event(self, bridge_id: str, event: dict[str, Any]) -> None:
         """Process one event from ``/v1/ble/events``."""
@@ -499,6 +529,7 @@ class BleProxyManager:
             self._seq_by_bridge[bridge_id] = (gen, seq)
 
         if kind == "ble.snapshot":
+            self._resync_seq[bridge_id] = self._resync_seq.get(bridge_id, 0) + 1
             self._sync_scanners_from_state(bridge_id, data)
             if isinstance(data.get("connections"), list):
                 snap_gen = (
@@ -652,4 +683,5 @@ class BleProxyManager:
         for handle, client in list(self._clients.items()):
             client._mark_disconnected()
             self._clients.pop(handle, None)
+            self._client_registered_seq.pop(handle, None)
         self._listeners.clear()
