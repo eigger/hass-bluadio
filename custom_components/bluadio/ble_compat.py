@@ -95,18 +95,49 @@ def make_connector(
     )
 
 
-def _registered_sources(manager: Any) -> dict[str, Any]:
-    if manager is None:
-        return {}
-    sources = getattr(manager, "_sources", None)
-    if isinstance(sources, dict):
-        return sources
-    return {}
-
-
 def source_registered(hass: Any, source: str, manager: Any | None = None) -> bool:
-    mgr = manager if manager is not None else bluetooth_manager(hass)
-    return source in _registered_sources(mgr)
+    if manager is not None:
+        return manager.async_scanner_by_source(source) is not None
+    bt = _load_ha_bluetooth()
+    return bool(bt and bt.async_scanner_by_source(hass, source) is not None)
+
+
+def clear_source_history(
+    hass: Any,
+    source: str,
+    addresses: set[str] | None = None,
+    manager: Any | None = None,
+) -> None:
+    """Clear addresses whose current connectable history belongs to this source.
+
+    HA clears address-wide manager history. Depending on habluetooth version,
+    scanner records may be dropped or retained with empty advertisement data.
+    Let HA handle other scanners and subsequent advertisements.
+    """
+    bt = manager if manager is not None else _load_ha_bluetooth()
+    if bt is None:
+        return
+    if addresses is not None:
+        if manager is not None:
+            infos = [bt.async_last_service_info(addr, True) for addr in addresses]
+        else:
+            infos = [bt.async_last_service_info(hass, addr, True) for addr in addresses]
+    elif manager is not None:
+        infos = list(bt.async_discovered_service_info(True))
+    else:
+        infos = list(bt.async_discovered_service_info(hass, True))
+    for info in infos:
+        if info is None:
+            continue
+        addr = info.address
+        if info.source != source or (
+            addresses is not None and addr.upper() not in addresses
+        ):
+            continue
+        if manager is not None:
+            bt.async_clear_advertisement_history(addr)
+        else:
+            bt.async_clear_advertisement_history(hass, addr)
 
 
 def is_local_controller_conflict(
@@ -121,12 +152,18 @@ def is_local_controller_conflict(
     if not adapter_id.startswith("bt-"):
         return False
     target = adapter_id.removeprefix("bt-")
-    mgr = manager if manager is not None else bluetooth_manager(hass)
-    if mgr is None:
+    bt = manager if manager is not None else _load_ha_bluetooth()
+    if bt is None:
         return False
+    scanners = (
+        bt.async_current_scanners()
+        if manager is not None
+        else bt.async_current_scanners(hass)
+    )
     hb = _load_habluetooth()
     remote_cls = getattr(hb, "BaseHaRemoteScanner", None) if hb else None
-    for src, scanner in _registered_sources(mgr).items():
+    for scanner in scanners:
+        src = getattr(scanner, "source", None)
         if remote_cls is not None and isinstance(scanner, remote_cls):
             continue
         if isinstance(src, str) and ":" in src:

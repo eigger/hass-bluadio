@@ -416,3 +416,92 @@ async def test_swapping_adapters_at_once_keeps_an_entry(hass, bluetooth, state, 
     await hass.async_block_till_done()
     assert await refresh(hass, entry) == [f"bluadio:{BID}:{OTHER}"]
     assert listed(hass, entry)[0].entry_id == before.entry_id
+
+
+async def test_public_api_clears_only_matching_source(hass, bluetooth):
+    """Use HA's real Bluetooth API and let the other scanner rediscover."""
+    from homeassistant.components import bluetooth as bt
+
+    from custom_components.bluadio.ble_compat import (
+        clear_source_history,
+        register_remote_scanner,
+        source_registered,
+    )
+    from custom_components.bluadio.ble_scanner import BluadioRemoteScanner
+
+    def scanner(source):
+        return BluadioRemoteScanner(
+            source,
+            "adapter",
+            {"scan_mode": "active"},
+            client_cls=object,
+            can_connect_fn=lambda *_: True,
+            connectable_override=True,
+        )
+
+    first, second = scanner("first"), scanner("second")
+    unregister_first = register_remote_scanner(hass, first, connection_slots=1)
+    unregister_second = register_remote_scanner(hass, second, connection_slots=1)
+    address = "AA:BB:CC:DD:EE:01"
+    payload = {"address": address, "connectable": True, "rssi": -40}
+    try:
+        assert source_registered(hass, first.source)
+        first.on_advertisement(payload)
+        assert bt.async_last_service_info(hass, address, True).source == first.source
+        clear_source_history(hass, second.source, {address})
+        assert bt.async_last_service_info(hass, address, True).source == first.source
+        clear_source_history(hass, first.source, {address})
+        assert bt.async_last_service_info(hass, address, True) is None
+        second.on_advertisement(payload)
+        assert bt.async_last_service_info(hass, address, True).source == second.source
+    finally:
+        unregister_second()
+        unregister_first()
+
+
+@pytest.mark.parametrize("other_source_wins", [False, True])
+async def test_partial_approval_removal_does_not_restore_revoked_scanner(
+    hass, bluetooth, state, monkeypatch, other_source_wins
+):
+    """HA must not restore a revoked scanner record after re-registration."""
+    from homeassistant.components import bluetooth as bt
+
+    from custom_components.bluadio.ble_compat import register_remote_scanner
+    from custom_components.bluadio.ble_scanner import BluadioRemoteScanner
+
+    adapter = state["ble_proxy"]["adapters"][0]
+    adapter["connectable"] = True
+    aid = adapter["adapter_id"]
+    entry = await start(hass, aid)
+    manager = entry.runtime_data.ble
+    revoked, retained = "AA:BB:CC:DD:EE:10", "AA:BB:CC:DD:EE:11"
+    approved = {(revoked, "public"), (retained, "public")}
+    monkeypatch.setattr(manager, "_approved_set", lambda *_: frozenset(approved))
+    manager._sync_scanners_from_state(BID, state["ble_proxy"])
+    scanner = manager._scanners[(BID, aid)]
+    payload = {"address": revoked, "connectable": True, "rssi": -60}
+    other = BluadioRemoteScanner(
+        "other",
+        "adapter",
+        {"scan_mode": "active"},
+        client_cls=object,
+        can_connect_fn=lambda *_: True,
+        connectable_override=True,
+    )
+    unregister_other = register_remote_scanner(hass, other, connection_slots=1)
+    try:
+        if other_source_wins:
+            other.on_advertisement({**payload, "rssi": -30})
+        scanner.on_advertisement(payload)
+        owner = bt.async_last_service_info(hass, revoked, True)
+        assert owner.source == (other.source if other_source_wins else scanner.source)
+        approved.remove((revoked, "public"))
+        manager._sync_scanners_from_state(BID, state["ble_proxy"])
+        assert manager._scanners[(BID, aid)] is not scanner
+        devices = bt.async_scanner_devices_by_address(hass, revoked, True)
+        assert scanner.source not in [d.scanner.source for d in devices]
+        if other_source_wins:
+            assert other.source in [d.scanner.source for d in devices]
+    finally:
+        unregister_other()
+        await hass.config_entries.async_unload(entry.entry_id)

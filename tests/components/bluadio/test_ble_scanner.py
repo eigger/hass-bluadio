@@ -93,8 +93,8 @@ async def test_local_controller_conflict_prevents_duplicate_registration():
         adapter = mac
 
     class FakeManager:
-        def __init__(self):
-            self._sources = {mac: FakeLocalScanner()}
+        def async_current_scanners(self):
+            return [FakeLocalScanner()]
 
     assert is_local_controller_conflict(None, adapter_id, manager=FakeManager()) is True
     other_id = "bt-" + hashlib.sha256(b"AA:BB:CC:DD:EE:99").hexdigest()[:24]
@@ -765,6 +765,10 @@ async def test_r25_connectable_true_to_false_invalidates_history_and_fails_over(
 
         _ad(b1, a1, -40, False, 4)
         after = bt_mgr.async_last_service_info(addr, True)
+        assert after is None
+        # HA chooses a new path when the other proxy next advertises.
+        _ad(b2, a2, -75, True, 2)
+        after = bt_mgr.async_last_service_info(addr, True)
         assert after is not None and after.source == f"bluadio:{b2}:{a2}"
         devs = bt_mgr.async_scanner_devices_by_address(addr, True)
         assert [d.scanner.source for d in devs] == [f"bluadio:{b2}:{a2}"]
@@ -779,7 +783,7 @@ async def test_r25_connectable_true_to_false_invalidates_history_and_fails_over(
         sc2 = rt.ble._scanners[(b2, a2)]
         sc2._slots_free = 0
         assert sc2.can_connect() is False
-        _ad(b2, a2, -75, True, 2)
+        _ad(b2, a2, -75, True, 3)
         sc2._slots_free = 1
         assert sc2.can_connect() is True
     finally:
