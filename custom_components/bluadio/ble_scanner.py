@@ -90,6 +90,12 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
             and self._can_connect_fn(self.bridge_id, self.adapter_id)
         )
 
+    def forget_address(self, address: str) -> None:
+        """Remove cached advertisement state for one address on this scanner."""
+        prev = getattr(self, "_previous_service_info", None)
+        if isinstance(prev, dict):
+            prev.pop(address.upper(), None)
+
     def update_state(self, adapter_state: dict[str, Any]) -> None:
         self._slots_total = max(1, int(adapter_state.get("slots_total", 1)))
         self._slots_free = max(

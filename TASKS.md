@@ -437,3 +437,6 @@ M1–M5 검증 기록
   - P2: `can_connect()`가 `_last_ble_state`와 로컬 활성/진행 중 연결을 반영하고 `ble.connection` 이벤트에서 `_slots_free`를 즉시 갱신한다.
   - P3: `DESIGN.md`의 기존 BLE 미지원 문구와 `TASKS.md` 중첩 체크박스를 정리했다.
   - 검증 결과: `cmp -s` fixture 일치, 수정 BLE 파일 `ruff check`/`format --check`, `check_integration.py` 통과, `ha-cur`(HA 2026.10.4 / `habluetooth 7.1.2`) **404 passed**(`403 passed` + 수정된 `test_ble_coexistence.py` **6 passed**), `ha-min`(HA 2026.8.0 / `habluetooth 6.26.5`) **404 passed**(`403 passed` + `test_ble_coexistence.py` **6 passed**).
+- [x] **2차 독립 리뷰 P1 차단 결함 수정(PR #42, R25)**:
+  - R25: `BluadioRemoteScanner.forget_address()`와 `BleProxyManager._invalidate_connectable_address()`를 추가해 서비스 광고가 `connectable=False`로 전환되거나 HA 로컬 승인이 철회되면 기존 스캐너 캐시(`_previous_service_info`), `habluetooth` `_connectable_history`, 동일 출처의 `_all_history`를 즉시 무효화한다. 다른 정상 승인 연결 가능 스캐너가 동일 주소를 보고 있으면 `_connectable_history`를 최선 후보로 즉시 재시드해 경로 전환을 지연 없이 처리하고, 일시적 슬롯 부족은 승인 철회와 구분해 유지한다(`test_r25_connectable_true_to_false_invalidates_history_and_fails_over`).
+  - 검증 결과: `cmp -s` fixture 일치, 수정 BLE 파일 `ruff check`/`format --check`, `check_integration.py` 통과, `ha-min`(HA 2026.8.0 / `habluetooth 6.26.5`) **405 passed in 34.51s**, `ha-cur`(HA 2026.10.4 / `habluetooth 7.1.2`) **405 passed in 35.33s**. 실기기·장시간 공존·실제 BlueZ 재시작은 여전히 미검증 범위다.

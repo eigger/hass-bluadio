@@ -333,6 +333,7 @@ class BleProxyManager:
         history = getattr(mgr, "_connectable_history", None)
         if not isinstance(history, dict):
             return
+        removed: list[str] = []
         for addr in list(history):
             info = history.get(addr)
             if (
@@ -341,6 +342,51 @@ class BleProxyManager:
                 and (addresses is None or addr.upper() in addresses)
             ):
                 history.pop(addr, None)
+                removed.append(addr)
+        if not removed:
+            return
+        scanners = getattr(mgr, "_connectable_scanners", ())
+        for addr in removed:
+            addr_up = addr.upper()
+            best_key: tuple[bool, int] | None = None
+            best_info: Any = None
+            for other in scanners:
+                if getattr(other, "source", None) == source:
+                    continue
+                prev = getattr(other, "_previous_service_info", None)
+                if not isinstance(prev, dict):
+                    continue
+                cand = prev.get(addr) or prev.get(addr_up)
+                if cand is None:
+                    continue
+                can_conn_fn = getattr(other, "can_connect", None)
+                can_conn = bool(can_conn_fn()) if callable(can_conn_fn) else True
+                rssi = getattr(cand, "rssi", -127)
+                rssi_val = int(rssi) if type(rssi) is int else -127
+                key = (can_conn, rssi_val)
+                if best_key is None or key > best_key:
+                    best_key = key
+                    best_info = cand
+            if best_info is not None:
+                history[addr] = best_info
+
+    def _invalidate_connectable_address(
+        self, bridge_id: str, adapter_id: str, address: str
+    ) -> None:
+        scanner = self._scanners.get((bridge_id, adapter_id))
+        if scanner is not None and scanner.connectable:
+            addr_up = address.upper()
+            scanner.forget_address(addr_up)
+            self._clear_connectable_history(scanner.source, {addr_up})
+            mgr = self._bt_mgr()
+            all_hist = getattr(mgr, "_all_history", None)
+            if isinstance(all_hist, dict):
+                entry = all_hist.get(addr_up)
+                if (
+                    entry is not None
+                    and getattr(entry, "source", None) == scanner.source
+                ):
+                    all_hist.pop(addr_up, None)
 
     def _unregister_adapter_scanners(
         self, key: tuple[str, str], *, removed_addrs: set[str] | None = None
@@ -843,12 +889,15 @@ class BleProxyManager:
                 if addr_type not in ("public", "random"):
                     addr_type = "public"
                 service_connectable = data.get("connectable") is True
-                if (
-                    service_connectable
-                    and isinstance(addr, str)
-                    and self.is_device_approved(bridge_id, aid, addr, addr_type)
-                    and self.can_connect(bridge_id, aid)
-                ):
+                approved = isinstance(addr, str) and self.is_device_approved(
+                    bridge_id, aid, addr, addr_type
+                )
+                if not service_connectable or not approved:
+                    if isinstance(addr, str) and addr:
+                        self._invalidate_connectable_address(bridge_id, aid, addr)
+                    if (rx := self._rx_scanners.get(key)) is not None:
+                        rx.on_advertisement(data)
+                elif self.can_connect(bridge_id, aid):
                     scanner.on_advertisement(data)
                 elif (rx := self._rx_scanners.get(key)) is not None:
                     rx.on_advertisement(data)
