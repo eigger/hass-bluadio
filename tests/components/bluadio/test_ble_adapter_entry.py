@@ -8,13 +8,14 @@ from homeassistant.helpers.selector import SelectSelector
 from homeassistant.helpers.translation import async_get_translations
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.bluadio.api import Client
+from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.registry import find_device
 
 from .test_ble_scanner import V1, _ble_state, _empty_events
 
 BID = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
 OTHER = "bt-" + "0" * 24
+SECOND = "second-bridge"
 
 
 @pytest.fixture
@@ -26,11 +27,12 @@ def bluetooth(monkeypatch, request):
     request.getfixturevalue("enable_bluetooth")
 
 
-@pytest.fixture
-def state(monkeypatch):
-    state = _ble_state(BID)
+def serve(monkeypatch, states):
+    """Answer each proxy from its own state. A proxy without one is offline."""
 
     async def request(self, method, path, body=None, **kwargs):
+        if not (state := states.get(self.base.split("/")[2])):
+            raise BridgeError("offline")
         if path == "ble/config":
             state["ble_proxy"]["enabled"] = body["enabled"]
             for adapter in state["ble_proxy"]["adapters"]:
@@ -45,7 +47,22 @@ def state(monkeypatch):
     monkeypatch.setattr(Client, "request", request)
     monkeypatch.setattr(Client, "events", _empty_events)
     monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+
+@pytest.fixture
+def state(monkeypatch):
+    state = _ble_state(BID)
+    serve(monkeypatch, {"bridge": state})
     return state
+
+
+@pytest.fixture
+def two(monkeypatch):
+    """Two proxies with one adapter each, by host name."""
+    states = {"bridge": _ble_state(BID), "second": _ble_state(SECOND)}
+    states["second"]["ble_proxy"]["adapters"][0]["adapter_id"] = OTHER
+    serve(monkeypatch, states)
+    return states
 
 
 def options(*adapters, enabled=True):
@@ -291,3 +308,111 @@ async def test_replaced_adapter_gives_way(hass, bluetooth, state):
     # Once the listed one is gone, the running one takes over and keeps the entry.
     assert await report(other) == [f"bluadio:{BID}:{OTHER}"]
     assert await report(first, other) == [f"bluadio:{BID}:{OTHER}"]
+
+
+async def start_two(hass, states):
+    """Both adapters on. The one of the first proxy is listed."""
+    aid = states["bridge"]["ble_proxy"]["adapters"][0]["adapter_id"]
+    opts = options(aid)
+    opts["ble_proxy"][SECOND] = options(OTHER)["ble_proxy"][BID]
+    proxy = {"fingerprint": "ab" * 32, "token": "test"}
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                BID: {"address": "https://bridge", **proxy},
+                SECOND: {"address": "https://second", **proxy},
+            },
+            "speakers": {},
+            "scopes": {b: ["control", "update"] for b in (BID, SECOND)},
+        },
+        options=opts,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ours = f"bluadio:{BID}:{aid}"
+    assert [e.unique_id for e in listed(hass, entry)] == [ours]
+    return entry, ours
+
+
+async def refresh(hass, entry):
+    for _ in range(2):
+        for bridge in entry.runtime_data.bridges.values():
+            await bridge.async_refresh()
+        await hass.async_block_till_done()
+    return [e.unique_id for e in listed(hass, entry)]
+
+
+async def test_silent_proxy_keeps_the_entry(hass, bluetooth, two):
+    """An empty list or an offline proxy does not mean the adapter is gone."""
+    entry, ours = await start_two(hass, two)
+    state = two["bridge"]
+    adapters = state["ble_proxy"]["adapters"]
+    state["ble_proxy"]["adapters"] = []
+    assert await refresh(hass, entry) == [ours]
+    assert set(entry.runtime_data.ble._scanners) == {(SECOND, OTHER)}
+    state["ble_proxy"]["adapters"] = adapters
+    assert await refresh(hass, entry) == [ours]
+    two["bridge"] = None
+    assert await refresh(hass, entry) == [ours]
+    assert set(entry.runtime_data.ble._scanners) == {(SECOND, OTHER)}
+
+
+@pytest.mark.parametrize("other", ["running", "offline", "conflict"])
+async def test_turned_off_adapter_is_unlisted(hass, bluetooth, two, monkeypatch, other):
+    if other == "conflict":
+        monkeypatch.setattr(
+            "custom_components.bluadio.ble_manager.is_local_controller_conflict",
+            lambda hass, aid, manager=None: aid == OTHER,
+        )
+    entry, ours = await start_two(hass, two)
+    (before,) = listed(hass, entry)
+    second = two["second"]
+    if other == "offline":
+        two["second"] = None
+        assert await refresh(hass, entry) == [ours]
+
+    flows = hass.config_entries.options
+    flow = await flows.async_init(entry.entry_id)
+    flow = await flows.async_configure(flow["flow_id"], {"bridge": BID})
+    await flows.async_configure(flow["flow_id"], {**FORM, "use_bluetooth_proxy": False})
+    await hass.async_block_till_done()
+    theirs = f"bluadio:{SECOND}:{OTHER}"
+    if other == "running":
+        # Moved rather than made anew, so that a custom name stays.
+        assert await refresh(hass, entry) == [theirs]
+        assert listed(hass, entry)[0].entry_id == before.entry_id
+        return
+    assert await refresh(hass, entry) == []
+    if other == "offline":
+        two["second"] = second
+        assert await refresh(hass, entry) == [theirs]
+
+
+@pytest.mark.parametrize("reload", [False, True])
+async def test_swapping_adapters_at_once_keeps_an_entry(hass, bluetooth, state, reload):
+    """The entry moves to the other adapter instead of being made anew."""
+    first = state["ble_proxy"]["adapters"][0]
+    state["ble_proxy"]["adapters"].append(
+        {**first, "adapter_id": OTHER, "ble_enabled": False}
+    )
+    entry = await start(hass, first["adapter_id"])
+    (before,) = listed(hass, entry)
+    if reload:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        first["ble_enabled"] = False
+        state["ble_proxy"]["adapters"][1]["ble_enabled"] = True
+        hass.config_entries.async_update_entry(entry, options=options(OTHER))
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    else:
+        flows = hass.config_entries.options
+        flow = await flows.async_init(entry.entry_id)
+        page = {**FORM, "use_bluetooth_proxy": True, "role": "audio_only"}
+        await flows.async_configure(flow["flow_id"], page)
+        done = await flows.async_configure(flow["flow_id"], FORM)
+        assert done["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert await refresh(hass, entry) == [f"bluadio:{BID}:{OTHER}"]
+    assert listed(hass, entry)[0].entry_id == before.entry_id

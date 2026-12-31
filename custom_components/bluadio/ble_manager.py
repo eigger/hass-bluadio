@@ -121,6 +121,7 @@ class BleProxyManager:
         self._local_conflicts: dict[str, set[str]] = {}
         self._listeners: list[Callable[[], None]] = []
         self._listed: str | None = None  # Source last listed as an adapter.
+        self._started = False  # All proxies have been synced once.
 
     def add_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(cb)
@@ -211,8 +212,16 @@ class BleProxyManager:
         }
 
     def _drop_unused_adapter(self) -> None:
-        """Unlist only after the user turned BLE off, not while a proxy is offline."""
-        if not self._configured_sources():
+        """Unlist an adapter the user turned off, not one that is only offline.
+
+        A running adapter takes the entry over instead, which keeps its name and area.
+        So call this only after the scanners were registered.
+        """
+        configured = self._configured_sources()
+        if any(s.source in configured for s in self._scanners.values()):
+            return
+        entries = adapter_entries(self.hass, self.entry.entry_id)
+        if any(e.unique_id not in configured for e in entries):
             self._listed = None
             remove_adapter_entries(self.hass, self.entry.entry_id)
 
@@ -496,11 +505,17 @@ class BleProxyManager:
                 self._client_registered_seq.pop(handle, None)
 
     async def start(self) -> None:
-        self._drop_unused_adapter()
         for bid in list(self.sessions.bridges):
             await self.sync_bridge(bid)
+        self._started = True
+        self._drop_unused_adapter()
 
     async def sync_bridge(self, bridge_id: str) -> None:
+        await self._sync_bridge(bridge_id)
+        if self._started and not self._closed:
+            self._drop_unused_adapter()
+
+    async def _sync_bridge(self, bridge_id: str) -> None:
         if self._closed:
             return
         bridge = self.sessions.bridges.get(bridge_id)
@@ -518,7 +533,6 @@ class BleProxyManager:
                         client._mark_disconnected()
             self._bridge_epochs[bridge_id] = epoch
         opts = self.bridge_options(bridge_id)
-        self._drop_unused_adapter()  # The roles alone can turn BLE off, too.
         # Always enforce an offline disable FIRST before starting any BLE work.
         if self.is_pending_disable(bridge_id) or not opts["enabled"]:
             self._unregister_bridge_scanners(bridge_id)
