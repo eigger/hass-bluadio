@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 · 2026-12-31
+
+- Add optional Home Assistant Bluetooth proxy support in integration options (off by default). Requires [Bluadio 0.11.0](https://github.com/eigger/bluadio/releases/tag/v0.11.0); older services continue audio playback unchanged.
+- Configure per-adapter roles and supported scan modes, opt in separately to GATT connections, and route only approved addresses/address types with service `connectable=true` to the connectable scanner (unapproved or revoked advertisements stay receive-only and immediately clear stale connectable paths).
+- Include a remote Bleak/GATT client with source pinning, no duplicate mutating writes, aligned connect/cancel timeouts, offline disable precedence across reconnect/401, per-adapter scan error diagnostics with recovery hints, and no raw addresses, advertisement payloads, or secrets in diagnostics.
+- Tested with simulated proxies against Home Assistant 2026.8.0 (`habluetooth 6.26.5`) and 2026.10.4 (`habluetooth 7.1.2`). Long-run coexistence and physical GATT writes, notifications, and pairing are not yet verified.
+
+- 통합 옵션에 선택적 Home Assistant Bluetooth 프록시 기능을 추가합니다(기본 꺼짐). [Bluadio 0.11.0](https://github.com/eigger/bluadio/releases/tag/v0.11.0)이 필요하며, 구버전 서비스에서도 오디오 재생은 그대로 유지됩니다.
+- 어댑터별 역할과 지원 스캔 모드를 선택하고, GATT 연결을 별도로 허용하며, HA 로컬 승인과 서비스의 `connectable=true`를 모두 만족하는 주소·유형만 연결 가능 경로로 등록합니다(미승인·철회 광고는 수신 전용으로 유지하며 기존 연결 가능 이력을 즉시 무효화합니다).
+- 출처 고정, 변경 작업 중복 실행 방지, 연결 시간 한도·취소 정렬, 재접속·401 이후 오프라인 비활성화 우선 적용, 어댑터별 검색 오류 진단·복구 안내를 포함하며 진단에는 원시 주소·광고 원문·비밀값을 노출하지 않습니다.
+- Home Assistant 2026.8.0(`habluetooth 6.26.5`) 및 2026.10.4(`habluetooth 7.1.2`)에서 모의 프록시로 검증했습니다. 장시간 공존과 실기기 GATT 쓰기·알림·페어링은 아직 확인하지 않았습니다.
+
 ## 0.8.0 · 2026-12-31
 
 - Choose the Bluetooth codec or wired format with a select on the speaker's device page. Saved choices are kept. The list stays available after a speaker disconnects, until Home Assistant restarts or the integration reloads.
