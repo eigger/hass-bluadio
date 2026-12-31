@@ -22,6 +22,7 @@ from .ble_client import BluadioBleakClient
 from .ble_compat import (
     adapter_entries,
     bluetooth_available,
+    clear_source_history,
     is_local_controller_conflict,
     register_remote_scanner,
     remove_adapter_entries,
@@ -394,57 +395,6 @@ class BleProxyManager:
             self._clients.pop(handle, None)
             self._client_registered_seq.pop(handle, None)
 
-    def _bt_mgr(self) -> Any | None:
-        if self._manager_override is not None:
-            return self._manager_override
-        from .ble_compat import bluetooth_manager
-
-        return bluetooth_manager(self.hass)
-
-    def _clear_connectable_history(
-        self, source: str, addresses: set[str] | None = None
-    ) -> None:
-        mgr = self._bt_mgr()
-        history = getattr(mgr, "_connectable_history", None)
-        if not isinstance(history, dict):
-            return
-        removed: list[str] = []
-        for addr in list(history):
-            info = history.get(addr)
-            if (
-                info is not None
-                and getattr(info, "source", None) == source
-                and (addresses is None or addr.upper() in addresses)
-            ):
-                history.pop(addr, None)
-                removed.append(addr)
-        if not removed:
-            return
-        scanners = getattr(mgr, "_connectable_scanners", ())
-        for addr in removed:
-            addr_up = addr.upper()
-            best_key: tuple[bool, int] | None = None
-            best_info: Any = None
-            for other in scanners:
-                if getattr(other, "source", None) == source:
-                    continue
-                prev = getattr(other, "_previous_service_info", None)
-                if not isinstance(prev, dict):
-                    continue
-                cand = prev.get(addr) or prev.get(addr_up)
-                if cand is None:
-                    continue
-                can_conn_fn = getattr(other, "can_connect", None)
-                can_conn = bool(can_conn_fn()) if callable(can_conn_fn) else True
-                rssi = getattr(cand, "rssi", -127)
-                rssi_val = int(rssi) if type(rssi) is int else -127
-                key = (can_conn, rssi_val)
-                if best_key is None or key > best_key:
-                    best_key = key
-                    best_info = cand
-            if best_info is not None:
-                history[addr] = best_info
-
     def _invalidate_connectable_address(
         self, bridge_id: str, adapter_id: str, address: str
     ) -> None:
@@ -452,16 +402,9 @@ class BleProxyManager:
         if scanner is not None and scanner.connectable:
             addr_up = address.upper()
             scanner.forget_address(addr_up)
-            self._clear_connectable_history(scanner.source, {addr_up})
-            mgr = self._bt_mgr()
-            all_hist = getattr(mgr, "_all_history", None)
-            if isinstance(all_hist, dict):
-                entry = all_hist.get(addr_up)
-                if (
-                    entry is not None
-                    and getattr(entry, "source", None) == scanner.source
-                ):
-                    all_hist.pop(addr_up, None)
+            clear_source_history(
+                self.hass, scanner.source, {addr_up}, manager=self._manager_override
+            )
 
     def _unregister_adapter_scanners(
         self, key: tuple[str, str], *, removed_addrs: set[str] | None = None
@@ -471,7 +414,11 @@ class BleProxyManager:
         self._rx_scanners.pop(key, None)
         self._scanner_approved.pop(key, None)
         if scanner is not None and scanner.connectable:
-            self._clear_connectable_history(scanner.source, removed_addrs)
+            for address in removed_addrs or ():
+                scanner.forget_address(address)
+            clear_source_history(
+                self.hass, scanner.source, removed_addrs, manager=self._manager_override
+            )
         if unreg:
             try:
                 unreg()
