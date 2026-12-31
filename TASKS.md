@@ -421,4 +421,7 @@ M1–M5 검증 기록
 - [x] **3차 독립 리뷰 결함 수정(PR #41, R15)**:
   - R15: 서비스 재시작으로 `generation`이 `2 -> 1`로 초기화돼도 잔존 연결이 정리되도록 `BluadioBleakClient._epoch` 및 `BleProxyManager._bridge_epochs`를 추적해 `sync_bridge()` 초반(`_bt_ready()` 검사 이전)에서 `epoch` 변경 시 이전 연결을 즉시 해제한다. 또한 `_reconcile_connections()`의 `client._generation > generation` 건너뛰기를 제거하고, 새 WebSocket 연결의 최초 `ble.snapshot`을 `authoritative=True`로 재조정하되 R12의 `_client_registered_seq` 지연 응답 보호는 유지했다(`test_r15_service_restart_generation_reset_clears_stale_connections`).
   - 검증 결과: `ruff format --check .`, `ruff check .`, `check_integration.py .` 통과 (`ha-cur`: 396 passed in 34.59s, `ha-min`: 396 passed in 34.71s).
-- [ ] **4차 독립 리뷰 대기**: R13–R15 수정분에 대한 별도 세션 재검토가 남아 있다.
+- [x] **4차 독립 리뷰 결함 수정(PR #41, R17)**:
+  - R17: `BluadioBleakClient.connect()`에서 `POST /v1/ble/connections` 응답의 `"epoch"` 필드를 우선 저장하고, 없을 때만 기존 `bridge_epoch()`로 폴백해 구버전 호환성을 유지했다. `sync_bridge()`는 실제 `prev_epoch != epoch` 전환 시에만 이전 `epoch` 연결을 정리하도록 조정해 재시작 직후 상태 갱신 전 생성된 신규 연결을 보존하고 기존 R12·R15 보호를 유지했다(`test_r17_new_connection_before_state_refresh_survives_epoch_update`). `tests/components/bluadio/fixtures/v1.json`을 `bluadio`와 바이트 단위로 동기화했다.
+  - 검증 결과: `cmp -s` fixture 일치, `ruff format --check .`, `ruff check .`, `check_integration.py .` 통과 (`ha-cur`: 397 passed in 34.81s, `ha-min`: 397 passed in 34.36s).
+- [ ] **5차 독립 리뷰 대기**: R16–R17 수정분에 대한 별도 세션 재검토가 남아 있다.

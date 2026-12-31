@@ -847,6 +847,7 @@
         "response": {
           "connection_handle": "00000000-0000-4000-8000-000000000010",
           "session_generation": 1,
+          "epoch": "00000000-0000-4000-8000-00000000000c",
           "adapter_id": "adapter-demo",
           "mtu": 23,
           "paired": false,

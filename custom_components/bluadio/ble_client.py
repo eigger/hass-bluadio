@@ -224,7 +224,12 @@ class BluadioBleakClient(BaseBleakClient):
             raise BleakError("Bluadio returned an invalid BLE connection handle.")
         self._handle = handle
         self._generation = generation
-        self._epoch = mgr.bridge_epoch(self._bridge_id)
+        resp_epoch = resp.get("epoch")
+        self._epoch = (
+            resp_epoch
+            if isinstance(resp_epoch, str) and resp_epoch
+            else mgr.bridge_epoch(self._bridge_id)
+        )
         self._mtu = int(resp.get("mtu", 23))
         self._paired = bool(resp.get("paired", False))
         self._connected = True

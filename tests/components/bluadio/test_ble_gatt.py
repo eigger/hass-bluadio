@@ -1070,3 +1070,161 @@ async def test_r15_service_restart_generation_reset_clears_stale_connections(
     assert client_post.is_connected is True
 
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_r17_new_connection_before_state_refresh_survives_epoch_update(
+    hass, monkeypatch
+):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr = "11:22:33:44:55:66"
+    addr2 = "11:22:33:44:55:77"
+    state = _setup_state(bid, aid)
+    state["epoch"] = "epoch-1"
+    state["ble_proxy"]["generation"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_total"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_free"] = 2
+    post_queue = iter(
+        [
+            {
+                "connection_handle": "h-old",
+                "session_generation": 2,
+                "epoch": "epoch-1",
+            },
+            {
+                "connection_handle": "h-new",
+                "session_generation": 1,
+                "epoch": "epoch-2",
+            },
+            {
+                # Backwards compatibility: older service without epoch field.
+                "connection_handle": "h-legacy",
+                "session_generation": 1,
+            },
+        ]
+    )
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            item = next(post_queue)
+            return {
+                **item,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path.startswith("ble/connections/") and path.endswith("/services"):
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path.startswith("ble/connections/") and method == "DELETE":
+            return {"connection_handle": path.split("/")[-1], "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 2,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"},
+                                {"address": addr2, "address_type": "public"},
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    dev2 = BLEDevice(
+        addr2,
+        "Sensor2",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+
+    # Old connection established under epoch-1.
+    client_old = BluadioBleakClient(dev, manager=mgr)
+    await client_old.connect()
+    assert client_old.is_connected is True
+
+    # Service restarts to epoch-2 (generation resets to 1), BEFORE HA state refreshes.
+    client_new = BluadioBleakClient(dev2, manager=mgr)
+    await client_new.connect()
+    assert client_new.is_connected is True
+
+    # sync_bridge while HA still holds stale epoch-1 must NOT drop client_new.
+    await mgr.sync_bridge(bid)
+    assert client_new.is_connected is True
+
+    # Now HA refreshes state and observes epoch-2:
+    # client_old (epoch-1) must be dropped, client_new (epoch-2) must stay connected.
+    state["epoch"] = "epoch-2"
+    state["ble_proxy"]["generation"] = 1
+    await entry.runtime_data.bridges[bid].async_refresh()
+    await mgr.sync_bridge(bid)
+    assert client_old.is_connected is False
+    assert client_new.is_connected is True
+
+    # Backwards compatibility: connect response without epoch falls back to bridge epoch.
+    client_legacy = BluadioBleakClient(dev, manager=mgr)
+    await client_legacy.connect()
+    assert client_legacy.is_connected is True
+    assert client_legacy._epoch == "epoch-2"
+
+    state["epoch"] = "epoch-3"
+    await entry.runtime_data.bridges[bid].async_refresh()
+    await mgr.sync_bridge(bid)
+    assert client_legacy.is_connected is False
+    assert client_new.is_connected is False
+
+    await hass.config_entries.async_unload(entry.entry_id)

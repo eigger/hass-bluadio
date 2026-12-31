@@ -274,15 +274,15 @@ class BleProxyManager:
             return
         if bridge.last_update_success and (epoch := self.bridge_epoch(bridge_id)):
             prev_epoch = self._bridge_epochs.get(bridge_id)
-            for handle, client in list(self._clients.items()):
-                if (
-                    client._bridge_id == bridge_id
-                    and client._epoch is not None
-                    and client._epoch != epoch
-                ):
-                    client._mark_disconnected()
-            if prev_epoch != epoch:
-                self._bridge_epochs[bridge_id] = epoch
+            if prev_epoch is not None and prev_epoch != epoch:
+                for handle, client in list(self._clients.items()):
+                    if (
+                        client._bridge_id == bridge_id
+                        and client._epoch is not None
+                        and client._epoch != epoch
+                    ):
+                        client._mark_disconnected()
+            self._bridge_epochs[bridge_id] = epoch
         opts = self.bridge_options(bridge_id)
         # Always enforce an offline disable FIRST before starting any BLE work.
         if self.is_pending_disable(bridge_id) or not opts["enabled"]:
