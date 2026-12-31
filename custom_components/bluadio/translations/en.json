@@ -569,7 +569,7 @@
         "title": "Select proxy",
         "description": "Choose the Bluadio proxy to configure Bluetooth proxy settings for.",
         "data": {
-          "bridge": "Proxy"
+          "bridge": "Proxy to configure"
         }
       },
       "ble_proxy": {
@@ -577,15 +577,15 @@
         "description": "Bluetooth adapter: {adapter}\n\nThe settings below are saved while the proxy is off and apply once it is on. **Audio and BLE** is experimental and may interrupt playback. Turn the proxy off to return to audio only.",
         "data": {
           "use_bluetooth_proxy": "Use Bluetooth proxy",
-          "role": "Adapter role",
-          "scan_mode": "Scanning mode",
-          "connect_enabled": "Allow connections to all BLE devices",
-          "max_slots": "Connection slots"
+          "role": "Role for this adapter",
+          "scan_mode": "BLE scanning mode",
+          "connect_enabled": "Allow BLE device connections",
+          "max_slots": "BLE connection limit"
         },
         "data_description": {
-          "connect_enabled": "Off receives advertisements only. On lets Home Assistant connect without registering addresses.",
-          "max_slots": "1–8 simultaneous connections per adapter. Reduce to 1 if playback stalls.",
-          "scan_mode": "Auto is recommended for most setups. It saves battery on your Bluetooth devices while still catching new devices and updates quickly."
+          "connect_enabled": "Leave off for advertisements only. Turn on to let Home Assistant connect without registering addresses.",
+          "max_slots": "Allow 1–8 simultaneous BLE connections on this adapter. Reduce the limit to 1 if playback stalls.",
+          "scan_mode": "Auto is recommended for most setups. It balances device battery use with timely discovery and updates."
         }
       },
       "ble_adapter": {

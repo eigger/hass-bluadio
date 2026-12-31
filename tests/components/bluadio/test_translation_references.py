@@ -1,36 +1,27 @@
-"""Custom integration translations keep runtime text resolved."""
+"""Custom integration options use distinct, resolved strings."""
 
 import json
 from pathlib import Path
 
 
-def test_reused_options_strings_are_references_with_resolved_translations():
+def test_options_are_distinct_and_english_matches_source():
     root = Path(__file__).parents[3] / "custom_components/bluadio"
     strings = json.loads((root / "strings.json").read_text(encoding="utf-8"))
-    for name in ("en", "ko"):
-        texts = json.loads(
-            (root / "translations" / f"{name}.json").read_text(encoding="utf-8")
-        )
-        proxy = texts["options"]["step"]["ble_proxy"]
-        adapter = texts["options"]["step"]["ble_adapter"]
-        for kind, keys in (
-            ("data", ("role", "scan_mode", "connect_enabled", "max_slots")),
-            ("data_description", ("role", "scan_mode", "connect_enabled", "max_slots")),
-        ):
-            for key in keys:
-                if key not in adapter[kind]:
-                    continue
-                assert (
-                    strings["options"]["step"]["ble_proxy"][kind][key]
-                    == f"[%key:component::bluadio::options::step::ble_adapter::{kind}::{key}%]"
-                )
-                assert proxy[kind][key] == adapter[kind][key]
-                assert not proxy[kind][key].startswith("[%key:")
-        assert (
-            texts["options"]["step"]["init"]["data"]["bridge"]
-            == texts["config"]["step"]["reconfigure"]["data"]["bridge"]
-        )
-        assert (
-            strings["options"]["step"]["init"]["data"]["bridge"]
-            == "[%key:component::bluadio::config::step::reconfigure::data::bridge%]"
-        )
+    english = json.loads((root / "translations/en.json").read_text(encoding="utf-8"))
+    korean = json.loads((root / "translations/ko.json").read_text(encoding="utf-8"))
+    for kind, keys in (
+        ("data", ("role", "scan_mode", "connect_enabled", "max_slots")),
+        ("data_description", ("scan_mode", "connect_enabled", "max_slots")),
+    ):
+        for key in keys:
+            value = strings["options"]["step"]["ble_proxy"][kind][key]
+            assert value == english["options"]["step"]["ble_proxy"][kind][key]
+            assert value != strings["options"]["step"]["ble_adapter"][kind][key]
+            assert not value.startswith("[%key:")
+            assert not korean["options"]["step"]["ble_proxy"][kind][key].startswith(
+                "[%key:"
+            )
+    value = strings["options"]["step"]["init"]["data"]["bridge"]
+    assert value == english["options"]["step"]["init"]["data"]["bridge"]
+    assert value != strings["config"]["step"]["reconfigure"]["data"]["bridge"]
+    assert not value.startswith("[%key:")
