@@ -488,3 +488,10 @@ M1–M5 검증 기록
 - [ ] D3 — 두 장치의 상태 변경과 버튼 명령 순서를 뒤바꾼다. 재생 중인 장치가 하나여도 발신 근거가 없으면 이벤트와 제어가 모두 0건이어야 한다. 마지막 등록 해제 전후의 절전 동작을 비교한다.
 - [ ] D4 — HA 볼륨 변경 직후 물리 버튼 조작, 음소거만 변경, 반향 지연과 순서 역전을 재현한다. 최종 표시가 장치와 일치하고 추가 쓰기가 없어야 한다.
 - [ ] D7–D9 — 프로필 전환 직전·직후 취소, 유휴 정리와의 경합, 캡처 중 단절, A2DP 복구 실패, 복구 요청 중복을 시험한다. 캡처 잔류·다른 장치 출력·사용자 정지 후 재생이 없어야 한다.
+
+### H-D0 계약 기준 고정 (공동 검증 대기)
+
+- 서비스 `b4088d1` (`origin/feat/bluetooth-profile-recovery-d9`)의 `tests/fixtures/v1.json`을 통합의 같은 fixture에 바이트 단위로 복사했다. 기존 최상위 항목의 JSON 값은 동일하며 `devices` 항목만 추가됐다. 이 서비스 브랜치는 S-D1–D9 구현과 예시를 포함하지만 해당 작업의 공동 시험은 미완료다. 기준 브랜치 `origin/development`에는 해당 구현이 없으므로 배포된 기능으로 간주하지 않는다.
+- 등록 예시는 스캔 후보·요청 ID와 작업 ID, 배터리만 승인된 기본값 및 자동 재연결 꺼짐을 보여준다. 목록·상세 식별자, 연결 해제 시 관측 무효화, 공유 페어링 보존을 예시 불변 조건으로 검사한다. fixture 검사만으로 서비스 동작이나 HA 지원을 증명하지 않는다.
+- [ ] 양쪽 구현과 구버전 조합, 실제 서비스 연결 및 실기기 공동 검증을 각 H-D 단계에서 수행한다. 기능 협상 전에는 새 API를 호출하지 않는다. H-D0은 Sol 독립 리뷰에서 지적한 ID 대조를 보완하고 재승인받았다.
+- 로컬 검증: WSL의 `~/.cache/hass-bluadio-375/bin/python -m pytest -q tests/components/bluadio/test_device_contract_fixture.py`와 `~/.cache/hass-bluadio-340/bin/python -m pytest -q tests/components/bluadio/test_device_contract_fixture.py` 각각 2건 통과. `~/.local/bin/uvx --offline ruff check`와 `ruff format --check`를 해당 테스트 파일에 실행해 통과했다. fixture 정합성 검사이며 실제 서비스 동작과 실기기 시험은 아직 수행하지 않았다.
