@@ -28,7 +28,7 @@ from .ble_manager import (
     parse_approved_devices,
 )
 from .const import DOMAIN
-from .coordinator import remember
+from .coordinator import check_address, remember
 from .registry import PROXY, SPEAKER, default_name, proxy_choice
 from .speaker_flow import SpeakerFlow
 
@@ -239,9 +239,10 @@ class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
         self.expected = discovery_info.properties.get("bridge_id")
         if not self.expected or str(discovery_info.properties.get("api_major")) != "1":
             return self.async_abort(reason="unsupported")
+        remember(self.hass, self.expected, discovery_info)
         for entry in self._async_current_entries(include_ignore=False):
             if self.expected in entry.data["bridges"]:
-                remember(self.hass, entry, self.expected, discovery_info)
+                check_address(self.hass, entry, self.expected)
                 return self.async_abort(reason="already_configured")
         await self.async_set_unique_id("bridge-" + self.expected)
         self._abort_if_unique_id_configured()  # Ignored discoveries.
