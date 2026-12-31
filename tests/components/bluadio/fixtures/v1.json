@@ -779,15 +779,10 @@
           "adapters": {
             "adapter-demo": {
               "role": "dual",
-              "scan_mode": "active",
+              "scan_mode": "auto",
               "connect_enabled": true,
-              "max_slots": 1,
-              "approved_devices": [
-                {
-                  "address": "11:22:33:44:55:66",
-                  "address_type": "public"
-                }
-              ]
+              "max_slots": 3,
+              "allow_all": true
             }
           }
         },
@@ -798,15 +793,24 @@
           "adapters": {
             "adapter-demo": {
               "role": "dual",
-              "scan_mode": "active",
+              "scan_mode": "auto",
               "connect_enabled": true,
-              "max_slots": 1,
-              "approved_count": 1,
-              "approved_suffixes": [
-                "55:66"
-              ]
+              "max_slots": 3,
+              "approved_count": 0,
+              "approved_suffixes": [],
+              "allow_all": true
             }
           }
+        }
+      },
+      "POST /v1/ble/active-window": {
+        "body": {
+          "adapter_id": "adapter-demo",
+          "duration": 15
+        },
+        "status": 200,
+        "response": {
+          "active": true
         }
       },
       "GET /v1/ble/events": {

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -28,12 +27,11 @@ from .ble_compat import (
     remove_adapter_entries,
     source_registered,
 )
-from .ble_scanner import BluadioRemoteScanner
+from .ble_scanner import BluadioRemoteScanner, scanner_source
 from .const import DOMAIN
 from .registry import find_device
 
 _LOGGER = logging.getLogger(__name__)
-ADDRESS_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 VALID_ROLES = ("audio_only", "ble_only", "dual", "disabled")
 BLE_OPTION_KEY = "ble_proxy"
 
@@ -51,38 +49,9 @@ RECOVERY_HINTS = {
     "dual_mode_unsupported": "Dual-mode BR/EDR+LE devices cannot be opened via the BLE proxy.",
     "bond_not_owned": "This OS pairing is not owned by the Bluadio BLE proxy and was preserved.",
     "slots_exhausted": "Wait for the active BLE connection to close or disconnect it.",
-    "not_approved": "Approve this device's address in Bluadio BLE proxy options.",
+    "not_approved": "Enable BLE connections in Bluadio proxy options.",
     "ble_disabled": "Enable Bluetooth proxy in Bluadio integration options.",
 }
-
-
-def parse_approved_devices(text: str) -> list[dict[str, str]]:
-    """Parse newline/comma separated ``MAC`` or ``MAC/public|random`` entries."""
-    result: list[dict[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for chunk in re.split(r"[,\n;]+", text or ""):
-        token = chunk.strip()
-        if not token:
-            continue
-        addr_part, _, type_part = token.partition("/")
-        addr = addr_part.strip().upper()
-        addr_type = type_part.strip().lower() or "public"
-        if not ADDRESS_RE.fullmatch(addr) or addr_type not in ("public", "random"):
-            raise ValueError("Invalid approved BLE device entry")
-        if (addr, addr_type) not in seen:
-            seen.add((addr, addr_type))
-            result.append({"address": addr, "address_type": addr_type})
-    return result
-
-
-def format_approved_devices(entries: list[dict[str, Any]]) -> str:
-    lines = []
-    for entry in entries:
-        addr = entry.get("address", "")
-        atype = entry.get("address_type", "public")
-        if addr:
-            lines.append(f"{addr}/{atype}" if atype == "random" else addr)
-    return "\n".join(lines)
 
 
 class BleProxyManager:
@@ -160,7 +129,7 @@ class BleProxyManager:
     def _configured_sources(self) -> set[str]:
         """Sources the user has enabled, including those offline right now."""
         return {
-            f"bluadio:{bid}:{aid}"
+            scanner_source(bid, aid)
             for bid in self.sessions.bridges
             if (opts := self.bridge_options(bid))["enabled"]
             and not self.is_pending_disable(bid)
@@ -174,13 +143,22 @@ class BleProxyManager:
         An empty list says nothing: BlueZ may just be restarting.
         """
         for bid, bridge in self.sessions.bridges.items():
-            if source.startswith(prefix := f"bluadio:{bid}:"):
+            for aid in self.bridge_options(bid)["adapters"]:
+                if scanner_source(bid, aid) != source:
+                    continue
                 if not self.supports_ble_proxy(bid):
                     return False
                 adapters = bridge.data["ble_proxy"].get("adapters") or []
                 known = {a.get("adapter_id") for a in adapters}
-                return bool(known) and source.removeprefix(prefix) not in known
+                return bool(known) and aid not in known
         return False
+
+    @staticmethod
+    def _canonical_source(source: str | None) -> str | None:
+        if source and source.startswith("bluadio:") and source.count(":") == 2:
+            _, bid, aid = source.split(":")
+            return scanner_source(bid, aid)
+        return source
 
     def _lists(self, source: str) -> bool:
         """Whether this source is the one shown on Home Assistant's Bluetooth page.
@@ -193,7 +171,10 @@ class BleProxyManager:
         configured = self._configured_sources()
         present = {s for s in configured if not self._unplugged(s)}
         listed = next(
-            (e.unique_id for e in adapter_entries(self.hass, self.entry.entry_id)),
+            (
+                self._canonical_source(e.unique_id)
+                for e in adapter_entries(self.hass, self.entry.entry_id)
+            ),
             None,
         )
         if listed not in present:
@@ -222,7 +203,7 @@ class BleProxyManager:
         if any(s.source in configured for s in self._scanners.values()):
             return
         entries = adapter_entries(self.hass, self.entry.entry_id)
-        if any(e.unique_id not in configured for e in entries):
+        if any(self._canonical_source(e.unique_id) not in configured for e in entries):
             self._listed = None
             remove_adapter_entries(self.hass, self.entry.entry_id)
 
@@ -269,6 +250,8 @@ class BleProxyManager:
             return frozenset()
         if acfg.get("role") not in ("ble_only", "dual"):
             return frozenset()
+        if acfg.get("allow_all") is True:
+            return frozenset({("*", "*")})
         entries: set[tuple[str, str]] = set()
         for entry in acfg.get("approved_devices", []):
             if isinstance(entry, dict) and isinstance(entry.get("address"), str):
@@ -285,9 +268,8 @@ class BleProxyManager:
         address: str,
         address_type: str = "public",
     ) -> bool:
-        return (address.upper(), address_type) in self._approved_set(
-            bridge_id, adapter_id
-        )
+        allowed = self._approved_set(bridge_id, adapter_id)
+        return ("*", "*") in allowed or (address.upper(), address_type) in allowed
 
     def can_connect(self, bridge_id: str, adapter_id: str) -> bool:
         if self._closed or self.is_pending_disable(bridge_id):
@@ -413,6 +395,8 @@ class BleProxyManager:
         scanner = self._scanners.pop(key, None)
         self._rx_scanners.pop(key, None)
         self._scanner_approved.pop(key, None)
+        if scanner is not None:
+            scanner.cancel_window()
         if scanner is not None and scanner.connectable:
             for address in removed_addrs or ():
                 scanner.forget_address(address)
@@ -555,6 +539,18 @@ class BleProxyManager:
         await self.sessions.save()
         return True
 
+    async def _active_window(self, bid: str, aid: str, duration: float) -> bool:
+        bridge = self.sessions.bridges.get(bid)
+        if not bridge or (bid, aid) not in self._scanners:
+            return False
+        try:
+            result = await bridge.client.request(
+                "POST", "ble/active-window", {"adapter_id": aid, "duration": duration}
+            )
+        except BridgeError:
+            return False
+        return result.get("active") is True
+
     async def push_config(self, bridge_id: str, config: dict[str, Any]) -> None:
         """Send an enabled BLE config to the proxy and clear pending_disable."""
         bridge = self.sessions.bridges.get(bridge_id)
@@ -671,7 +667,13 @@ class BleProxyManager:
             _adapter, effective_connectable, approved_set = target
             prev_approved = self._scanner_approved.get(key, frozenset())
             removed_entries = prev_approved - approved_set
-            if effective_connectable != existing.connectable or removed_entries:
+            if (
+                existing.mode_changed(_adapter)
+                or existing._slots_total != int(_adapter.get("slots_total", 1))
+                or ("*", "*") in removed_entries
+            ):
+                self._unregister_adapter_scanners(key)
+            elif effective_connectable != existing.connectable or removed_entries:
                 removed_addrs = {addr for addr, _atype in removed_entries} or None
                 self._unregister_adapter_scanners(key, removed_addrs=removed_addrs)
 
@@ -683,7 +685,7 @@ class BleProxyManager:
                     rx.update_state(adapter)
                 self._scanner_approved[key] = approved_set
                 continue
-            source = f"bluadio:{bridge_id}:{aid}"
+            source = scanner_source(bridge_id, aid)
             if source_registered(self.hass, source, manager=self._manager_override):
                 continue
             if not effective_connectable:
@@ -691,6 +693,7 @@ class BleProxyManager:
                     bridge_id,
                     aid,
                     adapter,
+                    active_window=self._active_window,
                     client_cls=self._make_client_class(bridge_id, aid),
                     can_connect_fn=self.can_connect,
                     clock=self._clock,
@@ -716,6 +719,7 @@ class BleProxyManager:
                     bridge_id,
                     aid,
                     adapter,
+                    active_window=self._active_window,
                     client_cls=self._make_client_class(bridge_id, aid),
                     can_connect_fn=self.can_connect,
                     clock=self._clock,

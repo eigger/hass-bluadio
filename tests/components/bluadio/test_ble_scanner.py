@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.bluadio.api import Client
 from custom_components.bluadio.ble_compat import is_local_controller_conflict
 from custom_components.bluadio.ble_manager import BleProxyManager
+from custom_components.bluadio.ble_scanner import scanner_source
 
 V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
 
@@ -178,7 +179,7 @@ async def test_bthome_and_ibeacon_flow_to_ha_manager_and_unload(hass, monkeypatc
     rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
     await rt.ble.sync_bridge(bid)
     try:
-        source = f"bluadio:{bid}:{aid}"
+        source = scanner_source(bid, aid)
         assert source in bt_mgr._sources
         scanner = bt_mgr._sources[source]
         assert scanner.connectable is False
@@ -463,13 +464,13 @@ async def test_item3_approved_only_connectable_and_best_path_selection(
         assert [d.address for d in connectable_devs] == [shared_addr]
         best_dev = bt_mgr.async_ble_device_from_address(shared_addr, True)
         assert best_dev is not None
-        assert best_dev.details["source"] == f"bluadio:{b2}:{a2}"
+        assert best_dev.details["source"] == scanner_source(b2, a2)
         assert bt_mgr.async_ble_device_from_address(random_addr, True) is None
         assert bt_mgr.async_ble_device_from_address(random_addr, False) is not None
 
         wrapper = HaBleakClientWrapper(shared_addr)
         selected = wrapper._async_get_best_available_backend_and_device(bt_mgr)
-        assert selected.scanner.source == f"bluadio:{b2}:{a2}"
+        assert selected.scanner.source == scanner_source(b2, a2)
 
         # Unapproved-only empty approved_devices proxy keeps receive-only visibility.
         all_devs = {
@@ -480,9 +481,9 @@ async def test_item3_approved_only_connectable_and_best_path_selection(
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
         habluetooth.set_manager(prev_mgr)
-    assert f"bluadio:{b1}:{a1}" not in bt_mgr._sources
-    assert f"bluadio:{b2}:{a2}" not in bt_mgr._sources
-    assert f"bluadio:{b2}:{a2}:rx" not in bt_mgr._sources
+    assert scanner_source(b1, a1) not in bt_mgr._sources
+    assert scanner_source(b2, a2) not in bt_mgr._sources
+    assert scanner_source(b2, a2) + ":rx" not in bt_mgr._sources
 
 
 async def test_p1_06_service_connectable_false_overrides_local_approval(
@@ -617,10 +618,10 @@ async def test_p1_06_service_connectable_false_overrides_local_approval(
         )
         dev_conn = bt_mgr.async_ble_device_from_address(addr, True)
         assert dev_conn is not None
-        assert dev_conn.details["source"] == f"bluadio:{b2}:{a2}"
+        assert dev_conn.details["source"] == scanner_source(b2, a2)
         wrapper = HaBleakClientWrapper(addr)
         selected = wrapper._async_get_best_available_backend_and_device(bt_mgr)
-        assert selected.scanner.source == f"bluadio:{b2}:{a2}"
+        assert selected.scanner.source == scanner_source(b2, a2)
         assert bt_mgr.async_ble_device_from_address(addr, False) is not None
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
@@ -744,24 +745,26 @@ async def test_r25_connectable_true_to_false_invalidates_history_and_fails_over(
         # Single proxy: True -> False -> True
         _ad(b1, a1, -40, True, 1)
         info = bt_mgr.async_last_service_info(addr, True)
-        assert info is not None and info.source == f"bluadio:{b1}:{a1}"
+        assert info is not None and info.source == scanner_source(b1, a1)
         assert len(bt_mgr.async_scanner_devices_by_address(addr, True)) == 1
 
         _ad(b1, a1, -40, False, 2)
         assert bt_mgr.async_last_service_info(addr, True) is None
         assert bt_mgr.async_scanner_devices_by_address(addr, True) == []
         rx_info = bt_mgr.async_last_service_info(addr, False)
-        assert rx_info is not None and rx_info.source == f"bluadio:{b1}:{a1}:rx"
+        assert rx_info is not None and rx_info.source == scanner_source(b1, a1) + ":rx"
 
         _ad(b1, a1, -40, True, 3)
         info_restored = bt_mgr.async_last_service_info(addr, True)
-        assert (
-            info_restored is not None and info_restored.source == f"bluadio:{b1}:{a1}"
+        assert info_restored is not None and info_restored.source == scanner_source(
+            b1, a1
         )
 
         # Two-proxy failover: Proxy 1 (-40) flips True -> False while Proxy 2 (-75) stays True.
         _ad(b2, a2, -75, True, 1)
-        assert bt_mgr.async_last_service_info(addr, True).source == f"bluadio:{b1}:{a1}"
+        assert bt_mgr.async_last_service_info(addr, True).source == scanner_source(
+            b1, a1
+        )
 
         _ad(b1, a1, -40, False, 4)
         after = bt_mgr.async_last_service_info(addr, True)
@@ -769,15 +772,15 @@ async def test_r25_connectable_true_to_false_invalidates_history_and_fails_over(
         # HA chooses a new path when the other proxy next advertises.
         _ad(b2, a2, -75, True, 2)
         after = bt_mgr.async_last_service_info(addr, True)
-        assert after is not None and after.source == f"bluadio:{b2}:{a2}"
+        assert after is not None and after.source == scanner_source(b2, a2)
         devs = bt_mgr.async_scanner_devices_by_address(addr, True)
-        assert [d.scanner.source for d in devs] == [f"bluadio:{b2}:{a2}"]
+        assert [d.scanner.source for d in devs] == [scanner_source(b2, a2)]
         dev_conn = bt_mgr.async_ble_device_from_address(addr, True)
         assert dev_conn is not None
-        assert dev_conn.details["source"] == f"bluadio:{b2}:{a2}"
+        assert dev_conn.details["source"] == scanner_source(b2, a2)
         wrapper = HaBleakClientWrapper(addr)
         selected = wrapper._async_get_best_available_backend_and_device(bt_mgr)
-        assert selected.scanner.source == f"bluadio:{b2}:{a2}"
+        assert selected.scanner.source == scanner_source(b2, a2)
 
         # Temporary slot exhaustion does not drop approval; slot recovery restores can_connect().
         sc2 = rt.ble._scanners[(b2, a2)]

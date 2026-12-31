@@ -451,13 +451,14 @@
         "data": {
           "use_bluetooth_proxy": "Use Bluetooth proxy",
           "role": "Adapter role",
-          "scan_mode": "Scan mode",
-          "connect_enabled": "Allow connections to devices",
-          "approved_devices": "Approved device addresses"
+          "scan_mode": "Scanning mode",
+          "connect_enabled": "Allow connections to all BLE devices",
+          "max_slots": "Connection slots"
         },
         "data_description": {
-          "connect_enabled": "Not needed for sensors that only broadcast. Only the addresses below can be connected.",
-          "approved_devices": "One per line, as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random."
+          "connect_enabled": "Off receives advertisements only. On lets Home Assistant connect without registering addresses.",
+          "max_slots": "1–8 simultaneous connections per adapter. Reduce to 1 if playback stalls.",
+          "scan_mode": "Auto is recommended for most setups. It saves battery on your Bluetooth devices while still catching new devices and updates quickly."
         }
       },
       "ble_adapter": {
@@ -465,20 +466,23 @@
         "description": "Bluetooth adapter: {adapter}",
         "data": {
           "role": "Adapter role",
-          "scan_mode": "Scan mode",
-          "connect_enabled": "Allow connections to devices",
-          "approved_devices": "Approved device addresses"
+          "scan_mode": "Scanning mode",
+          "connect_enabled": "Allow connections to all BLE devices",
+          "max_slots": "Connection slots"
         },
         "data_description": {
-          "connect_enabled": "Not needed for sensors that only broadcast. Only the addresses below can be connected.",
-          "approved_devices": "One per line, as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random."
+          "connect_enabled": "Off receives advertisements only. On lets Home Assistant connect without registering addresses.",
+          "max_slots": "1–8 simultaneous connections per adapter. Reduce to 1 if playback stalls.",
+          "scan_mode": "Auto is recommended for most setups. It saves battery on your Bluetooth devices while still catching new devices and updates quickly."
         }
       }
     },
     "error": {
       "ble_unsupported": "This proxy is offline or does not support Bluetooth proxy. Update the service and retry.",
-      "invalid_address": "Enter addresses as AA:BB:CC:DD:EE:FF or AA:BB:CC:DD:EE:FF/random.",
-      "ble_apply_failed": "Could not apply BLE settings on the proxy. Check proxy status and adapter availability, then retry."
+      "ble_apply_failed": "Could not apply BLE settings on the proxy. Check proxy status and adapter availability, then retry.",
+      "invalid_slots": "Enter a whole number from 1 to 8.",
+      "unsupported_passive": "Passive scanning is unavailable on this adapter. Choose Automatic or Active.",
+      "update_ble_service": "Update the Bluadio service on the proxy before using these settings."
     },
     "abort": {
       "no_proxies": "No proxies are registered."
@@ -495,8 +499,9 @@
     },
     "ble_scan_mode": {
       "options": {
-        "active": "Active",
-        "passive": "Passive"
+        "auto": "Auto (recommended, saves device battery)",
+        "active": "Active (uses more device battery, fastest updates)",
+        "passive": "Passive (lowest device battery use, some details may be missing)"
       }
     }
   }

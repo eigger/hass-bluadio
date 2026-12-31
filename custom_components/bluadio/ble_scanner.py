@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from habluetooth import BaseHaRemoteScanner
 
 from .ble_compat import make_allocations, make_connector, scanning_mode
+
+
+def scanner_source(bridge_id: str, adapter_id: str) -> str:
+    """Keep short legacy identifiers and compact long ones for HA's Bluetooth UI."""
+    source = f"bluadio:{bridge_id}:{adapter_id}"
+    if len(source) <= 20:
+        return source
+    return "BA-" + hashlib.sha256(source.encode()).hexdigest()[:14].upper()
 
 
 def _decode_hex_map(raw: Any, *, int_keys: bool = False) -> dict[Any, bytes]:
@@ -41,17 +51,20 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
         client_cls: type[Any],
         can_connect_fn: Callable[[str, str], bool],
         clock: Callable[[], float] = time.monotonic,
+        active_window: Callable[[str, str, float], Awaitable[bool]] | None = None,
         source_override: str | None = None,
         connectable_override: bool | None = None,
         is_approved_fn: Callable[[str, str], bool] | None = None,
     ) -> None:
-        source = source_override or f"bluadio:{bridge_id}:{adapter_id}"
+        source = source_override or scanner_source(bridge_id, adapter_id)
         connectable = (
             bool(connectable_override)
             if connectable_override is not None
             else bool(adapter_state.get("connectable"))
         )
         mode = scanning_mode(adapter_state.get("scan_mode"))
+        self._active_window = active_window
+        self._window_end: asyncio.TimerHandle | None = None
         self.bridge_id = bridge_id
         self.adapter_id = adapter_id
         self._can_connect_fn = can_connect_fn
@@ -78,10 +91,31 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
             adapter=source,
             connector=connector,
             connectable=connectable,
-            requested_mode=mode,
+            requested_mode=scanning_mode(adapter_state.get("requested_mode")) or mode,
             current_mode=mode,
         )
         self.name = f"Bluadio {adapter_state.get('name', adapter_id)}"
+
+    async def async_request_active_window(self, duration: float) -> bool:
+        if (
+            not self._active_window
+            or self.requested_mode != scanning_mode("auto")
+            or self.current_mode != scanning_mode("passive")
+        ):
+            return False
+        if not await self._active_window(self.bridge_id, self.adapter_id, duration):
+            return False
+        self.cancel_window()
+        self.set_current_mode(scanning_mode("active"))
+        self._window_end = asyncio.get_running_loop().call_later(
+            duration, self.set_current_mode, scanning_mode("passive")
+        )
+        return True
+
+    def cancel_window(self):
+        if self._window_end:
+            self._window_end.cancel()
+            self._window_end = None
 
     def can_connect(self) -> bool:
         return bool(
@@ -96,6 +130,11 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
         if isinstance(prev, dict):
             prev.pop(address.upper(), None)
 
+    def mode_changed(self, state: dict[str, Any]) -> bool:
+        return self.requested_mode != scanning_mode(
+            state.get("requested_mode") or state.get("scan_mode")
+        )
+
     def update_state(self, adapter_state: dict[str, Any]) -> None:
         self._slots_total = max(1, int(adapter_state.get("slots_total", 1)))
         self._slots_free = max(
@@ -105,8 +144,13 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
             adapter_state.get("dropped_advertisements", self.dropped_advertisements)
         )
         mode = scanning_mode(adapter_state.get("scan_mode"))
+        if (
+            mode == scanning_mode("passive")
+            or adapter_state.get("requested_mode") != "auto"
+        ):
+            self.cancel_window()
         self.current_mode = mode
-        self.requested_mode = mode
+        self.requested_mode = scanning_mode(adapter_state.get("requested_mode")) or mode
 
     def get_allocations(self) -> Any:
         return make_allocations(

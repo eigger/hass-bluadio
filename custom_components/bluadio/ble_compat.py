@@ -75,6 +75,8 @@ def scanning_mode(mode: str | None) -> Any | None:
     if hb is None or not hasattr(hb, "BluetoothScanningMode"):
         return None
     modes = hb.BluetoothScanningMode
+    if mode == "auto":
+        return getattr(modes, "AUTO", modes.ACTIVE)
     if mode == "active":
         return modes.ACTIVE
     if mode == "passive":

@@ -11,6 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.ble_manager import BleProxyManager
+from custom_components.bluadio.ble_scanner import scanner_source
 
 V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
 
@@ -93,25 +94,24 @@ async def test_options_flow_and_runtime_disable_offline_first(
     habluetooth.set_manager(bt_mgr)
     rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
 
-    # Open options flow: defaults to OFF, exposes experimental warning and only active scan mode.
+    # Open options flow: defaults to OFF, exposes experimental warning and three scan modes.
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     assert flow["type"] == "form"
     assert flow["step_id"] == "ble_proxy"
     assert flow["description_placeholders"]["adapter"]
 
-    # Invalid address rejected.
+    # Unsupported passive mode rejected.
     bad = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             "use_bluetooth_proxy": True,
             "role": "dual",
-            "scan_mode": "active",
+            "scan_mode": "passive",
             "connect_enabled": True,
-            "approved_devices": "not-a-mac",
         },
     )
     assert bad["type"] == "form"
-    assert bad["errors"]["approved_devices"] == "invalid_address"
+    assert bad["errors"]["scan_mode"] == "unsupported_passive"
 
     # Valid enable succeeds and activates scanner without reloading entry.
     ok = await hass.config_entries.options.async_configure(
@@ -121,14 +121,14 @@ async def test_options_flow_and_runtime_disable_offline_first(
             "role": "dual",
             "scan_mode": "active",
             "connect_enabled": False,
-            "approved_devices": approved,
+            "max_slots": 1,
         },
     )
     assert ok["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.runtime_data is rt  # No reload; audio runtime preserved!
     assert put_calls[-1]["enabled"] is True
-    assert f"bluadio:{bid}:{aid}" in bt_mgr._sources
+    assert scanner_source(bid, aid) in bt_mgr._sources
 
     # Go offline and disable via options flow -> pending_disable saved, scanner removed.
     online[0] = False
@@ -140,7 +140,7 @@ async def test_options_flow_and_runtime_disable_offline_first(
     assert off["type"] == "create_entry"
     await hass.async_block_till_done()
     assert rt.ble.is_pending_disable(bid) is True
-    assert f"bluadio:{bid}:{aid}" not in bt_mgr._sources
+    assert scanner_source(bid, aid) not in bt_mgr._sources
     assert rt.ble.diagnostics(bid)["status"] == "pending_disable"
 
     # Reconnect -> pending disable is pushed FIRST before any scanning restarts.
@@ -150,7 +150,7 @@ async def test_options_flow_and_runtime_disable_offline_first(
     await hass.async_block_till_done()
     assert put_calls[0] == {"enabled": False, "adapters": {}}
     assert rt.ble.is_pending_disable(bid) is False
-    assert f"bluadio:{bid}:{aid}" not in bt_mgr._sources
+    assert scanner_source(bid, aid) not in bt_mgr._sources
     assert rt.ble.diagnostics(bid)["status"] == "off"
 
     # Privacy check: sensor diagnostics and logs exclude raw address and token.
@@ -220,7 +220,7 @@ async def test_ble_dropped_and_dongle_removal_and_diagnose_privacy(hass, monkeyp
     habluetooth.set_manager(bt_mgr)
     rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
     await rt.ble.sync_bridge(bid)
-    source = f"bluadio:{bid}:{aid}"
+    source = scanner_source(bid, aid)
     assert source in bt_mgr._sources
 
     # Dropped ad event reflected in diagnostics.
@@ -331,7 +331,7 @@ async def test_token_revocation_tears_down_ble_and_sets_recovery_hint(
     assert diag["status"] == "error"
     assert diag["last_error"] == "unauthorized"
     assert "Re-enroll" in diag["recovery_hint"]
-    assert f"bluadio:{bid}:{aid}" not in bt_mgr._sources
+    assert scanner_source(bid, aid) not in bt_mgr._sources
     assert "revoked-token" not in json.dumps(diag)
     await hass.config_entries.async_unload(entry.entry_id)
 
@@ -433,8 +433,8 @@ async def test_item4_and_item5_scan_failure_display_recovery_and_seq_guard(
     await rt.ble.sync_bridge(bid)
 
     # Healthy adapter 1 stays registered; failing adapter 2 is NOT registered and error persists.
-    assert f"bluadio:{bid}:{a1}" in bt_mgr._sources
-    assert f"bluadio:{bid}:{a2}" not in bt_mgr._sources
+    assert scanner_source(bid, a1) in bt_mgr._sources
+    assert scanner_source(bid, a2) not in bt_mgr._sources
     diag = rt.ble.diagnostics(bid)
     assert diag["last_error"] == "outcome_unknown"
     assert diag["adapter_errors"] == {a2: "outcome_unknown"}
@@ -453,8 +453,8 @@ async def test_item4_and_item5_scan_failure_display_recovery_and_seq_guard(
     diag_only = rt.ble.diagnostics(bid)
     assert diag_only["status"] == "error"
     assert diag_only["last_error"] == "outcome_unknown"
-    assert f"bluadio:{bid}:{a1}" not in bt_mgr._sources
-    assert f"bluadio:{bid}:{a2}" not in bt_mgr._sources
+    assert scanner_source(bid, a1) not in bt_mgr._sources
+    assert scanner_source(bid, a2) not in bt_mgr._sources
 
     # Recovery: once scan_mode="active" and error_code=None, status becomes scanning & error clears.
     second["scan_mode"] = "active"
@@ -465,7 +465,7 @@ async def test_item4_and_item5_scan_failure_display_recovery_and_seq_guard(
     assert diag_rec["status"] == "scanning"
     assert diag_rec["last_error"] is None
     assert diag_rec["adapter_errors"] == {}
-    assert f"bluadio:{bid}:{a2}" in bt_mgr._sources
+    assert scanner_source(bid, a2) in bt_mgr._sources
 
     # Item 5: non-regressing seq cursor prevents backwards-seq ads from triggering resyncs.
     rt.ble.handle_event(
