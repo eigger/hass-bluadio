@@ -9,8 +9,8 @@
   "default_branch": "main",
   "readme": {
     "descriptions": {
-      "en": "Manage Bluetooth speakers through Bluadio proxies in Home Assistant.",
-      "ko": "Home Assistant에서 Bluadio 프록시를 통해 블루투스 스피커를 관리합니다."
+      "en": "Play Home Assistant music and announcements on Bluetooth speakers or wired outputs through a Bluadio proxy.",
+      "ko": "Bluadio 프록시를 통해 Home Assistant의 음악과 음성 안내를 블루투스 스피커나 유선 출력으로 재생합니다."
     },
     "discussions": false,
     "issues": true,

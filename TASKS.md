@@ -410,3 +410,9 @@ M1–M5 검증 기록
 - [x] 설치·옵션·승인·비활성화·복구·제거 안내를 `README.md`, `README.ko.md`, `GUIDE.md`, `GUIDE.ko.md`에 반영했다.
 - [ ] **조합별 안정성 시험 (미검증)**: 승인된 실기기 환경(SSH 키 없음, 본 작업 범위 외)에서 A2DP 단독 기준선, BLE 단독 기준선, 별도 광고 송신기와 GATT 대상, 허용치, 60분 이상 병행 시험, 2.4GHz Wi-Fi 부하, 실제 음향 및 누락률·최대 공백·GATT 지연 실측이 남아 있다.
 - [ ] **독립 리뷰 대기**: 구현에 참여하지 않은 별도 Codex 세션에서 변경분 및 검증 근거를 독립 검토해야 한다.
+- [x] **독립 리뷰 결함 수정(PR #40 / #41, R01–R08)**:
+  - R04: `ble.snapshot` 수신 시 `connections`와 `generation`으로 기존 `BluadioBleakClient` 연결을 즉시 재조정하고 누락/세대 불일치 시 연결 해제, `services_changed=True` 시 캐시 무효화 및 `mtu` 갱신을 수행했다(`test_r04_snapshot_reconciles_existing_connections`).
+  - R07: `ServicesChanged` 이후와 `clear_cache()` 이후에도 이전 `BleakGATTCharacteristic`/`BleakGATTDescriptor` 객체 사용을 `BleakError`로 차단해 0 I/O를 보장했다(`test_r07_stale_gatt_objects_blocked_after_services_changed`).
+  - R08: `.hass-standards.json`의 `readme.descriptions`를 현재 `README.md`/`README.ko.md` 헤더 설명과 일치시켜 `check_integration.py` Standards 검사를 통과시켰고 `test_r08_readme_descriptions_match_hass_standards` 회귀 테스트를 추가했다.
+  - 검증 결과: `ruff format --check .`, `ruff check .`, `check_integration.py` 통과 (`ha-cur`: 394 passed in 34.51s, `ha-min`: 394 passed in 35.06s).
+- [ ] **독립 재리뷰 대기**: R01–R08 수정분에 대한 별도 세션 재검토가 남아 있다.

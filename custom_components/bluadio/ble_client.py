@@ -142,6 +142,7 @@ class BluadioBleakClient(BaseBleakClient):
             self.services = BleakGATTServiceCollection()
             self._char_by_handle.clear()
             self._desc_by_handle.clear()
+            self._notify_callbacks.clear()
         if data.get("connected") is False:
             self._mark_disconnected()
 
@@ -282,7 +283,15 @@ class BluadioBleakClient(BaseBleakClient):
     def _resolve_char(
         self, characteristic: BleakGATTCharacteristic | int | str
     ) -> BleakGATTCharacteristic:
+        if self._services_changed:
+            raise BleakError(
+                "GATT services changed; refresh services before accessing characteristics."
+            )
         if isinstance(characteristic, BleakGATTCharacteristic):
+            if self._char_by_handle.get(characteristic.handle) is not characteristic:
+                raise BleakError(
+                    "Stale GATT characteristic; services were refreshed or changed."
+                )
             return characteristic
         if type(characteristic) is int and characteristic in self._char_by_handle:
             return self._char_by_handle[characteristic]
@@ -294,7 +303,15 @@ class BluadioBleakClient(BaseBleakClient):
     def _resolve_desc(
         self, descriptor: BleakGATTDescriptor | int | str
     ) -> BleakGATTDescriptor:
+        if self._services_changed:
+            raise BleakError(
+                "GATT services changed; refresh services before accessing descriptors."
+            )
         if isinstance(descriptor, BleakGATTDescriptor):
+            if self._desc_by_handle.get(descriptor.handle) is not descriptor:
+                raise BleakError(
+                    "Stale GATT descriptor; services were refreshed or changed."
+                )
             return descriptor
         if type(descriptor) is int and descriptor in self._desc_by_handle:
             return self._desc_by_handle[descriptor]

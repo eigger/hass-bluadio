@@ -433,6 +433,33 @@ class BleProxyManager:
             self._scanners[key] = scanner
             self._unregisters[key] = unreg
 
+    def _reconcile_connections(
+        self,
+        bridge_id: str,
+        connections: list[dict[str, Any]],
+        generation: int | None,
+    ) -> None:
+        live_handles = {
+            c.get("connection_handle"): c for c in connections if isinstance(c, dict)
+        }
+        for handle, client in list(self._clients.items()):
+            if client._bridge_id != bridge_id:
+                continue
+            remote = live_handles.get(handle)
+            remote_gen = remote.get("session_generation") if remote else None
+            if (
+                not remote
+                or not remote.get("connected")
+                or (type(generation) is int and client._generation != generation)
+                or (type(remote_gen) is int and client._generation != remote_gen)
+            ):
+                client._mark_disconnected()
+                continue
+            if type(remote.get("mtu")) is int:
+                client._mtu = int(remote["mtu"])
+            if remote.get("services_changed"):
+                client.on_connection_event(remote)
+
     async def _resync_connections(self, bridge_id: str) -> None:
         bridge = self.sessions.bridges.get(bridge_id)
         if not bridge or not bridge.last_update_success:
@@ -441,20 +468,8 @@ class BleProxyManager:
             data = await bridge.client.request("GET", "ble/connections")
         except BridgeError:
             return
-        live_handles = {
-            c.get("connection_handle"): c for c in data.get("connections", [])
-        }
-        gen = data.get("generation")
-        for handle, client in list(self._clients.items()):
-            if client._bridge_id != bridge_id:
-                continue
-            remote = live_handles.get(handle)
-            if (
-                not remote
-                or not remote.get("connected")
-                or (type(gen) is int and client._generation != gen)
-            ):
-                client._mark_disconnected()
+        gen = data.get("generation") if type(data.get("generation")) is int else None
+        self._reconcile_connections(bridge_id, list(data.get("connections", [])), gen)
 
     def handle_event(self, bridge_id: str, event: dict[str, Any]) -> None:
         """Process one event from ``/v1/ble/events``."""
@@ -485,6 +500,13 @@ class BleProxyManager:
 
         if kind == "ble.snapshot":
             self._sync_scanners_from_state(bridge_id, data)
+            if isinstance(data.get("connections"), list):
+                snap_gen = (
+                    data.get("generation")
+                    if type(data.get("generation")) is int
+                    else (gen if type(gen) is int else None)
+                )
+                self._reconcile_connections(bridge_id, data["connections"], snap_gen)
             self._notify_listeners()
             return
         aid = data.get("adapter_id")

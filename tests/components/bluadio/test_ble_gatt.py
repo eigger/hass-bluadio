@@ -246,8 +246,9 @@ async def test_bleak_gatt_lifecycle_faults_and_pinning(hass, monkeypatch):
     assert notifs == [b"\x63"]
     await client.stop_notify(ch)
 
-    # Clear cache refreshes GATT services.
+    # Clear cache refreshes GATT services; re-resolve characteristic afterwards.
     assert await client.clear_cache() is True
+    ch = client.services.get_characteristic("00002a19-0000-1000-8000-00805f9b34fb")
 
     # Lost write response -> raises immediately with 0 retries.
     lost_response = True
@@ -450,4 +451,284 @@ async def test_multi_proxy_pinning_and_cancel_cleanup(hass, monkeypatch):
     task = asyncio.create_task(client.disconnect())
     await task
     assert not client.is_connected
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_r04_snapshot_reconciles_existing_connections(hass, monkeypatch):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr = "11:22:33:44:55:66"
+    state = _setup_state(bid, aid)
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            return {
+                "connection_handle": "h-snap",
+                "session_generation": 1,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections/h-snap/services":
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path == "ble/connections/h-snap" and method == "DELETE":
+            return {"connection_handle": "h-snap", "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    disc = []
+    client = BluadioBleakClient(
+        dev, disconnected_callback=lambda: disc.append(True), manager=mgr
+    )
+    await client.connect()
+    assert client.is_connected is True
+
+    # Snapshot reporting services_changed clears cached services.
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}",
+            "generation": 1,
+            "seq": 5,
+            "type": "ble.snapshot",
+            "data": {
+                "version": 1,
+                "enabled": True,
+                "generation": 1,
+                "adapters": state["ble_proxy"]["adapters"],
+                "connections": [
+                    {
+                        "connection_handle": "h-snap",
+                        "session_generation": 1,
+                        "connected": True,
+                        "mtu": 64,
+                        "services_changed": True,
+                    }
+                ],
+            },
+        },
+    )
+    assert client.is_connected is True
+    assert client.mtu_size == 64
+    assert client._services_changed is True
+
+    # Snapshot missing the handle marks the client disconnected immediately.
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}",
+            "generation": 1,
+            "seq": 6,
+            "type": "ble.snapshot",
+            "data": {
+                "version": 1,
+                "enabled": True,
+                "generation": 1,
+                "adapters": state["ble_proxy"]["adapters"],
+                "connections": [],
+            },
+        },
+    )
+    assert client.is_connected is False
+    assert disc == [True]
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_r07_stale_gatt_objects_blocked_after_services_changed(hass, monkeypatch):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    addr = "11:22:33:44:55:66"
+    state = _setup_state(bid, aid)
+    io_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections" and method == "POST":
+            return {
+                "connection_handle": "h-sc",
+                "session_generation": 1,
+                "adapter_id": aid,
+                "mtu": 23,
+                "paired": False,
+                "services_resolved": True,
+            }
+        if path == "ble/connections/h-sc/services":
+            return deepcopy(
+                V1["ble_proxy"]["http"]["GET /v1/ble/connections/{handle}/services"][
+                    "response"
+                ]
+            )
+        if path == "ble/connections/h-sc/clear-cache":
+            return {"cleared": True}
+        if path in (
+            "ble/connections/h-sc/read",
+            "ble/connections/h-sc/write",
+            "ble/connections/h-sc/notify",
+        ):
+            io_calls.append(path)
+            return {"value": "64", "written": True, "notifying": True}
+        if path == "ble/connections/h-sc" and method == "DELETE":
+            return {"connection_handle": "h-sc", "disconnected": True}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        aid: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data.ble
+    dev = BLEDevice(
+        addr,
+        "Sensor",
+        details={
+            "source": f"bluadio:{bid}:{aid}",
+            "bridge_id": bid,
+            "adapter_id": aid,
+            "address_type": "public",
+        },
+    )
+    client = BluadioBleakClient(dev, manager=mgr)
+    await client.connect()
+    old_ch = client.services.get_characteristic("00002a19-0000-1000-8000-00805f9b34fb")
+    old_desc = old_ch.get_descriptor("00002902-0000-1000-8000-00805f9b34fb")
+
+    mgr.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{aid}",
+            "generation": 1,
+            "seq": 2,
+            "type": "ble.connection",
+            "data": {
+                "connection_handle": "h-sc",
+                "session_generation": 1,
+                "adapter_id": aid,
+                "connected": True,
+                "services_changed": True,
+            },
+        },
+    )
+    # While services are invalidated, every GATT operation with old objects fails with 0 I/O.
+    with pytest.raises(BleakError):
+        await client.read_gatt_char(old_ch)
+    with pytest.raises(BleakError):
+        await client.write_gatt_char(old_ch, b"\x01", response=True)
+    with pytest.raises(BleakError):
+        await client.start_notify(old_ch, lambda _d: None)
+    with pytest.raises(BleakError):
+        await client.read_gatt_descriptor(old_desc)
+    with pytest.raises(BleakError):
+        await client.write_gatt_descriptor(old_desc, b"\x01\x00")
+    assert not io_calls
+
+    # After clear_cache refreshes services, stale objects stay blocked while new objects work.
+    assert await client.clear_cache() is True
+    with pytest.raises(BleakError):
+        await client.read_gatt_char(old_ch)
+    with pytest.raises(BleakError):
+        await client.read_gatt_descriptor(old_desc)
+    assert not io_calls
+
+    new_ch = client.services.get_characteristic("00002a19-0000-1000-8000-00805f9b34fb")
+    new_desc = new_ch.get_descriptor("00002902-0000-1000-8000-00805f9b34fb")
+    assert await client.read_gatt_char(new_ch) == bytearray(b"\x64")
+    assert await client.read_gatt_descriptor(new_desc) == bytearray(b"\x64")
+    assert len(io_calls) == 2
     await hass.config_entries.async_unload(entry.entry_id)

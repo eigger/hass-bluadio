@@ -334,3 +334,15 @@ async def test_token_revocation_tears_down_ble_and_sets_recovery_hint(
     assert f"bluadio:{bid}:{aid}" not in bt_mgr._sources
     assert "revoked-token" not in json.dumps(diag)
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_r08_readme_descriptions_match_hass_standards():
+    root = Path(__file__).resolve().parents[3]
+    standards = json.loads((root / ".hass-standards.json").read_text())
+    descriptions = standards["readme"]["descriptions"]
+    for filename, lang in (("README.md", "en"), ("README.ko.md", "ko")):
+        text = (root / filename).read_text()
+        header = text.split("<!-- hass-standards:header:start -->", 1)[1].split(
+            "<!-- hass-standards:header:end -->", 1
+        )[0]
+        assert descriptions[lang] in header
