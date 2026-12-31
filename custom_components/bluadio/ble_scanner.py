@@ -41,13 +41,21 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
         client_cls: type[Any],
         can_connect_fn: Callable[[str, str], bool],
         clock: Callable[[], float] = time.monotonic,
+        source_override: str | None = None,
+        connectable_override: bool | None = None,
+        is_approved_fn: Callable[[str, str], bool] | None = None,
     ) -> None:
-        source = f"bluadio:{bridge_id}:{adapter_id}"
-        connectable = bool(adapter_state.get("connectable"))
+        source = source_override or f"bluadio:{bridge_id}:{adapter_id}"
+        connectable = (
+            bool(connectable_override)
+            if connectable_override is not None
+            else bool(adapter_state.get("connectable"))
+        )
         mode = scanning_mode(adapter_state.get("scan_mode"))
         self.bridge_id = bridge_id
         self.adapter_id = adapter_id
         self._can_connect_fn = can_connect_fn
+        self._is_approved_fn = is_approved_fn
         self._clock = clock
         self._slots_total = max(1, int(adapter_state.get("slots_total", 1)))
         self._slots_free = max(
@@ -130,6 +138,12 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
         address_type = payload.get("address_type", "public")
         if address_type not in ("public", "random"):
             address_type = "public"
+        if (
+            self.connectable
+            and self._is_approved_fn is not None
+            and not self._is_approved_fn(address.upper(), address_type)
+        ):
+            return
         details = {
             "source": self.source,
             "bridge_id": self.bridge_id,

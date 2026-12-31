@@ -346,3 +346,191 @@ def test_r08_readme_descriptions_match_hass_standards():
             "<!-- hass-standards:header:end -->", 1
         )[0]
         assert descriptions[lang] in header
+
+
+async def test_item4_and_item5_scan_failure_display_recovery_and_seq_guard(
+    hass, monkeypatch
+):
+    """Per-adapter outcome_unknown stays visible across polls and preserves healthy adapter."""
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    a1 = "bt-adapter1"
+    a2 = "bt-adapter2"
+    state = _ble_state(bid, a1, enabled=True)
+    second = deepcopy(state["ble_proxy"]["adapters"][0])
+    second.update(
+        {
+            "adapter_id": a2,
+            "ble_enabled": True,
+            "scan_mode": "none",
+            "error_code": "outcome_unknown",
+        }
+    )
+    state["ble_proxy"]["adapters"].append(second)
+    resync_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            return deepcopy(state)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/connections":
+            resync_calls.append(True)
+            return {"generation": 1, "connections": []}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                bid: {
+                    "enabled": True,
+                    "adapters": {
+                        a1: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": False,
+                            "max_slots": 1,
+                            "approved_devices": [],
+                        },
+                        a2: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": False,
+                            "max_slots": 1,
+                            "approved_devices": [],
+                        },
+                    },
+                }
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    import habluetooth
+
+    bt_mgr = BluetoothManager()
+    bt_mgr._loop = hass.loop
+    habluetooth.set_manager(bt_mgr)
+    rt = entry.runtime_data
+    rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
+    await rt.ble.sync_bridge(bid)
+
+    # Healthy adapter 1 stays registered; failing adapter 2 is NOT registered and error persists.
+    assert f"bluadio:{bid}:{a1}" in bt_mgr._sources
+    assert f"bluadio:{bid}:{a2}" not in bt_mgr._sources
+    diag = rt.ble.diagnostics(bid)
+    assert diag["last_error"] == "outcome_unknown"
+    assert diag["adapter_errors"] == {a2: "outcome_unknown"}
+    assert diag["recovery_hint"]
+
+    # Routine poll must NOT wipe outcome_unknown.
+    await rt.ble.sync_bridge(bid)
+    diag2 = rt.ble.diagnostics(bid)
+    assert diag2["last_error"] == "outcome_unknown"
+    assert diag2["adapter_errors"] == {a2: "outcome_unknown"}
+
+    # When ONLY failing adapter exists, status must be "error", never "scanning".
+    state["ble_proxy"]["adapters"] = [second]
+    await rt.bridges[bid].async_refresh()
+    await rt.ble.sync_bridge(bid)
+    diag_only = rt.ble.diagnostics(bid)
+    assert diag_only["status"] == "error"
+    assert diag_only["last_error"] == "outcome_unknown"
+    assert f"bluadio:{bid}:{a1}" not in bt_mgr._sources
+    assert f"bluadio:{bid}:{a2}" not in bt_mgr._sources
+
+    # Recovery: once scan_mode="active" and error_code=None, status becomes scanning & error clears.
+    second["scan_mode"] = "active"
+    second["error_code"] = None
+    await rt.bridges[bid].async_refresh()
+    await rt.ble.sync_bridge(bid)
+    diag_rec = rt.ble.diagnostics(bid)
+    assert diag_rec["status"] == "scanning"
+    assert diag_rec["last_error"] is None
+    assert diag_rec["adapter_errors"] == {}
+    assert f"bluadio:{bid}:{a2}" in bt_mgr._sources
+
+    # Item 5: non-regressing seq cursor prevents backwards-seq ads from triggering resyncs.
+    rt.ble.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}",
+            "generation": 1,
+            "seq": 0,
+            "type": "ble.snapshot",
+            "data": state["ble_proxy"],
+        },
+    )
+    rt.ble.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{a2}",
+            "generation": 1,
+            "seq": 10,
+            "type": "ble.notification",
+            "data": {
+                "connection_handle": "h1",
+                "session_generation": 1,
+                "characteristic_handle": 1,
+                "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+                "value": "01",
+            },
+        },
+    )
+    # Wait for any initial resync from seq jump 0 -> 10 to settle, then clear.
+    await hass.async_block_till_done()
+    resync_calls.clear()
+    rt.ble.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{a2}",
+            "generation": 1,
+            "seq": 5,
+            "type": "ble.advertisement",
+            "data": {
+                "adapter_id": a2,
+                "observed_age_ms": 0,
+                "address": "11:22:33:44:55:66",
+                "address_type": "public",
+                "rssi": -60,
+                "name": "OldSeqAd",
+            },
+        },
+    )
+    rt.ble.handle_event(
+        bid,
+        {
+            "source": f"bluadio:{bid}:{a2}",
+            "generation": 1,
+            "seq": 11,
+            "type": "ble.notification",
+            "data": {
+                "connection_handle": "h1",
+                "session_generation": 1,
+                "characteristic_handle": 1,
+                "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+                "value": "02",
+            },
+        },
+    )
+    await hass.async_block_till_done()
+    assert resync_calls == []
+
+    await hass.config_entries.async_unload(entry.entry_id)

@@ -424,4 +424,10 @@ M1–M5 검증 기록
 - [x] **4차 독립 리뷰 결함 수정(PR #41, R17)**:
   - R17: `BluadioBleakClient.connect()`에서 `POST /v1/ble/connections` 응답의 `"epoch"` 필드를 우선 저장하고, 없을 때만 기존 `bridge_epoch()`로 폴백해 구버전 호환성을 유지했다. `sync_bridge()`는 실제 `prev_epoch != epoch` 전환 시에만 이전 `epoch` 연결을 정리하도록 조정해 재시작 직후 상태 갱신 전 생성된 신규 연결을 보존하고 기존 R12·R15 보호를 유지했다(`test_r17_new_connection_before_state_refresh_survives_epoch_update`). `tests/components/bluadio/fixtures/v1.json`을 `bluadio`와 바이트 단위로 동기화했다.
   - 검증 결과: `cmp -s` fixture 일치, `ruff format --check .`, `ruff check .`, `check_integration.py .` 통과 (`ha-cur`: 397 passed in 34.81s, `ha-min`: 397 passed in 34.36s).
-- [ ] **5차 독립 리뷰 대기**: R16–R17 수정분에 대한 별도 세션 재검토가 남아 있다.
+- [x] **일괄 리뷰 후속 수정(PR #40/#41 병합 이후 별도 PR, 항목 2·3·4·5)**:
+  - 항목 2(GATT 연결 시간 정렬·취소·고아 정리): `BluadioBleakClient.connect()`가 `pair=True`일 때 `timeout_s>=30`, HTTP `timeout=timeout_s+5`로 맞추고 `services_resolved!=True` 또는 빈 서비스 목록(`services: []`) 시 즉시 연결 해제 후 실패한다. 응답 유실(`BridgeError.status is None`)·취소 시 `DELETE ble/requests/{request_id}`(구버전 404 시 `_resync_connections`)를 호출하고, `_reconcile_connections()`는 HA가 소유하지 않은 고아 원격 핸들을 중복 없이 정리한다.
+  - 항목 3(승인된 주소/유형만 연결 가능 후보 포함): `can_connect()`가 비어 있지 않은 승인 목록을 요구하며, 연결 가능 어댑터에 승인 목록이 있으면 승인 주소·유형 전용 연결 가능 스캐너(`bluadio:{bid}:{aid}`)와 미승인 수신 전용 스캐너(`bluadio:{bid}:{aid}:rx`)를 분리 등록한다. 승인 목록이 비어 있거나 축소되면 즉시 연결 가능 후보 및 `_connectable_history`에서 제거한다. 실제 `habluetooth` `BluetoothManager`와 `HaBleakClientWrapper._async_get_best_available_backend_and_device()`에서 신호가 약한 승인 경로만 선택됨을 양 버전에서 검증했다.
+  - 항목 4(검색 실패 표시와 복구): `sync_bridge()`가 `outcome_unknown` 등 어댑터 오류를 일반 갱신 때 지우지 않고, `ble_enabled=True`와 실제 `scan_mode in ("active", "passive")`·오류 없음을 구분해 정상 어댑터는 유지한 채 실패 어댑터만 스캐너를 해제하고 `adapter_errors`/`last_error`/`recovery_hint`에 표시한다. 복구 확인 후에만 `scanning`/`last_error=None`으로 전환된다.
+  - 항목 5(순번 보호): 동일 세대에서 광고 순번이 역행할 때 `max(prev[1], seq)`로 커서를 보호해 불필요한 상태 재조회를 막았다.
+  - 검증 결과: `cmp -s` fixture 일치, 수정된 BLE 파일 `ruff check`/`ruff format --check` 통과, `check_integration.py` 통과, `ha-cur`(HA 2026.10.4 / `habluetooth 7.1.2`): **402 passed in 35.57s**, `ha-min`(HA 2026.8.0 / `habluetooth 6.26.5`): **402 passed in 35.53s**. `check_ha.py`는 작업 공간에 없어 미실행.
+  - 미검증 범위: 실제 BlueZ 재시작, 장시간(60분+) 공존, 실기기 쓰기·알림·페어링은 모의 검증과 구분하며 미검증으로 유지한다.
