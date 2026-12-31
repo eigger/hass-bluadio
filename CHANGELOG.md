@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1 · 2026-12-31
+
+- The Bluetooth proxy now uses Home Assistant’s public Bluetooth APIs. When a route becomes unavailable, Home Assistant chooses the next scanner. This may take until the next advertisement.
+- Removing a device from the approval list now prevents its old connection route from returning when the scanner registers again.
+- **Known issue:** Scanning can still interrupt playback on Raspberry Pi systems using Wi-Fi and built-in Bluetooth. Keep **Use Bluetooth proxy** off for now.
+- Tested with simulated devices on Home Assistant 2026.8.0 and 2026.10.4. Physical adapters were not tested.
+
+- Bluetooth 프록시가 Home Assistant의 공개 Bluetooth API를 사용합니다. 연결 경로를 사용할 수 없게 되면 Home Assistant가 다음 스캐너를 선택합니다. 다음 광고를 받을 때까지 기다려야 할 수 있습니다.
+- 승인 목록에서 기기를 제거한 뒤 스캐너가 다시 등록될 때 해당 기기의 이전 연결 경로가 복원되는 문제를 수정했습니다.
+- **알려진 문제** — Wi-Fi와 내장 Bluetooth를 쓰는 라즈베리 파이에서 스캔 중 재생이 끊길 수 있습니다. 당분간 **Bluetooth 프록시 사용**을 꺼 두세요.
+- Home Assistant 2026.8.0과 2026.10.4에서 모의 기기로 검증했습니다. 실물 어댑터는 시험하지 않았습니다.
+
 ## 0.10.0 · 2026-12-31
 
 - Follow a proxy to its new IP address, for example from Wi-Fi to Ethernet, without registering it again. The new address is used only when the registered one stops answering and the pinned certificate and proxy ID match. Stop playback before moving a proxy, because it may end during the move.
