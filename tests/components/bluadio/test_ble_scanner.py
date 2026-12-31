@@ -483,3 +483,146 @@ async def test_item3_approved_only_connectable_and_best_path_selection(
     assert f"bluadio:{b1}:{a1}" not in bt_mgr._sources
     assert f"bluadio:{b2}:{a2}" not in bt_mgr._sources
     assert f"bluadio:{b2}:{a2}:rx" not in bt_mgr._sources
+
+
+async def test_p1_06_service_connectable_false_overrides_local_approval(
+    hass, monkeypatch
+):
+    """If service reports connectable=False on an ad, HA keeps it receive-only."""
+    import habluetooth
+    from habluetooth.wrappers import HaBleakClientWrapper
+
+    b1 = "00000000-0000-4000-8000-000000000201"
+    b2 = "00000000-0000-4000-8000-000000000202"
+    a1, a2 = "bt-a1", "bt-a2"
+    addr = "AA:BB:CC:22:33:44"
+
+    state1 = _ble_state(b1, connectable=True, enabled=True)
+    state1["ble_proxy"]["adapters"][0]["adapter_id"] = a1
+    state2 = _ble_state(b2, connectable=True, enabled=True)
+    state2["ble_proxy"]["adapters"][0]["adapter_id"] = a2
+
+    async def request(self, method, path, *args, **kwargs):
+        if path == "state":
+            return deepcopy(state1 if "bridge1" in self.base else state2)
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                b1: {
+                    "address": "https://bridge1",
+                    "fingerprint": "ab" * 32,
+                    "token": "t1",
+                },
+                b2: {
+                    "address": "https://bridge2",
+                    "fingerprint": "cd" * 32,
+                    "token": "t2",
+                },
+            },
+            "speakers": {},
+            "scopes": {b1: ["control", "update"], b2: ["control", "update"]},
+        },
+        options={
+            "ble_proxy": {
+                b1: {
+                    "enabled": True,
+                    "adapters": {
+                        a1: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                },
+                b2: {
+                    "enabled": True,
+                    "adapters": {
+                        a2: {
+                            "role": "dual",
+                            "scan_mode": "active",
+                            "connect_enabled": True,
+                            "max_slots": 1,
+                            "approved_devices": [
+                                {"address": addr, "address_type": "public"}
+                            ],
+                        }
+                    },
+                },
+            }
+        },
+    )
+    entry.add_to_hass(hass)
+    bt_mgr = BluetoothManager()
+    bt_mgr._loop = hass.loop
+    prev_mgr = getattr(habluetooth, "_manager", None)
+    habluetooth.set_manager(bt_mgr)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    rt.ble = BleProxyManager(rt, manager_override=bt_mgr)
+    await rt.ble.sync_bridge(b1)
+    await rt.ble.sync_bridge(b2)
+    try:
+        # Proxy 1 has stronger RSSI (-40) and HA local approval, BUT service ad says connectable=False!
+        rt.ble.handle_event(
+            b1,
+            {
+                "source": f"bluadio:{b1}:{a1}",
+                "generation": 1,
+                "seq": 1,
+                "type": "ble.advertisement",
+                "data": {
+                    "adapter_id": a1,
+                    "observed_age_ms": 0,
+                    "address": addr,
+                    "address_type": "public",
+                    "rssi": -40,
+                    "name": "Target",
+                    "connectable": False,
+                },
+            },
+        )
+        # Proxy 2 has weaker RSSI (-75), HA local approval, AND service ad says connectable=True.
+        rt.ble.handle_event(
+            b2,
+            {
+                "source": f"bluadio:{b2}:{a2}",
+                "generation": 1,
+                "seq": 1,
+                "type": "ble.advertisement",
+                "data": {
+                    "adapter_id": a2,
+                    "observed_age_ms": 0,
+                    "address": addr,
+                    "address_type": "public",
+                    "rssi": -75,
+                    "name": "Target",
+                    "connectable": True,
+                },
+            },
+        )
+        dev_conn = bt_mgr.async_ble_device_from_address(addr, True)
+        assert dev_conn is not None
+        assert dev_conn.details["source"] == f"bluadio:{b2}:{a2}"
+        wrapper = HaBleakClientWrapper(addr)
+        selected = wrapper._async_get_best_available_backend_and_device(bt_mgr)
+        assert selected.scanner.source == f"bluadio:{b2}:{a2}"
+        assert bt_mgr.async_ble_device_from_address(addr, False) is not None
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        habluetooth.set_manager(prev_mgr)

@@ -102,6 +102,7 @@ class BleProxyManager:
         self._clients: dict[str, BluadioBleakClient] = {}
         self._inflight_connects: dict[tuple[str, str], set[str]] = {}
         self._orphan_closing: set[tuple[str, str]] = set()
+        self._pushing_config: set[str] = set()
         self._client_seq = 0
         self._client_registered_seq: dict[str, int] = {}
         self._resync_seq: dict[str, int] = {}
@@ -220,13 +221,25 @@ class BleProxyManager:
         bridge = self.sessions.bridges.get(bridge_id)
         if not bridge or not bridge.last_update_success:
             return False
-        ble = bridge.data.get("ble_proxy") or {}
+        ble = self._last_ble_state.get(bridge_id) or (
+            bridge.data.get("ble_proxy") or {}
+        )
+        local_active = sum(
+            1
+            for c in self._clients.values()
+            if c._bridge_id == bridge_id
+            and c._adapter_id == adapter_id
+            and c.is_connected
+        ) + len(self._inflight_connects.get((bridge_id, adapter_id), ()))
         for adapter in ble.get("adapters", []):
             if adapter.get("adapter_id") == adapter_id:
+                slots_total = int(adapter.get("slots_total", 1))
+                remote_free = int(adapter.get("slots_free", 0))
+                effective_free = min(remote_free, max(0, slots_total - local_active))
                 return bool(
                     adapter.get("available")
                     and adapter.get("connectable")
-                    and int(adapter.get("slots_free", 0)) > 0
+                    and effective_free > 0
                 )
         return False
 
@@ -397,8 +410,20 @@ class BleProxyManager:
             self._unregister_bridge_scanners(bridge_id)
             self._stop_bridge_ws(bridge_id)
             self._disconnect_bridge_clients(bridge_id)
-            if self.is_pending_disable(bridge_id) and bridge.last_update_success:
-                await self._push_disable(bridge_id)
+            if bridge_id in self._pushing_config:
+                self._notify_listeners()
+                return
+            if bridge.last_update_success and self.supports_ble_proxy(bridge_id):
+                remote_enabled = (bridge.data.get("ble_proxy") or {}).get(
+                    "enabled"
+                ) is True
+                if self.is_pending_disable(bridge_id) or remote_enabled:
+                    await self._push_disable(bridge_id)
+            elif (
+                bridge.last_update_success
+                and self._errors.get(bridge_id) == "unauthorized"
+            ):
+                self._errors.pop(bridge_id, None)
             self._notify_listeners()
             return
 
@@ -436,9 +461,8 @@ class BleProxyManager:
         if not bridge or not bridge.last_update_success:
             return False
         if not self.supports_ble_proxy(bridge_id):
-            self._pending_disable_map().pop(bridge_id, None)
-            await self.sessions.save()
-            return True
+            # Keep pending_disable saved until the proxy supports ble_proxy again.
+            return False
         try:
             await bridge.client.request(
                 "PUT",
@@ -448,12 +472,11 @@ class BleProxyManager:
         except BridgeError as err:
             if err.status == 401:
                 self._errors[bridge_id] = "unauthorized"
-                self._pending_disable_map().pop(bridge_id, None)
-                await self.sessions.save()
-                return True
+            # Do NOT clear pending_disable until the service confirms 2xx.
             return False
         self._pending_disable_map().pop(bridge_id, None)
-        self._errors.pop(bridge_id, None)
+        if self._errors.get(bridge_id) == "unauthorized":
+            self._errors.pop(bridge_id, None)
         await self.sessions.save()
         return True
 
@@ -466,14 +489,18 @@ class BleProxyManager:
             or not self.supports_ble_proxy(bridge_id)
         ):
             raise BridgeError("Proxy offline or does not support ble_proxy.")
-        await bridge.client.request(
-            "PUT",
-            "ble/config",
-            {"enabled": True, "adapters": dict(config.get("adapters", {}))},
-        )
-        self._pending_disable_map().pop(bridge_id, None)
-        await self.sessions.save()
-        await bridge.async_refresh()
+        self._pushing_config.add(bridge_id)
+        try:
+            await bridge.client.request(
+                "PUT",
+                "ble/config",
+                {"enabled": True, "adapters": dict(config.get("adapters", {}))},
+            )
+            self._pending_disable_map().pop(bridge_id, None)
+            await self.sessions.save()
+            await bridge.async_refresh()
+        finally:
+            self._pushing_config.discard(bridge_id)
 
     async def async_apply_options(self, bridge_id: str, config: dict[str, Any]) -> None:
         """Apply updated BLE options for one bridge immediately without reloading audio."""
@@ -815,8 +842,12 @@ class BleProxyManager:
                 addr_type = data.get("address_type", "public")
                 if addr_type not in ("public", "random"):
                     addr_type = "public"
-                if isinstance(addr, str) and self.is_device_approved(
-                    bridge_id, aid, addr, addr_type
+                service_connectable = data.get("connectable") is True
+                if (
+                    service_connectable
+                    and isinstance(addr, str)
+                    and self.is_device_approved(bridge_id, aid, addr, addr_type)
+                    and self.can_connect(bridge_id, aid)
                 ):
                     scanner.on_advertisement(data)
                 elif (rx := self._rx_scanners.get(key)) is not None:
@@ -840,6 +871,15 @@ class BleProxyManager:
             handle = data.get("connection_handle")
             if isinstance(handle, str) and (client := self._clients.get(handle)):
                 client.on_connection_event(data)
+            if isinstance(aid, str) and (sc := self._scanners.get((bridge_id, aid))):
+                local_active = sum(
+                    1
+                    for c in self._clients.values()
+                    if c._bridge_id == bridge_id
+                    and c._adapter_id == aid
+                    and c.is_connected
+                )
+                sc._slots_free = max(0, sc._slots_total - local_active)
             self._notify_listeners()
             return
         if kind == "ble.notification":
@@ -941,8 +981,19 @@ class BleProxyManager:
         err = bridge_err or next(iter(adapter_errors.values()), None)
         has_scanning = any(bid == bridge_id for bid, _ in self._scanners)
         if self.is_pending_disable(bridge_id):
-            status = "pending_disable"
-            err = "pending_disable"
+            if (
+                bridge
+                and bridge.last_update_success
+                and not self.supports_ble_proxy(bridge_id)
+            ):
+                status = "off"
+                err = None
+            elif bridge_err == "unauthorized":
+                status = "error"
+                err = "unauthorized"
+            else:
+                status = "pending_disable"
+                err = "pending_disable"
         elif not opts["enabled"]:
             status = "off"
         elif bridge_err == "unsupported":

@@ -740,6 +740,8 @@ async def test_r12_delayed_resync_does_not_drop_newer_connection(hass, monkeypat
     addr_old = "11:22:33:44:55:66"
     addr_new = "11:22:33:44:55:77"
     state = _setup_state(bid, aid)
+    state["ble_proxy"]["adapters"][0]["slots_total"] = 2
+    state["ble_proxy"]["adapters"][0]["slots_free"] = 2
     next_handle = iter(["handle-old", "handle-new"])
     resync_calls = []
 

@@ -138,6 +138,8 @@ class BluadioRemoteScanner(BaseHaRemoteScanner):
         address_type = payload.get("address_type", "public")
         if address_type not in ("public", "random"):
             address_type = "public"
+        if self.connectable and payload.get("connectable") is not True:
+            return
         if (
             self.connectable
             and self._is_approved_fn is not None

@@ -534,3 +534,82 @@ async def test_item4_and_item5_scan_failure_display_recovery_and_seq_guard(
     assert resync_calls == []
 
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_p1_05_pending_disable_preserved_on_401_and_unsupported(
+    hass, monkeypatch
+):
+    bid = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+    aid = "bt-adapter1"
+    state = _ble_state(bid, aid, enabled=True)
+    mode = ["401"]
+    put_calls = []
+
+    async def request(self, method, path, body=None, **kwargs):
+        if path == "state":
+            s = deepcopy(state)
+            if mode[0] == "unsupported":
+                s["capabilities"] = ["self_update"]
+                s.pop("ble_proxy", None)
+            return s
+        if path == "update":
+            return deepcopy(V1["http"]["GET /v1/update"]["response"])
+        if path == "ble/config" and method == "PUT":
+            put_calls.append(deepcopy(body))
+            if mode[0] == "401":
+                err = BridgeError("unauthorized")
+                err.status = 401
+                raise err
+            state["ble_proxy"]["enabled"] = bool(body["enabled"])
+            return {"version": 1, "enabled": bool(body["enabled"]), "adapters": {}}
+        return {}
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", _empty_events)
+    monkeypatch.setattr(Client, "ble_events", _empty_events)
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "bridges": {
+                bid: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {bid: ["control", "update"]},
+        },
+        options={"ble_proxy": {bid: {"enabled": False, "adapters": {}}}},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    rt.ble._pending_disable_map()[bid] = True
+
+    # 401 MUST NOT drop pending_disable.
+    await rt.ble.sync_bridge(bid)
+    assert rt.ble.is_pending_disable(bid) is True
+    assert rt.ble.diagnostics(bid)["status"] == "error"
+    assert rt.ble.diagnostics(bid)["last_error"] == "unauthorized"
+
+    # Older service without ble_proxy MUST NOT drop pending_disable either.
+    mode[0] = "unsupported"
+    await rt.bridges[bid].async_refresh()
+    await rt.ble.sync_bridge(bid)
+    assert rt.ble.is_pending_disable(bid) is True
+    assert rt.ble.diagnostics(bid)["status"] == "off"
+
+    # Once auth & capability recover, pending disable is pushed FIRST and cleared on 2xx.
+    put_calls.clear()
+    mode[0] = "ok"
+    await rt.bridges[bid].async_refresh()
+    await hass.async_block_till_done()
+    assert put_calls == [{"enabled": False, "adapters": {}}]
+    assert rt.ble.is_pending_disable(bid) is False
+    assert rt.ble.diagnostics(bid)["status"] == "off"
+
+    await hass.config_entries.async_unload(entry.entry_id)

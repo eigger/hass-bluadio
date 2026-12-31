@@ -221,7 +221,7 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 |---|---|
 | HA-01~03, HA-13 | custom_components/bluadio와 tests/components/bluadio를 대응시킨다. manifest의 domain, name, version, documentation, issue_tracker, codeowners를 실제 저장소에 맞춘다. integration_type은 hub, iot_class는 local_push, categories는 스피커 출력 제품에 맞는 media_entertainment.speakers_audio로 계획한다. |
 | HA-04~08 | UI 설정, 중복 방지, 재인증, 비동기 push, 안정적인 식별자, entry 생명주기를 실제 HA fixture로 시험한다. |
-| HA-09~10, DOC-07 | HA의 통신 대상은 IP 브리지다. Classic A2DP 검색·연결은 원격 BlueZ만 수행하며 HA에서 중복 스캔하지 않는다. BLE 또는 ESPHome proxy 지원을 주장하지 않는다. 첫 채택 시 적용 범위와 근거를 기록한다. |
+| HA-09~10, DOC-07 | HA의 통신 대상은 IP 브리지다. Classic A2DP 검색·연결은 원격 BlueZ만 수행하며 HA에서 중복 스캔하지 않는다. 선택 기능 `ble_proxy`(API v1, 기본 꺼짐)로 명시 승인된 BLE 프록시를 제공하며 ESPHome proxy 규약 복제는 지원 범위 밖이다. 첫 채택 시 적용 범위와 근거를 기록한다. |
 | HA-11~12 | strings.json과 영어·한국어 번역, 오류 복구 안내를 동기화한다. 사용자 정의 action을 추가하면 services.yaml과 schema를 일치시킨다. 토큰·코드·주소·기기 ID·서명 URL 제거를 시험한다. |
 | HACS 및 문서 | 실제 원격과 브랜치 확인 후 중앙 템플릿으로 hacs.json, LICENSE, 양언어 README, CI와 배포 구성을 생성한다. Custom 설치로 안내하고 검증된 최소 HA 버전만 기재한다. |
 | 채택 및 테스트 | 채택 시 .hass-standards.json, STANDARDS.md, ADOPTION_CHECKLIST.md에 기준·예외·검증 근거를 기록한다. 최소/current HA와 의존성 조합, pip check, 중앙 템플릿 diff, scripts/check_integration.py, Hassfest 및 HACS 검증을 수행한다. |
