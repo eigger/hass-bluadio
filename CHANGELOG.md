@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Follow a proxy to its new IP address, for example from Wi-Fi to Ethernet, without registering it again. The new address is used only when the registered one stops answering and the pinned certificate and proxy ID match.
+- Name proxies by their ID, such as **Bluadio 1a2b3c4d**, instead of their IP address. Forms show the address next to the name. Names you gave and existing entity IDs do not change.
+- **Check your automations:** for proxies without a name of your own, the options of a speaker's proxy select and the `proxy` attribute now show the new name instead of the IP address.
+
+- 프록시의 IP 주소가 Wi-Fi에서 유선랜으로 바뀌는 등 달라져도 다시 등록하지 않고 따라갑니다. 등록된 주소가 응답하지 않고, 고정한 인증서와 프록시 ID가 일치할 때만 새 주소를 사용합니다.
+- 프록시 이름을 IP 주소 대신 **Bluadio 1a2b3c4d**처럼 ID로 표시합니다. 설정 화면에는 주소를 함께 보여 줍니다. 직접 붙인 이름과 기존 엔티티 ID는 바뀌지 않습니다.
+- **자동화 확인:** 이름을 직접 붙이지 않은 프록시는 스피커의 프록시 선택 항목과 `proxy` 속성이 IP 주소 대신 새 이름으로 바뀝니다.
+
 ## 0.9.1 · 2026-12-31
 
 - List the Bluadio adapter on Home Assistant's Bluetooth page when the Bluetooth proxy is on. Home Assistant shows one adapter per integration entry, so with several proxy adapters only one is listed; all of them keep receiving.

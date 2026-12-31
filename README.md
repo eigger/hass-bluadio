@@ -34,7 +34,7 @@ Play Home Assistant music and announcements on Bluetooth speakers or wired outpu
 
 ## Register a proxy
 
-1. Go to **Settings → Devices & services**. A discovered proxy is listed by address: select **Add** on it. Otherwise select **Add integration → Bluadio** and enter its HTTPS address.
+1. Go to **Settings → Devices & services**. A discovered proxy is listed by its ID and address: select **Add** on it. Otherwise select **Add integration → Bluadio** and enter its HTTPS address.
 2. Check the fingerprint against the one shown on the host, then enter the one-time code. Never share the code or your Home Assistant storage.
 3. Codes expire after 10 minutes. If it fails, run `~/.local/bin/bluadio enroll` on the host for a new code.
 

@@ -270,7 +270,7 @@ async def test_deleted_speaker_is_refused_until_cleaned(hass, old):
     await settled(hass, entry)
     fid, _ = await search(hass, entry)
     label = next(iter(choices(hass, fid).values()))
-    assert label.endswith("still being deleted on bridge:443")
+    assert label.endswith("still being deleted on Bluadio 00000000")
     result = await finish(hass, *await approve(hass, entry, peer))
     assert result["errors"]["base"] == "cleaning"
     assert not peer.count("POST", "pairings")
@@ -468,7 +468,7 @@ async def test_current_proxy_is_state(hass, old):
     assert hass.states.get(entity).attributes["proxy"] is None
     rt = await play(old)
     rt.bridges[old.bid].async_update_listeners()
-    assert hass.states.get(entity).attributes["proxy"] == "bridge:443"
+    assert hass.states.get(entity).attributes["proxy"] == "Bluadio 00000000"
     await rt.release(old.record["device_key"])
 
 

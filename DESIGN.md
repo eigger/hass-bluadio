@@ -171,7 +171,7 @@
 
 | 대상 | 정책 |
 |---|---|
-| 브리지 | config entry unique ID는 bluadio. 프록시별 식별자는 bridge_id. 장치 식별자는 (bluadio, bridge_id). IP 이동 시 인증서와 ID를 검증한 후 주소 갱신 |
+| 브리지 | config entry unique ID는 bluadio. 프록시별 식별자는 bridge_id. 장치 식별자는 (bluadio, bridge_id). 기본 이름은 `Bluadio`와 bridge_id 앞 8자리이며 주소를 쓰지 않는다. IP로 등록한 주소가 응답하지 않을 때만 mDNS로 알려진 주소를 시도하고, 고정한 인증서와 bridge_id를 검증한 후 주소를 갱신한다. 등록된 주소가 응답하거나 HTTP 오류로 답하거나 호스트 이름이면 바꾸지 않는다. 재로드하지 않아 임대 갱신은 새 주소에서 이어진다 |
 | 스피커 | 장치 식별자는 (bluadio, speaker_id). 프록시가 하나로 정해졌을 때만 via_device를 쓰고, 현재 프록시는 상태로 표시한다. 플레이어 unique ID는 speaker_id/media_player. 이름과 hci 번호 변경에 영향받지 않음 |
 | 연결 상태 | 오프라인·인증 실패·동글 제거 등으로 유효 경로가 없거나 소유권 복구 중이면 unavailable. 다른 스피커의 일시 점유는 idle과 busy 사유로 표시. 어댑터가 있고 스피커만 미연결이면 idle로 두고 재생 시 연결. 연결 진단은 재생 상태와 분리 |
 | 등록 삭제 | 스피커 기기를 개별 삭제하면 DELETE /v1/speakers/{speaker_id}. OS 페어링 해제는 별도 선택. 프록시 이벤트는 그 경로에만 적용. 전체 제거는 중앙 등록에서 확정. 일시적 단절 시 레지스트리 유지 |

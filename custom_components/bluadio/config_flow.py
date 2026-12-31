@@ -8,7 +8,6 @@ from uuid import uuid4
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
@@ -29,7 +28,8 @@ from .ble_manager import (
     parse_approved_devices,
 )
 from .const import DOMAIN
-from .registry import PROXY, SPEAKER, proxy_label
+from .coordinator import remember
+from .registry import PROXY, SPEAKER, default_name, proxy_choice
 from .speaker_flow import SpeakerFlow
 
 
@@ -68,15 +68,7 @@ class Enrollment:
         entry = self.reconfigure_entry()
         bridges = entry.data["bridges"]
         if user_input is None and len(bridges) > 1:
-            devices = dr.async_get(self.hass)
-            names = {}
-            for bid, config in bridges.items():
-                names[bid] = proxy_label(config["address"])
-                device = devices.async_get_device_by_identifier(
-                    (DOMAIN, bid), entry.entry_id
-                )
-                if device and device.name_by_user:
-                    names[bid] = f"{device.name_by_user} ({names[bid]})"
+            names = {bid: proxy_choice(self.hass, entry, bid) for bid in bridges}
             return self.async_show_form(
                 step_id="reconfigure",
                 data_schema=vol.Schema({vol.Required("bridge"): vol.In(names)}),
@@ -247,15 +239,16 @@ class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
         self.expected = discovery_info.properties.get("bridge_id")
         if not self.expected or str(discovery_info.properties.get("api_major")) != "1":
             return self.async_abort(reason="unsupported")
-        if any(
-            self.expected in e.data["bridges"]
-            for e in self._async_current_entries(include_ignore=False)
-        ):
-            return self.async_abort(reason="already_configured")
+        for entry in self._async_current_entries(include_ignore=False):
+            if self.expected in entry.data["bridges"]:
+                remember(self.hass, entry, self.expected, discovery_info)
+                return self.async_abort(reason="already_configured")
         await self.async_set_unique_id("bridge-" + self.expected)
         self._abort_if_unique_id_configured()  # Ignored discoveries.
         # Discovery cards are otherwise identical when several proxies are found.
-        self.context["title_placeholders"] = {"name": discovery_info.host}
+        self.context["title_placeholders"] = {
+            "name": f"{default_name(self.expected)} ({discovery_info.host})"
+        }
         self.address = str(
             URL.build(
                 scheme="https", host=discovery_info.host, port=discovery_info.port
@@ -305,16 +298,9 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         if len(bridges) == 1:
             self._bridge_id = next(iter(bridges))
             return await self.async_step_ble_proxy()
-        devices = dr.async_get(self.hass)
-        names = {}
-        for bid, cfg in bridges.items():
-            label = proxy_label(cfg["address"])
-            device = devices.async_get_device_by_identifier(
-                (DOMAIN, bid), self.config_entry.entry_id
-            )
-            if device and device.name_by_user:
-                label = f"{device.name_by_user} ({label})"
-            names[bid] = label
+        names = {
+            bid: proxy_choice(self.hass, self.config_entry, bid) for bid in bridges
+        }
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({vol.Required("bridge"): vol.In(names)}),

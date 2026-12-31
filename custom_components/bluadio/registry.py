@@ -104,6 +104,26 @@ def proxy_label(address):
     return host if url.port == 8787 else f"{host}:{url.port}"
 
 
+def default_name(bid):
+    """Name a proxy by its identity. Its address may change at any time."""
+    return "Bluadio " + bid[:8]
+
+
+def proxy_name(hass, entry, bid):
+    """The name the user gave the proxy, or its default name."""
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, bid), entry.entry_id
+    )
+    return (device and device.name_by_user) or default_name(bid)
+
+
+def proxy_choice(hass, entry, bid):
+    """The name in a form, with the address that tells the devices apart."""
+    name = proxy_name(hass, entry, bid)
+    config = entry.data["bridges"].get(bid)
+    return f"{name} ({proxy_label(config['address'])})" if config else name
+
+
 def setup_proxies(runtime):
     target = ensure_group(runtime, PROXY)
     entities = er.async_get(runtime.hass)
@@ -123,7 +143,7 @@ def setup_proxies(runtime):
             config_subentry_id=target,
             identifiers={(DOMAIN, bid)},
             model="Proxy",
-            name=proxy_label(runtime.entry.data["bridges"][bid]["address"]),
+            name=default_name(bid),
         )
 
 

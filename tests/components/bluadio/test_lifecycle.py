@@ -31,7 +31,9 @@ async def test_simultaneous_discovery(hass, contract, monkeypatch):
     (form,) = [r for r in results if r["type"] == "form"]
     assert any(r.get("reason") == "already_in_progress" for r in results)
     (progress,) = flow.async_progress()
-    assert progress["context"]["title_placeholders"] == {"name": "192.0.2.2"}
+    assert progress["context"]["title_placeholders"] == {
+        "name": f"Bluadio {bridge[:8]} (192.0.2.2)"
+    }
     values = {"address": "bridge.local", "fingerprint": "ab" * 32, "code": "once"}
     original = Client.request
     posts = []
