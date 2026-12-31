@@ -7,12 +7,11 @@ from copy import deepcopy
 from uuid import uuid4
 
 from homeassistant.exceptions import ConfigEntryError, UnsupportedStorageVersionError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import PROXY, SPEAKER, link, mark_deleted, proxy_label
+from .registry import PROXY, SPEAKER, link, mark_deleted, proxy_choice, proxy_name
 
 
 def newer_records():
@@ -111,17 +110,10 @@ class Sessions:
         return found
 
     def proxy_name(self, bid):
-        """The name the user gave the proxy, or its address."""
-        devices = dr.async_get(self.hass)
-        device = devices.async_get_device_by_identifier(
-            (DOMAIN, bid), self.entry.entry_id
-        )
-        if device and device.name_by_user:
-            return device.name_by_user
-        bridge = self.bridges.get(bid)
-        if not bridge:
-            return bid[:8]
-        return proxy_label(bridge.client.base)
+        return proxy_name(self.hass, self.entry, bid)
+
+    def proxy_choice(self, bid):
+        return proxy_choice(self.hass, self.entry, bid)
 
     async def load(self):
         try:

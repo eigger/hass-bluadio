@@ -190,7 +190,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             if c.get("paired"):
                 label += self.text(" · already paired", " · 이미 페어링됨")
             adapters = rt.bridges[bid].data["adapters"]
-            place = [rt.proxy_name(bid)] if len(online) > 1 else []
+            place = [rt.proxy_choice(bid)] if len(online) > 1 else []
             if len(adapters) > 1 and c["capability"] != "local_output":
                 place += [
                     a.get("name") or a["adapter_id"]
@@ -492,7 +492,7 @@ class SpeakerFlow(config_entries.ConfigSubentryFlow):
             vol.Required("name", default=speaker["name"]): str,
         }
         if len(speaker["routes"]) > 1:
-            names = {bid: self.runtime.proxy_name(bid) for bid in speaker["routes"]}
+            names = {bid: self.runtime.proxy_choice(bid) for bid in speaker["routes"]}
             auto = {"auto": self.text("Automatic", "자동"), **names}
             none = {"auto": self.text("No preference", "선호 없음"), **names}
             fields |= {
