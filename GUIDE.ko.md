@@ -85,7 +85,7 @@ Home Assistant를 백업하고 재생을 정지합니다. 통합은 HACS에서 �
 - **Bluetooth 페이지:** 어댑터는 **설정 → 기기 및 서비스 → Bluetooth**에 `Bluadio …`로 표시됩니다. Home Assistant는 통합 항목당 어댑터를 하나만 표시하므로 여러 개를 켜면 하나만 보이지만 수신은 모두 됩니다. 프록시를 끄면 항목도 사라집니다.
 - **로컬 컨트롤러 중복 방지:** Home Assistant가 이미 로컬에서 관리하는 물리 컨트롤러는 원격으로 중복 등록하지 않고 `local_conflict`로 알립니다.
 - **비활성화와 복구:** 옵션을 끄면 즉시 신규 BLE 요청을 차단하고 원격 스캐너를 해제하며 프록시에 꺼짐을 전달합니다. 이때 오디오 재생은 중단하거나 재시작하지 않습니다. 프록시가 오프라인이면 `pending_disable`을 저장하고 재접속 시 꺼짐을 먼저 적용합니다. **Bluetooth 프록시** 진단 센서와 `bluadio.diagnose`는 주소 원문·광고 페이로드·토큰을 제외하고 `last_advertisement_age_s`, `dropped_advertisements`, `slots_total`, `slots_free`, `active_connections`, `connect_failures`, `last_error`, `recovery_hint`만 표시합니다.
-- **알려진 문제:** 당분간 사용하지 마세요. Wi-Fi와 내장 Bluetooth를 쓰는 라즈베리 파이에서 스캔 중 재생하면 약 40초 만에 끊겼습니다. [README](README.ko.md)의 경고를 확인하세요.
+- **알려진 문제:** Wi-Fi로 연결한 프록시에서는 사용하지 마세요. 유선랜에서는 3분 넘게 정상 재생됐으며, 더 긴 시간은 아직 확인하지 못했습니다. Wi-Fi와 내장 Bluetooth를 쓰는 라즈베리 파이에서 스캔 중 재생하면 약 40초 만에 끊겼습니다. [README](README.ko.md)의 경고를 확인하세요.
 - **미검증 조합 안내:** 60분 실기기 병행 시험은 아직 완료하지 않았습니다. **오디오와 BLE 함께 사용**은 실험적 기능으로 취급하며 오디오 끊김이나 연결 불안정이 생기면 옵션을 끄세요.
 
 ## 문제 해결

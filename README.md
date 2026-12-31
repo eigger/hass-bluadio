@@ -19,6 +19,7 @@ Play Home Assistant music and announcements on Bluetooth speakers or wired outpu
 
 - **Home Assistant:** 2026.8.0 or later, with an internal URL the proxy can reach.
 - **Proxy:** a separate host running the [Bluadio service](https://github.com/eigger/bluadio) with a wired output or a Classic Bluetooth A2DP adapter. A BLE proxy cannot send speaker audio.
+- **Network:** connect the proxy by Ethernet where possible. Boards such as the Raspberry Pi use one chip for Wi-Fi and Bluetooth, so playback over Wi-Fi can stall or stop. If you must use Wi-Fi, prefer 5 GHz.
 
 ## Installation
 
@@ -60,7 +61,7 @@ To stop playback, run `media_player.media_stop` on the player under **Developer 
 ## Optional Bluetooth proxy (experimental)
 
 > [!WARNING]
-> **Do not use the Bluetooth proxy for now.** On a Raspberry Pi connected by Wi-Fi and using its built-in Bluetooth, playing audio while scanning blocked the Pi's network connections and stopped playback after about 40 seconds. The cause is still being investigated. Keep **Use Bluetooth proxy** off. If you already turned it on, turn it off under **Configure** and start playback again.
+> **Do not use the Bluetooth proxy over Wi-Fi.** On a Raspberry Pi connected by Wi-Fi and using its built-in Bluetooth, playing audio while scanning blocked the Pi's network connections and stopped playback after about 40 seconds. The cause is still being investigated. Use Ethernet instead: the same Raspberry Pi then played for over three minutes while scanning without an interruption. Longer use is not yet verified. If playback stops, turn it off under **Configure** and start playback again.
 
 Under **Settings → Devices & services → Bluadio → Configure**, you can optionally enable **Use Bluetooth proxy** per proxy (defaults to **off** for new and existing installs). Choose per-adapter roles (audio only, BLE only, both, or unused), supported scan modes, and optional explicit device approval for remote Bleak/GATT connections (1 slot per adapter). Turning the option off immediately removes remote scanners and stops service-owned BLE work without interrupting playback.
 
