@@ -101,11 +101,17 @@ class Player(MediaPlayerEntity):
         return self.sessions.entry.data["speakers"].get(self.unique_id, {})
 
     async def async_added_to_hass(self):
+        self.sessions.players[self.unique_id] = self
+        self.async_on_remove(lambda: self._unregister_player())
         if self.playlist.items and self.key in self.sessions.owners:
             self._metadata(self.playlist.items[self.playlist.index])
             self._update_progress()
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self._refresh_state))
+
+    def _unregister_player(self):
+        if self.sessions.players.get(self.unique_id) is self:
+            self.sessions.players.pop(self.unique_id, None)
 
     def _refresh_state(self):
         self._update_progress()
@@ -438,7 +444,7 @@ class Player(MediaPlayerEntity):
             if not keep:
                 self.playlist.next_items = 0
 
-    async def _start(self, queue, index, *, single=False, completed=None):
+    async def _start(self, queue, index, *, single=False, completed=None, guard=None):
         intent = self.playlist.intent
         if completed:
             async with asyncio.timeout(10):
@@ -456,6 +462,8 @@ class Player(MediaPlayerEntity):
             url = await self._resolve(queue[index][1])
             if intent != self.playlist.intent:
                 return
+        if guard is not None and (not guard() or self.key not in self.sessions.owners):
+            return False
         if not (route := self.route()):
             raise BridgeError.translated(
                 "adapter_busy" if self.route(free=False) else "route"
@@ -464,6 +472,8 @@ class Player(MediaPlayerEntity):
         self._held = MediaPlayerState.BUFFERING
         try:
             if self.key not in self.sessions.owners:
+                if guard is not None:
+                    return False
                 await self.sessions.acquire(
                     self.key,
                     self.unique_id,
@@ -486,13 +496,20 @@ class Player(MediaPlayerEntity):
                 args["output_preference"] = preference
             if state.get("player_extensions") == 1:
                 args.update(hold_at_end=not single, sound_mode=self.sound_mode)
-            await self.sessions.command(self.key, "play_url", args)
+            if guard is not None:
+                if not guard() or not await self.sessions.command(
+                    self.key, "play_url", args, guard=lambda: guard(reserved=True)
+                ):
+                    return False
+            else:
+                await self.sessions.command(self.key, "play_url", args)
             owner = self.sessions.owners.get(self.key)
             if owner:
                 self.playlist.play = owner["lease_id"], owner["command_seq"]
                 self.playlist.receipt = owner.get("command_id")
                 self.playlist.items, self.playlist.index = queue, index
                 self._metadata(queue[index])
+            return True
         finally:
             self._held = None
             # A short track may have finished before the POST response arrived.
@@ -517,12 +534,16 @@ class Player(MediaPlayerEntity):
         ):
             await self.sessions.reconcile(self.key)
 
-    async def _advance(self, step, completed=None):
+    async def _advance(self, step, completed=None, guard=None):
         async with self.sessions.locks[self.key]:
             if not self.playlist.items:
                 return
+            if guard is not None and not guard():
+                return
             if not completed:
                 await self._reconcile_ended()
+            if guard is not None and not guard():
+                return
             if completed:
                 speaker = self._reported()
                 if (
@@ -564,7 +585,9 @@ class Player(MediaPlayerEntity):
             ):
                 pick = random.randrange(index, len(queue))
                 queue[index], queue[pick] = queue[pick], queue[index]
-            await self._start(queue, index, completed=completed)
+            started = await self._start(queue, index, completed=completed, guard=guard)
+            if guard is not None and not started:
+                return
             if pinned:
                 self.playlist.next_items -= 1
             elif step < 0:
@@ -671,6 +694,44 @@ class Player(MediaPlayerEntity):
             self.async_write_ha_state()
         # A slow decoder must not prevent Stop or a replacement track.
         await sessions.seek_result(client, lease, request_id)
+
+    async def avrcp_command(self, command, guard):
+        """Execute at most one verified button action under the playback lock."""
+        if command in ("next", "previous"):
+            await self._advance(1 if command == "next" else -1, guard=guard)
+            return
+        async with self.sessions.locks[self.key]:
+            if not guard():
+                return
+            report = self._reported()
+            state = report.get("playback") if report else None
+            if state not in ("playing", "paused"):
+                return
+            if command == "stop":
+                self.playlist.intent += 1
+                self.playlist.receipt = None
+                self.playlist.next_items = 0
+                self.playlist.items.clear()
+                self._metadata(None)
+                self._held = self.state
+                try:
+                    await self.sessions.release(self.key, wait=True)
+                finally:
+                    self._held = None
+                    self._update_progress()
+                    self.async_write_ha_state()
+                return
+            if command == "play_pause":
+                command = "pause" if state == "playing" else "play"
+            if (command, state) not in (("play", "paused"), ("pause", "playing")):
+                return
+            await self.sessions.command(
+                self.key,
+                "resume" if command == "play" else "pause",
+                {},
+                guard=lambda: guard(reserved=True),
+            )
+            self.async_write_ha_state()
 
     async def async_media_stop(self):
         self.playlist.intent += 1

@@ -307,6 +307,7 @@ async def test_configuration_preserves_existing_feature_approvals(contract):
         bridges={"proxy": bridge},
         data={"bluetooth_devices": {"key": record}},
         save=AsyncMock(),
+        device_changed=Mock(),
     )
     manager = DeviceRegistrations(sessions)
     await manager.configure("key", device["config_revision"], False, False)

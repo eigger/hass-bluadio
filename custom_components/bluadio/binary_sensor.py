@@ -194,7 +194,13 @@ class DeviceConnection(BinarySensorEntity):
 
     @property
     def extra_state_attributes(self):
+        device = self.device_state() or {}
         return {
+            "media_button_mode": self.sessions.data.get("avrcp_modes", {}).get(
+                self.key, "off"
+            ),
+            "media_button_attribution": device.get("input_attribution"),
+            "media_button_reason": device.get("input_attribution_reason"),
             "cleanup_pending": self.key in self.sessions.data.get("device_disable", {}),
             "removal_pending": self.key
             in self.sessions.data.get("device_removals", {}),

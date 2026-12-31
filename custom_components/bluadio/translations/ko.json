@@ -315,7 +315,11 @@
           "description": "자동 재연결을 켜면 프록시가 이 장치에 다시 연결할 수 있습니다. 다른 승인 기능은 유지합니다.",
           "data": {
             "battery": "배터리 관측",
-            "reconnect": "자동 재연결"
+            "reconnect": "자동 재연결",
+            "avrcp_mode": "미디어 버튼 동작"
+          },
+          "data_description": {
+            "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요."
           }
         },
         "offline_settings": {
@@ -323,7 +327,8 @@
           "description": "선택한 기능을 프록시 복귀 후 새 연결·제거보다 먼저 해제합니다. 기능 활성화는 온라인일 때만 가능합니다.",
           "data": {
             "battery": "배터리 관측 해제",
-            "reconnect": "자동 재연결 해제"
+            "reconnect": "자동 재연결 해제",
+            "avrcp": "미디어 버튼 해제"
           }
         }
       },
@@ -494,6 +499,11 @@
       },
       "bluetooth_device_disconnect": {
         "name": "연결 해제"
+      }
+    },
+    "event": {
+      "media_buttons": {
+        "name": "미디어 버튼"
       }
     }
   },

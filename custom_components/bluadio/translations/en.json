@@ -315,7 +315,11 @@
           "description": "Enabling automatic reconnection allows the proxy to reconnect this device. Other approved features are preserved.",
           "data": {
             "battery": "Battery observation",
-            "reconnect": "Automatic reconnection"
+            "reconnect": "Automatic reconnection",
+            "avrcp_mode": "Media button mode"
+          },
+          "data_description": {
+            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled."
           }
         },
         "offline_settings": {
@@ -323,7 +327,8 @@
           "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
           "data": {
             "battery": "Disable battery observation",
-            "reconnect": "Disable automatic reconnection"
+            "reconnect": "Disable automatic reconnection",
+            "avrcp": "Disable media buttons"
           }
         }
       },
@@ -494,6 +499,11 @@
       },
       "bluetooth_device_disconnect": {
         "name": "Disconnect"
+      }
+    },
+    "event": {
+      "media_buttons": {
+        "name": "Media buttons"
       }
     }
   },

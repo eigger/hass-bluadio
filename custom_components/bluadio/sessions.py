@@ -1,6 +1,7 @@
 """Write ownership before network I/O. An unknown outcome never permits failover."""
 
 import asyncio
+import math
 import time
 from collections import defaultdict
 from copy import deepcopy
@@ -67,7 +68,9 @@ class Sessions:
         self.locks = defaultdict(asyncio.Lock)
         self.writer = asyncio.Lock()
         self.renewals = {}
+        self.lease_deadlines = {}  # Runtime-only confirmations, scoped to owner identity.
         self.playlists = {}  # Runtime only. Never persist media URLs.
+        self.players = {}
         self.adders = {SPEAKER: [], PROXY: []}  # Sensor platforms, by device kind.
         self.uncertain = set()
         self.syncing = set()
@@ -141,6 +144,7 @@ class Sessions:
                 for platform, suffix in (
                     ("binary_sensor", "-device-connection"),
                     ("sensor", "-battery"),
+                    ("event", "-avrcp"),
                     ("button", "-device-connect"),
                     ("button", "-device-disconnect"),
                 ):
@@ -454,6 +458,7 @@ class Sessions:
     async def release(self, key, *, wait=False, disconnect=False):
         if not (owner := self.owners.get(key)):
             return
+        self.lease_deadlines.pop(key, None)
         self.uncertain.add(key)
         if task := self.renewals.pop(key, None):
             task.cancel()
@@ -493,6 +498,7 @@ class Sessions:
         if task := self.renewals.pop(key, None):
             task.cancel()
         del self.owners[key]
+        self.lease_deadlines.pop(key, None)
         await self.save()
         self.uncertain.discard(key)
 
@@ -540,6 +546,33 @@ class Sessions:
             )
         )
 
+    def confirm_lease_deadline(self, key, owner, result, started):
+        """Retain only a fully identified active lease's conservative deadline."""
+        fields = (
+            "lease_id",
+            "generation",
+            "controller_id",
+            "bridge_id",
+            "device_key",
+            "speaker_id",
+            "adapter_id",
+            "route_id",
+            "purpose",
+        )
+        ttl = result.get("ttl_s") if isinstance(result, dict) else None
+        if (
+            isinstance(result, dict)
+            and self.owners.get(key) is owner
+            and result.get("status") == "active"
+            and all(result.get(field) == owner.get(field) for field in fields)
+            and type(ttl) in (int, float)
+            and math.isfinite(ttl)
+            and 1 < ttl <= self.lease_time + 1
+        ):
+            self.lease_deadlines[key] = (owner, started + min(self.lease_time, ttl - 1))
+        elif self.lease_deadlines.get(key, (None,))[0] is owner:
+            self.lease_deadlines.pop(key, None)
+
     async def renew(self, key, owner, until):
         """Extend the lease. One late or lost reply must not end the playback.
 
@@ -573,6 +606,7 @@ class Sessions:
             if not self.matches(owner, result) or result.get("status") != "active":
                 break
             until = start + self.lease_time
+            self.confirm_lease_deadline(key, owner, result, start)
             delay = self.renew_interval
         if self.owners.get(key) is owner:
             self.uncertain.add(key)
@@ -632,6 +666,7 @@ class Sessions:
         ):
             raise BridgeError.translated("lease")
         owner["accepted"] = True
+        self.confirm_lease_deadline(key, owner, result, until - self.lease_time)
         await self.save()
         self.uncertain.discard(key)
         self.renewals[key] = self.entry.async_create_background_task(
@@ -639,13 +674,37 @@ class Sessions:
         )
         return owner
 
-    async def command(self, key, command, args):
+    async def command(self, key, command, args, *, guard=None):
         owner = self.owners[key]
         if self.closed or key in self.uncertain or owner["purpose"] != "playback":
             raise BridgeError.translated("restore")
-        owner["command_seq"] = owner.get("command_seq", 0) + 1
+        previous_seq = owner.get("command_seq")
+        previous_id = owner.get("command_id")
+        owner["command_seq"] = (previous_seq or 0) + 1
         owner["command_id"] = str(uuid4())
+        reserved_id = owner["command_id"]
+        reserved_seq = owner["command_seq"]
         await self.save()
+        if guard is not None and not guard():
+            if (
+                self.owners.get(key) is owner
+                and owner.get("command_id") == reserved_id
+                and owner.get("command_seq") == reserved_seq
+            ):
+                if previous_seq is None:
+                    owner.pop("command_seq", None)
+                else:
+                    owner["command_seq"] = previous_seq
+                if previous_id is None:
+                    owner.pop("command_id", None)
+                else:
+                    owner["command_id"] = previous_id
+                try:
+                    await self.save()
+                except BaseException:
+                    self.uncertain.add(key)
+                    raise
+            return False
         body = {k: owner[k] for k in ("command_seq", "lease_id", "generation")}
         body.update(request_id=owner["command_id"], command=command, args=args)
         client = self.client(owner)
@@ -675,6 +734,7 @@ class Sessions:
             ):
                 raise BridgeError.translated("unknown_command") from None
             self.uncertain.discard(key)
+        return True
 
     @staticmethod
     async def seek_result(client, lease, request_id):
