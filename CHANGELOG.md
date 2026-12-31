@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 · 2026-12-31
 
 - List the Bluadio adapter on Home Assistant's Bluetooth page when the Bluetooth proxy is on. Home Assistant shows one adapter per integration entry, so with several proxy adapters only one is listed; all of them keep receiving.
 - Save the Bluetooth proxy settings while the proxy is off, let the approved addresses be cleared, and show readable, translated names for every setting.
 - Stop using dictionary access on device information, which stops working in Home Assistant 2027.12.
+- **Known problem:** Do not use the Bluetooth proxy for now. On a Raspberry Pi with Wi-Fi and built-in Bluetooth, playback stops after about 40 seconds while scanning. This release does not fix it. Keep **Use Bluetooth proxy** off.
+- Tested with simulated proxies against Home Assistant 2026.8.0 and 2026.10.4. The adapter entry and the new settings form are not yet verified on a real installation.
 
 - Bluetooth 프록시를 켜면 Home Assistant의 Bluetooth 페이지에 Bluadio 어댑터를 표시합니다. Home Assistant는 통합 항목당 어댑터를 하나만 표시하므로 프록시 어댑터가 여러 개면 하나만 보입니다. 수신은 모두 계속됩니다.
 - Bluetooth 프록시가 꺼져 있어도 나머지 설정을 저장하고, 승인 주소를 모두 지울 수 있게 했습니다. 모든 항목을 알아보기 쉬운 한국어 이름으로 표시합니다.
 - Home Assistant 2027.12부터 동작하지 않는 기기 정보의 딕셔너리식 접근을 제거했습니다.
+- **알려진 문제:** Bluetooth 프록시는 당분간 사용하지 마세요. Wi-Fi와 내장 Bluetooth를 쓰는 라즈베리 파이에서 스캔 중 재생하면 약 40초 만에 끊깁니다. 이번 버전에서는 고치지 않았습니다. **Bluetooth 프록시 사용**을 끈 상태로 두세요.
+- Home Assistant 2026.8.0과 2026.10.4에서 모의 프록시로 검증했습니다. 어댑터 표시와 새 설정 화면은 실제 설치 환경에서 아직 확인하지 않았습니다.
 
 ## 0.9.0 · 2026-12-31
 
