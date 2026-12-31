@@ -85,6 +85,27 @@ class DeviceStream:
         if seq != self.sequence + 1:
             return False
         self.sequence = seq
+        if event.get("type") == "battery.changed":
+            data = event.get("data")
+            device = self.devices.get(event.get("device_id"))
+            if not isinstance(data, dict) or not device:
+                return False
+            epoch = data.get("connection_epoch")
+            if epoch is None:
+                # Disconnect/restart reports cannot be attributed to a connection.
+                # Read an authoritative snapshot instead of clearing a newer value.
+                return False
+            if epoch != device.get("connection_epoch"):
+                return True
+            value = data.get("percentage")
+            if data.get("available") is True:
+                if type(value) is not int or not 0 <= value <= 100:
+                    return False
+            elif data.get("available") is not False:
+                return False
+            self.devices[event["device_id"]] = {**device, "battery": dict(data)}
+            self.changed()
+            return True
         # Reopen to obtain a snapshot ordered after this connection.
         return event.get("type") not in (
             "device.connected",

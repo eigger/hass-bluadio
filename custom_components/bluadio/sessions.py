@@ -140,6 +140,7 @@ class Sessions:
                 registry = er.async_get(self.hass)
                 for platform, suffix in (
                     ("binary_sensor", "-device-connection"),
+                    ("sensor", "-battery"),
                     ("button", "-device-connect"),
                     ("button", "-device-disconnect"),
                 ):

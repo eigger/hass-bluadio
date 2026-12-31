@@ -1,11 +1,22 @@
 """Diagnostics from the services' own reports. Nothing here sends a request."""
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import EntityCategory
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
-from .registry import PROXY, SPEAKER, group, proxy_label, speaker_device
+from .registry import (
+    PROXY,
+    SPEAKER,
+    device_subentry,
+    group,
+    proxy_label,
+    speaker_device,
+)
 
 ERRORS = (
     "adapter_unavailable",
@@ -59,6 +70,123 @@ async def async_setup_entry(hass, entry, async_add_entities):
         add_speaker(sid)
     for bid in sessions.bridges:
         add_proxy(bid)
+
+    added_devices = set()
+
+    def discover_batteries():
+        for key, record in sessions.data.get("bluetooth_devices", {}).items():
+            stream = sessions.device_streams.get(record["bridge_id"])
+            device = (
+                stream.devices.get(record["device_id"])
+                if stream and stream.available and stream.supported()
+                else None
+            )
+            if (
+                key not in added_devices
+                and device
+                and "battery" in stream.bridge.data.get("capabilities", [])
+                and supports_device_battery(device)
+            ):
+                added_devices.add(key)
+                async_add_entities(
+                    [DeviceBattery(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
+
+    def reset_batteries():
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        added_devices.intersection_update(
+            key
+            for key in added_devices
+            if registry.async_get_entity_id("sensor", DOMAIN, key + "-battery")
+        )
+
+    sessions.device_callbacks.append(discover_batteries)
+    sessions.device_reset_callbacks.append(reset_batteries)
+    entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_batteries))
+    entry.async_on_unload(
+        lambda: sessions.device_reset_callbacks.remove(reset_batteries)
+    )
+    discover_batteries()
+
+
+def supports_device_battery(device):
+    """Missing or malformed capability data is unconfirmed."""
+    capabilities = device.get("capabilities")
+    enabled = device.get("enabled_features")
+    return (
+        isinstance(capabilities, list)
+        and "battery" in capabilities
+        and isinstance(enabled, list)
+        and "battery" in enabled
+    )
+
+
+class DeviceBattery(SensorEntity):
+    """Passive, connection-scoped Battery1 observation."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        from .binary_sensor import DeviceConnection
+
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-battery"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def native_value(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        if (
+            not record
+            or self.key in self.sessions.data.get("device_removals", {})
+            or self.key in self.sessions.data.get("device_disable", {})
+        ):
+            return None
+        stream = self.sessions.device_streams.get(record["bridge_id"])
+        if (
+            not stream
+            or not stream.available
+            or not stream.supported()
+            or "battery" not in stream.bridge.data.get("capabilities", [])
+        ):
+            return None
+        device = stream.devices.get(record["device_id"])
+        if (
+            not isinstance(device, dict)
+            or device.get("connected") is not True
+            or not supports_device_battery(device)
+        ):
+            return None
+        battery = device.get("battery")
+        epoch = device.get("connection_epoch")
+        if (
+            not isinstance(battery, dict)
+            or not isinstance(epoch, str)
+            or not epoch
+            or battery.get("connection_epoch") != epoch
+            or battery.get("available") is not True
+        ):
+            return None
+        value = battery.get("percentage")
+        return value if type(value) is int and 0 <= value <= 100 else None
+
+    @property
+    def available(self):
+        return self.native_value is not None
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
 
 
 class ProxySensor(SensorEntity):

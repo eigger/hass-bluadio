@@ -115,6 +115,31 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
             key, record = next(iter(sessions.data["bluetooth_devices"].items()))
             assert record["device_id"] == result["device_id"]
             await manager.action(key, "connect")
+            events = client.device_events()
+            stream = DeviceStream(bridge, Mock())
+            assert await stream.process(await asyncio.wait_for(anext(events), 2))
+            connects = sum(call[0] == "connect_device" for call in radio.calls)
+            for sequence, level in ((5, 100), (6, 0)):
+                radio.observer(
+                    {
+                        "type": "battery_changed",
+                        "adapter_id": module.ADAPTER_ID,
+                        "address": module.DEV_ADDR,
+                        "percentage": level,
+                        "source": "bluez_battery1",
+                        "available": True,
+                        "signal_seq": sequence,
+                    }
+                )
+                event = await asyncio.wait_for(anext(events), 2)
+                assert event["type"] == "battery.changed"
+                assert await stream.process(event)
+                assert (
+                    stream.devices[record["device_id"]]["battery"]["percentage"]
+                    == level
+                )
+            assert sum(call[0] == "connect_device" for call in radio.calls) == connects
+            await events.aclose()
             await manager.action(key, "disconnect")
             service.devices.external_bond_users = lambda *_: {"shared_output"}
             with pytest.raises(BridgeError) as rejected:
