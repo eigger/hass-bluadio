@@ -1,5 +1,6 @@
 """Explicit scan and approval for registering a Bluetooth device."""
 
+import asyncio
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -78,12 +79,14 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             "hid_controls": "Approved HID controls",
             "learn_button": "Learn a button",
             "manage_buttons": "Edit learned buttons",
+            "assist": "Configure Assist",
             "remove": "Remove",
         }
         if self.hass.config.language == "ko":
             actions["hid_controls"] = "HID 입력 승인"
             actions["learn_button"] = "버튼 학습"
             actions["manage_buttons"] = "학습한 버튼 편집"
+            actions["assist"] = "Assist 설정"
         if pending:
             actions["resume"] = "Check previous registration"
         if self.runtime.data.get("hid_button_cleanup"):
@@ -113,6 +116,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_choose_button()
         if action == "button_cleanup":
             return await self.async_step_button_cleanup()
+        if action == "assist":
+            return await self.async_step_assist_device()
         if action != "add":
             return self.async_abort(reason="not_loaded")
         return await self.async_step_proxy()
@@ -476,6 +481,137 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unknown")
         return self.async_abort(reason="disable_queued")
 
+    async def async_step_assist_device(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        options = {}
+        for key, record in self.runtime.data.get("bluetooth_devices", {}).items():
+            stream = self.runtime.device_streams.get(record["bridge_id"])
+            device = (
+                stream.devices.get(record["device_id"])
+                if stream and stream.available and stream.supported()
+                else None
+            )
+            if (
+                isinstance(device, dict)
+                and isinstance(device.get("capabilities"), list)
+                and "audio_input" in device["capabilities"]
+            ):
+                options[key] = (
+                    f"{record.get('name') or 'Bluetooth device'} · {self.runtime.proxy_choice(record['bridge_id'])} · {record['device_id'][:8]}"
+                )
+        if not options:
+            return self.async_abort(reason="assist_unavailable")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="assist_device",
+                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
+            )
+        if user_input.get("device") not in options:
+            return self.async_abort(reason="assist_unavailable")
+        self.settings_key = user_input["device"]
+        self.hid_label = options[self.settings_key]
+        return await self.async_step_assist_settings()
+
+    async def async_step_assist_settings(self, user_input=None):
+        from . import setup_assist_platform
+
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if not await setup_assist_platform(self.hass, self._get_entry()):
+            return self.async_abort(reason="assist_setup_needed")
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        from homeassistant.components.assist_pipeline import async_get_pipelines
+
+        record = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        if not record:
+            return self.async_abort(reason="assist_unavailable")
+        outputs = {
+            sid: speaker.get("name") or sid
+            for sid, speaker in self._get_entry().data.get("speakers", {}).items()
+            if not speaker.get("deleting")
+            and speaker.get("fixed")
+            and speaker.get("fixed") in speaker.get("routes", {})
+            and speaker.get("device_key")
+            and speaker.get("device_key") != record.get("device_key")
+            and sid != record.get("speaker_id")
+        }
+        pipelines = {
+            pipeline.id: pipeline.name
+            for pipeline in async_get_pipelines(self.hass)
+            if pipeline.stt_engine and pipeline.tts_engine
+        }
+        if not outputs or not pipelines:
+            return self.async_abort(reason="assist_setup_needed")
+        stream = self.runtime.device_streams.get(record["bridge_id"])
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available
+            else None
+        )
+        controls = self.runtime.data.get("hid_controls", {}).get(self.settings_key, [])
+        gestures = (
+            device.get("gesture_controls", []) if isinstance(device, dict) else []
+        )
+        ptt_options = {"": "None"}
+        if isinstance(controls, list) and isinstance(gestures, list):
+            ptt_options.update(
+                {
+                    item: item
+                    for item in controls
+                    if isinstance(item, str)
+                    and item.startswith(("key_", "btn_"))
+                    and item not in gestures
+                }
+            )
+        if user_input is None:
+            return self.async_show_form(
+                step_id="assist_settings",
+                description_placeholders={"device": self.hid_label},
+                data_schema=vol.Schema(
+                    {
+                        vol.Required("output"): vol.In(outputs),
+                        vol.Required("pipeline"): vol.In(pipelines),
+                        vol.Optional("ptt", default=""): vol.In(ptt_options),
+                    }
+                ),
+            )
+        output_id, pipeline_id, ptt = (
+            user_input.get("output"),
+            user_input.get("pipeline"),
+            user_input.get("ptt", ""),
+        )
+        if (
+            output_id not in outputs
+            or pipeline_id not in pipelines
+            or ptt not in ptt_options
+        ):
+            return self.async_abort(reason="assist_setup_needed")
+        speaker = self._get_entry().data["speakers"][output_id]
+        configuration = {
+            "output_id": output_id,
+            "output_key": speaker["device_key"],
+            "bridge_id": speaker["fixed"],
+            "route_id": speaker["routes"][speaker["fixed"]],
+            "pipeline_id": pipeline_id,
+            "ptt_control": ptt,
+        }
+        async with self.runtime.device_registrations.lock:
+            options_data = self.runtime.data.setdefault("audio_assist", {})
+            old = options_data.get(self.settings_key)
+            options_data[self.settings_key] = configuration
+            try:
+                await self.runtime.save()
+            except BaseException:
+                if old is None:
+                    options_data.pop(self.settings_key, None)
+                else:
+                    options_data[self.settings_key] = old
+                raise
+        self.runtime.device_changed()
+        return self.async_abort(reason="settings_saved")
+
     async def async_step_hid_device(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -533,11 +669,32 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             tasks = self.runtime.hid_learning_tasks = {}
         if self.settings_key in tasks and not tasks[self.settings_key].done():
             return self.async_abort(reason="learn_failed")
-        self.learn_task = self._get_entry().async_create_background_task(
-            self.hass,
-            learn_button(self.runtime, self.settings_key),
-            "Bluadio learn button",
-        )
+        # Reserve learning before awaiting capture cleanup so a new PTT cannot
+        # start while its eventual release would be consumed by learning.
+        reservation = asyncio.current_task()
+        tasks[self.settings_key] = reservation
+        try:
+            satellite = self.runtime.assist_entities.get(self.settings_key)
+            if (
+                satellite
+                and satellite.ptt_run
+                and satellite.run_task
+                and not satellite.run_task.done()
+            ):
+                satellite.run_task.cancel()
+                try:
+                    await satellite.run_task
+                except asyncio.CancelledError:
+                    if reservation.cancelling():
+                        raise
+            self.learn_task = self._get_entry().async_create_background_task(
+                self.hass,
+                learn_button(self.runtime, self.settings_key),
+                "Bluadio learn button",
+            )
+        finally:
+            if tasks.get(self.settings_key) is reservation:
+                tasks.pop(self.settings_key, None)
         tasks[self.settings_key] = self.learn_task
         self.learn_task.add_done_callback(
             lambda task: (

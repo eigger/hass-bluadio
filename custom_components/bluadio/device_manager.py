@@ -523,11 +523,13 @@ class DeviceRegistrations:
             hid_buttons = self.sessions.data.get("hid_buttons", {})
             button_cleanup = self.sessions.data.get("hid_button_cleanup", {})
             mic_flags = self.sessions.data.get("audio_input_enabled", {})
+            assist = self.sessions.data.get("audio_assist", {})
             previous_hid = hid_flags.pop(key, None)
             previous_controls = hid_controls.pop(key, None)
             previous_buttons = hid_buttons.pop(key, None)
             previous_cleanup = button_cleanup.pop(key, None)
             previous_mic = mic_flags.pop(key, None)
+            previous_assist = assist.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
@@ -545,6 +547,8 @@ class DeviceRegistrations:
                     button_cleanup[key] = previous_cleanup
                 if previous_mic is not None:
                     mic_flags[key] = previous_mic
+                if previous_assist is not None:
+                    assist[key] = previous_assist
                 raise
             self.sessions.device_changed()
             return True

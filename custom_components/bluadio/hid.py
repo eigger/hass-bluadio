@@ -143,6 +143,7 @@ class HidInputManager:
     def __init__(self, sessions):
         self.sessions = sessions
         self.listeners = {}
+        self.ptt_listeners = {}
         hass = getattr(sessions, "hass", None)
         entry = getattr(sessions, "entry", None)
         if hass is not None and getattr(entry, "entry_id", None):
@@ -250,6 +251,9 @@ class HidInputManager:
             return
         if callback := self.listeners.get(key):
             callback(action, control, value)
+        if action in ("press", "release"):
+            for callback in tuple(self.ptt_listeners.get(key, ())):
+                callback(action, control)
         gestures = device.get("gesture_controls")
         if isinstance(gestures, list) and control in gestures:
             for callback in tuple(self.trigger_listeners.get(key, ())):

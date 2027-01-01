@@ -343,6 +343,15 @@
             "device": "Device"
           }
         },
+        "assist_device": {
+          "title": "Choose a microphone for Assist",
+          "data": {"device": "Assist microphone"}
+        },
+        "assist_settings": {
+          "title": "Configure Assist",
+          "description": "Choose a pipeline and a separate output pinned to one proxy for {device}. Speech may be sent to the selected pipeline's providers. A push-to-talk key must already be approved for HID and must not be assigned to a learned gesture.",
+          "data": {"output": "Pinned response output", "pipeline": "Assist pipeline", "ptt": "Push-to-talk control"}
+        },
         "button_cleanup": {
           "title": "Finish removing a learned button",
           "description": "Select the device to check the proxy and finish the pending removal.",
@@ -407,7 +416,9 @@
         "learn_failed": "Button learning did not finish. Check the device connection and HID input switch, then try again.",
         "no_buttons": "No learned buttons are available.",
         "learn_media_conflict": "This media key is assigned to AVRCP. Choose another button or change the device's media button settings before learning.",
-        "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it."
+        "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it.",
+        "assist_unavailable": "No supported microphone is available. Check the proxy and connection.",
+        "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again."
       }
     }
   },
@@ -419,6 +430,9 @@
     }
   },
   "entity": {
+    "assist_satellite": {
+      "assist": {"name": "Assist"}
+    },
     "binary_sensor": {
       "bluetooth": {
         "name": "Bluetooth connection",
@@ -571,6 +585,7 @@
       }
     },
     "button": {
+      "assist_start": {"name": "Start Assist"},
       "check_update": {
         "name": "Check for updates"
       },

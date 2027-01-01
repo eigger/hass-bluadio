@@ -1,5 +1,8 @@
 {
   "entity": {
+    "assist_satellite": {
+      "assist": {"default": "mdi:microphone-message"}
+    },
     "binary_sensor": {
       "bluetooth": {
         "default": "mdi:bluetooth-off",
@@ -30,6 +33,7 @@
       }
     },
     "button": {
+      "assist_start": {"default": "mdi:microphone-message"},
       "check_update": {
         "default": "mdi:update"
       },

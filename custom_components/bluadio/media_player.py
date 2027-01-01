@@ -444,6 +444,123 @@ class Player(MediaPlayerEntity):
             if not keep:
                 self.playlist.next_items = 0
 
+    async def async_play_assist(self, media_id, bridge_id, route_id, guard):
+        """Play one response only on the explicitly pinned, unchanged route."""
+        intent = self.playlist.intent
+        async with self.sessions.locks[self.key]:
+            await self.sessions.reconcile(self.key)
+            expected_owner = self.sessions.owners.get(self.key)
+            acquiring = False
+
+            def valid():
+                route = self.route()
+                return bool(
+                    guard()
+                    and intent == self.playlist.intent
+                    and (
+                        acquiring
+                        or self.sessions.owners.get(self.key) is expected_owner
+                    )
+                    and self.speaker.get("fixed") == bridge_id
+                    and self.speaker.get("routes", {}).get(bridge_id) == route_id
+                    and route
+                    and route[0] == bridge_id
+                    and route[1].get("route_id") == route_id
+                )
+
+            if not valid():
+                return False
+            url = await self._resolve(media_id)
+            if not valid():
+                return False
+            owner = self.sessions.owners.get(self.key)
+            if owner:
+                if not self._extended():
+                    raise BridgeError.translated("player_extension")
+                sent = await self.sessions.command(
+                    self.key, "announce", {"url": url}, guard=valid
+                )
+                return (owner, owner.get("command_id"), True, intent) if sent else False
+            bid, state = self.route()
+            acquiring = True
+            owner = None
+            try:
+                owner = await self.sessions.acquire(
+                    self.key,
+                    self.unique_id,
+                    bid,
+                    state["adapter_id"],
+                    route_id,
+                    guard=valid,
+                )
+                acquiring = False
+                expected_owner = owner
+                if not owner:
+                    return False
+                if not valid():
+                    if self.sessions.owners.get(self.key) is owner:
+                        await self.sessions.release(self.key)
+                    return False
+                args = {
+                    "url": url,
+                    "volume": self.volume_level,
+                    "muted": self.is_volume_muted,
+                }
+                if state.get("player_extensions") == 1:
+                    args.update(hold_at_end=False, sound_mode=self.sound_mode)
+                sent = await self.sessions.command(
+                    self.key, "play_url", args, guard=valid
+                )
+                if not sent:
+                    if self.sessions.owners.get(self.key) is owner:
+                        await self.sessions.release(self.key)
+                    return False
+            except BaseException:
+                # acquire records the new owner before its first await.
+                candidate = owner or self.sessions.owners.get(self.key)
+                if candidate and self.sessions.owners.get(self.key) is candidate:
+                    try:
+                        await self.sessions.release(self.key)
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.warning(
+                            "Assist output cleanup is pending. Reconnect the proxy to recover."
+                        )
+                raise
+            self.playlist.play = owner["lease_id"], owner["command_seq"]
+            self.playlist.receipt = owner.get("command_id")
+            self.playlist.items.clear()
+            self.playlist.index = 0
+            return (owner, owner.get("command_id"), False, intent)
+
+    async def async_wait_assist(self, receipt, guard):
+        """Wait outside the output lock until the specific response ends."""
+        owner, request_id, announce, intent = receipt
+        client = self.sessions.client(owner)
+        while guard() and self.playlist.intent == intent:
+            if self.sessions.owners.get(self.key) is not owner:
+                return
+            try:
+                if announce:
+                    result = await client.lookup(request_id)
+                    if (
+                        result
+                        and result.get("kind") == "command"
+                        and result.get("lease_id") == owner["lease_id"]
+                        and result.get("status") in ("succeeded", "failed", "cancelled")
+                    ):
+                        return
+                else:
+                    result = await client.request("GET", "leases/" + owner["lease_id"])
+                    if (
+                        self.sessions.confirmed(owner, result)
+                        and result.get("status") == "released"
+                        and result.get("termination_confirmed") is True
+                    ):
+                        return
+            except BridgeError:
+                pass  # Keep the satellite busy until completion can be confirmed.
+            await asyncio.sleep(1)
+
     async def _start(self, queue, index, *, single=False, completed=None, guard=None):
         intent = self.playlist.intent
         if completed:

@@ -629,7 +629,9 @@ class Sessions:
                         ):
                             bridge.async_update_listeners()
 
-    async def acquire(self, key, speaker_id, bridge_id, adapter_id, route=None):
+    async def acquire(
+        self, key, speaker_id, bridge_id, adapter_id, route=None, *, guard=None
+    ):
         if self.closed or key in self.owners or bridge_id in self.removing:
             raise BridgeError.translated("stop_first")
         self.check_held(speaker_id)
@@ -659,6 +661,12 @@ class Sessions:
         owner["accepted"] = False
         self.uncertain.add(key)
         await self.save()
+        if guard is not None and not guard():
+            if self.owners.get(key) is owner:
+                self.owners.pop(key, None)
+                self.uncertain.discard(key)
+                await self.save()
+            return None
         until = self.hass.loop.time() + self.lease_time
         result = await self.client(owner).request(
             "POST", "leases", {k: v for k, v in owner.items() if k != "accepted"}
