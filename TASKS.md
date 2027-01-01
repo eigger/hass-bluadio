@@ -567,7 +567,7 @@ M1–M5 검증 기록
 - [x] 버전(`0.13.0`) 및 문서(`README.md`, `README.ko.md`, `GUIDE.md`, `GUIDE.ko.md`, `DESIGN.md`, `CHANGELOG.md`)를 갱신했다.
 - [x] 로컬 검증(모의 환경, macOS arm64 Python 3.14.5): HA `2026.10.4` **565 passed, 6 skipped**(41.70s), HA `2026.8.0` **565 passed, 6 skipped**(41.56s), `check_integration.py` 통과, `ruff check .`·`ruff format --check .`·`git diff --check`·`node --check` 통과. `strings.json == translations/en.json` 및 `ko.json` 키 일치 확인.
 - [ ] 미검증 범위: `BLUADIO_TEST_SERVICE` 기반 `*_live.py` 서비스 교차 시험(6건 건너뜀), 원격 CI, 실제 HA 화면 UI, 실물 Bluetooth·HID·헤드셋 전환.
-- [ ] 독립 리뷰 진행 대기(GOV-05).
+- [x] 독립 리뷰(GOV-05): 대상 SHA `f826154` / 구현·이식 Gemini / 읽기 전용 독립 검토(구현 미참여 별도 `gov05_reviewer` 서브에이전트, `pro`) / 결과: **`APPROVE` (차단 결함 0건, 비차단 지적 7건)** — 마이그레이션 순서·그룹 삭제 안전성·명시적 승인·오프라인/미확인 삭제·`audio`/`input` 분리·`0.12.1` 수정 보존·개인정보 보호 모두 통과. 비차단 후속 항목(레거시 `group` 누락 장치의 `accepts()`/`pending_requests()`/엔티티 가드, 빈 HID 승인 시 `settings_unknown` 메시지, 동시 승인 실패 문구, 문서·`input.approve` 문구 불일치, `registry.py` 가드·`test_subentries.py` 변수명, 추가 경계 시험)은 후속 보강으로 남김. 셸 없는 검토 환경이므로 테스트·검증 명령은 재실행하지 않음.
 
 ## 2027-01-01 공동 검토 및 0.12.0 후보
 
