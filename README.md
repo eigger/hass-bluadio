@@ -75,7 +75,7 @@ For Assist on the same headset, explicitly allow headset profile switching in As
 
 After you verify the device volume behavior yourself, enable **I verified physical volume for this device**. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
 
-For optional mouse and trackball movement, update to service 0.15.0 and integration 0.14.0. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
+For optional mouse and trackball movement, update to service 0.15.0 and integration 0.14.0 or later. From integration 0.15.0, approved key codes can appear in HA state, restore snapshots and automation traces. Disable HID input on sensitive keyboards. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
 
 <!-- hass-standards:support:start -->
 ## Support

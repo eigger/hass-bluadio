@@ -637,10 +637,43 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         if key in self.runtime.data.get("hid_button_cleanup", {}):
             options.append("button_cleanup")
         options.append("connection")
+        if not device_uses_speaker(self.runtime, rec):
+            options.append("remove_device")
         return self.async_show_menu(
             step_id="manage",
             menu_options=options,
             description_placeholders={"device": self.hid_label},
+        )
+
+    async def async_step_remove_device(self, user_input=None):
+        """Offer a separate confirmation for standalone Bluetooth registrations."""
+        from . import remove_device_registration
+
+        key = self.settings_key
+        rec = self.runtime.data.get("bluetooth_devices", {}).get(key)
+        if (
+            not self.current
+            or not rec
+            or device_uses_speaker(self.runtime, rec)
+            or device_group(self.runtime, rec) != self.family
+        ):
+            return self.async_abort(reason="gone")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="remove_device",
+                description_placeholders={"device": self.hid_label},
+                data_schema=vol.Schema({vol.Optional("unpair", default=False): bool}),
+            )
+        if user_input.get("unpair") and not self.current_device():
+            return self.async_abort(reason="settings_unavailable")
+        try:
+            status = await remove_device_registration(
+                self.runtime, key, unpair=user_input.get("unpair", False)
+            )
+        except BridgeError:
+            return self.async_abort(reason="removal_pending")
+        return self.async_abort(
+            reason="unpair_" + status if status else "device_removed"
         )
 
     def current_device(self):

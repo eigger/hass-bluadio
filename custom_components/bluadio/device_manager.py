@@ -427,8 +427,8 @@ class DeviceRegistrations:
             self.sessions.device_changed()
             return {**result, "registered_device": device}
 
-    async def queue_remove(self, key):
-        """Record explicit removal; the Bluetooth bond is never unpaired here."""
+    async def queue_remove(self, key, *, unpair=False):
+        """Persist the removal choice before contacting the proxy."""
         from uuid import uuid4
 
         if hid := getattr(self.sessions, "hid", None):
@@ -475,13 +475,20 @@ class DeviceRegistrations:
                     queued[key] = old
                     raise
             if key not in queued:
-                queued[key] = {"request_id": str(uuid4()), "submitted": False}
+                queued[key] = {
+                    "request_id": str(uuid4()),
+                    "submitted": False,
+                    "unpair": unpair is True,
+                }
                 try:
                     await self.sessions.save()
                 except BaseException:
                     del queued[key]
                     raise
+            elif (queued[key].get("unpair") is True) != unpair:
+                raise BridgeError("Removal already queued. Check device diagnostics.")
             self.sessions.device_changed()
+            return queued[key]
 
     async def process_remove(self, key):
         """Send once when online; resolve any uncertain result by request lookup."""
@@ -523,7 +530,9 @@ class DeviceRegistrations:
                         "devices/" + quote(record["device_id"], safe=""),
                         params={
                             "request_id": request_id,
-                            "unpair": "false",
+                            "unpair": "true"
+                            if operation.get("unpair") is True
+                            else "false",
                             "confirm_shared": "true",
                         },
                     )
@@ -579,6 +588,14 @@ class DeviceRegistrations:
                 if previous_assist is not None:
                     assist[key] = previous_assist
                 raise
+            if operation.get("unpair") is True:
+                status = result.get("unpair_status")
+                operation["unpair_status"] = (
+                    status
+                    if status
+                    in ("succeeded", "shared_preserved", "not_owned", "failed")
+                    else "unknown"
+                )
             self.sessions.device_changed()
             return True
 

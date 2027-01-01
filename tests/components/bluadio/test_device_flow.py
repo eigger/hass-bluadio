@@ -1,7 +1,9 @@
 """Exercise device approval through the real Home Assistant subentry flow."""
 
 from copy import deepcopy
+from unittest.mock import AsyncMock
 
+import pytest
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
@@ -140,10 +142,13 @@ async def test_device_group_recovery_keeps_registration(hass, old, contract):
     assert entities.async_get_entity_id("binary_sensor", "bluadio", uid)
 
 
+@pytest.mark.parametrize(
+    "status", [None, "succeeded", "shared_preserved", "not_owned", "failed", "unknown"]
+)
 async def test_input_scan_pin_configuration_and_device_removal(
-    hass, old, contract, monkeypatch, remove
+    hass, old, contract, monkeypatch, remove, status
 ):
-    """Use the HA flow and device delete endpoint, never a group delete action."""
+    """Verify the standard device action and explicit pairing removal flow."""
     from custom_components.bluadio.registry import group
 
     from .peer import choices, scanned
@@ -158,6 +163,8 @@ async def test_input_scan_pin_configuration_and_device_removal(
         scopes=["control"],
         adapters=[{"adapter_id": "adapter-demo", "available": True}],
     )
+    # This test injects snapshots directly. Do not open a real websocket.
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
     assert set(entry.supported_subentry_types) == {"proxy", "audio", "input"}
     scan = deepcopy(contract["http"]["GET /v1/scans/{scan_id}"]["response"])
     c = dict(
@@ -208,7 +215,8 @@ async def test_input_scan_pin_configuration_and_device_removal(
             return {"pin": {"code": "123456"}}
         if path == "devices/" + device["device_id"]:
             if method == "DELETE":
-                assert kwargs["params"]["unpair"] == "false"
+                assert kwargs["params"]["unpair"] == ("true" if status else "false")
+                device["unpair_status"] = status
                 sent.append("delete")
             return device
         raise AssertionError((method, path))
@@ -311,7 +319,23 @@ async def test_input_scan_pin_configuration_and_device_removal(
             assert rt.data["hid_controls"][key] == [*mouse, "rel_motion"]
             continue
         flow.async_abort(form["flow_id"])
-    assert (await remove(hass, entry, "bluetooth:" + key))["success"]
+    if status:
+        form = await flow.async_init(
+            (entry.entry_id, "input"),
+            context={
+                "source": "reconfigure",
+                "subentry_id": group(entry, "input").subentry_id,
+            },
+        )
+        fid = form["flow_id"]
+        await flow.async_configure(fid, {"device": key})
+        confirm = await flow.async_configure(fid, {"next_step_id": "remove_device"})
+        assert confirm["data_schema"]({}) == {"unpair": False}
+        assert (await flow.async_configure(fid, {"unpair": True}))[
+            "reason"
+        ] == "unpair_" + status
+    else:
+        assert (await remove(hass, entry, "bluetooth:" + key))["success"]
     assert sent[1:] == ["delete"]
     assert key not in rt.data["bluetooth_devices"]
     assert SID in entry.data["speakers"] and len(entry.subentries) == 3
