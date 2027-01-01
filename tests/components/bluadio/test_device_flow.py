@@ -209,6 +209,7 @@ async def test_input_scan_pin_configuration_and_device_removal(
                 enabled_features=body["enabled_features"],
                 input_allowlist=body["input_allowlist"],
                 pointer_interval_ms=body.get("pointer_interval_ms", 250),
+                gesture_controls=body.get("gesture_controls", []),
             )
             return device
         if path == "pairings/job":
@@ -261,8 +262,8 @@ async def test_input_scan_pin_configuration_and_device_removal(
     form = await flow.async_configure(fid, {})
     assert form["step_id"] == "roles"
     fields = form["data_schema"].schema
-    assert set(fields) == {"hid_input", "excluded"}
-    assert form["data_schema"]({}) == {"hid_input": True, "excluded": []}
+    assert set(fields) == {"excluded"}
+    assert form["data_schema"]({}) == {"excluded": []}
     mouse = [
         "btn_left",
         "btn_right",
@@ -286,6 +287,7 @@ async def test_input_scan_pin_configuration_and_device_removal(
     await hass.async_block_till_done()
     entities = er.async_get(hass)
     assert not entities.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    assert not entities.async_get_entity_id("switch", "bluadio", key + "-hid")
     assert rt.data["bluetooth_devices"][key]["group"] == "input"
     for kind in ("audio", "input"):
         sub = group(entry, kind)
@@ -298,12 +300,25 @@ async def test_input_scan_pin_configuration_and_device_removal(
         assert (SID in options) == (kind == "audio")
         if kind == "input":
             fid = form["flow_id"]
+            menu = await flow.async_configure(fid, {"device": key})
+            assert "roles" not in menu["menu_options"]
+            back = await flow.async_configure(fid, {"next_step_id": "reconfigure"})
+            assert back["step_id"] == "reconfigure"
             await flow.async_configure(fid, {"device": key})
+            await flow.async_configure(fid, {"next_step_id": "hid_controls"})
+            back = await flow.async_configure(
+                fid, {"navigation": "back", "excluded": mouse}
+            )
+            assert back["step_id"] == "manage"
+            assert rt.data["hid_controls"][key] == [
+                k for k in mouse if k != "btn_right"
+            ]
             controls = await flow.async_configure(fid, {"next_step_id": "hid_controls"})
             assert controls["data_schema"]({}) == {
                 "excluded": ["btn_right"],
                 "additional": [],
                 "pointer_interval_ms": 250,
+                "navigation": "save",
             }
             assert (
                 await flow.async_configure(
@@ -317,6 +332,22 @@ async def test_input_scan_pin_configuration_and_device_removal(
             )["reason"] == "settings_saved"
             assert device["pointer_interval_ms"] == 100
             assert rt.data["hid_controls"][key] == [*mouse, "rel_motion"]
+            rt.data.setdefault("hid_buttons", {})[key] = [{"control": "btn_left"}]
+            for excluded in [mouse, []]:
+                form = await flow.async_init(
+                    (entry.entry_id, kind),
+                    context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+                )
+                fid = form["flow_id"]
+                await flow.async_configure(fid, {"device": key})
+                await flow.async_configure(fid, {"next_step_id": "hid_controls"})
+                result = await flow.async_configure(
+                    fid, {"excluded": excluded, "additional": []}
+                )
+                assert result["reason"] == "settings_saved"
+                assert rt.data["hid_enabled"][key] == (not excluded)
+                assert device["gesture_controls"] == ([] if excluded else ["btn_left"])
+            del rt.data["hid_buttons"][key]
             continue
         flow.async_abort(form["flow_id"])
     if status:
@@ -330,10 +361,13 @@ async def test_input_scan_pin_configuration_and_device_removal(
         fid = form["flow_id"]
         await flow.async_configure(fid, {"device": key})
         confirm = await flow.async_configure(fid, {"next_step_id": "remove_device"})
-        assert confirm["data_schema"]({}) == {"unpair": False}
-        assert (await flow.async_configure(fid, {"unpair": True}))[
-            "reason"
-        ] == "unpair_" + status
+        assert confirm["data_schema"]({}) == {"unpair": False, "navigation": "back"}
+        back = await flow.async_configure(fid, {"navigation": "back", "unpair": True})
+        assert back["step_id"] == "manage" and len(sent) == 1
+        await flow.async_configure(fid, {"next_step_id": "remove_device"})
+        assert (
+            await flow.async_configure(fid, {"unpair": True, "navigation": "delete"})
+        )["reason"] == "unpair_" + status
     else:
         assert (await remove(hass, entry, "bluetooth:" + key))["success"]
     assert sent[1:] == ["delete"]

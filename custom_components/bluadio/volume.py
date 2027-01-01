@@ -55,9 +55,14 @@ def physical_volume_state(sessions, key):
 
 def sync_target(sessions, key):
     """Resolve an approved physical output and its current lease."""
-    record = sessions.data.get("bluetooth_devices", {}).get(key)
     if sessions.data.get("volume_verified", {}).get(key) is not True:
         return None
+    return available_target(sessions, key)
+
+
+def available_target(sessions, key):
+    """Resolve a writable playback session before asking for consent."""
+    record = sessions.data.get("bluetooth_devices", {}).get(key)
     report = physical_volume_state(sessions, key)
     if not record or not report or report.get("write_enabled") is not True:
         return None

@@ -126,24 +126,30 @@ The battery sensor appears only when the proxy and the device report battery sup
 
 Media buttons default to **Off**. For a supported and approved device, choose **Events only** to use the Media buttons event entity in automations, or **Playback control and events** to also control the existing playback queue. Use events only if your automation already performs the same playback action, to avoid duplicates. Commands are withheld when the source, active speaker or playback lease cannot be verified. The connection diagnostic reports the attribution and reason. If the proxy is offline, queue media-button disable in device settings; local event delivery stops immediately and the proxy setting is cleared when it returns.
 
-When media buttons are enabled and a supported device reports physical volume, Bluadio shows separate diagnostic physical-volume and mute entities. They reflect the device report, which can differ from the Home Assistant player volume. A disconnected or unconfirmed reading is unavailable. Physical volume synchronization and writes remain disabled until the path is validated on real hardware, even if the proxy advertises write support.
+When media buttons are enabled and a supported device reports physical volume, Bluadio shows separate diagnostic physical-volume and mute entities. They reflect the device report, which can differ from the Home Assistant player volume. A disconnected or unconfirmed reading is unavailable. Lower the volume, start playback on a supported output and turn on **Sync physical volume**. Confirm first use in **Settings → System → Repairs**. Changing the connection or output invalidates the request. Sync defaults to off for each new session. If the headset fails to switch back after microphone capture ends, press **Restore output** and resume playback manually.
 
 ### HID input (experimental)
 
-For new **Input devices**, button and key input is preselected. Review the device type, exclude any unwanted controls and save. Keyboard input can include passwords. Only allow it if you trust event listeners and automations. Edit up to 64 allowed controls per device under **Input devices → Configure → device → Input exclusions and additions**. For **Audio devices**, select the controls under **Approved HID controls** and turn on the HID switch.
+To go back in device configuration, choose **Action → Back without saving → Continue**. From a device menu, choose **Back to device list**. This does not undo operations already sent.
+
+New **Input devices** start forwarding inputs when you save registration settings. Previously disabled devices stay disabled until you save a nonempty selection. Exclude all inputs and clear additions to stop forwarding. Review the device type, exclude any unwanted controls and save. Keyboard input can include passwords. Only allow it if you trust event listeners and automations. Edit up to 64 allowed controls per device under **Input devices → Configure → device → Input exclusions and additions**. For **Audio devices**, select the controls under **Approved HID controls** and turn on the HID switch.
 
 Automatic reconnection is preselected for new input devices. Change it in connection settings for existing devices. After a manual disconnect, use **Connect** to resume. Check `reconnect_policy` and `reconnect_state` on the connection sensor. If `action_pending` is true, check the proxy before issuing another command. With HID disabled, suggestions may use the device name and the permission field does not verify access.
 
 **Mouse and trackball movement** is off by default. With service 0.15.0 or later, add movement under **Additional inputs to allow** and set **Movement interval** (250 ms by default, range 100–5000 ms). Windows with zero net movement on both axes produce no event. Look for `control=rel_motion`, `action=move`, and relative device counts in `value.dx` and `value.dy`. Positive values represent right and down. Screen coordinates and pixel distances are unavailable. Check the Recorder settings below.
 
-In **Developer tools → States**, find **Approved input**. Read the action in `event_type`, the input in `control` (left `btn_left`, right `btn_right`, wheel `rel_wheel`), and motion, wheel or axis data in `value`. All approved key codes such as `key_f1` appear by default. Controls excluded under **Input exclusions and additions** produce no events. Displayed values can remain in HA restore snapshots, automation traces and external apps. Disable HID input on keyboards used for passwords.
+Filter **Activity** by **Input event** to see each allowed key or button press. Release, repeat, pointer, wheel and axis updates generate no additional log entries. HA recording filters and retention apply. A sequence of keys can reveal passwords. Do not register sensitive keyboards.
+
+Matching default IDs change from `event.<device>_approved_input` to `event.<device>_input_event` if available. Check direct references in automations and dashboards. Custom IDs are preserved.
+
+In **Developer tools → States**, find **Input event**. Read the action in `event_type`, the input in `control` (left `btn_left`, right `btn_right`, wheel `rel_wheel`), and motion, wheel or axis data in `value`. All approved key codes such as `key_f1` appear by default. Controls excluded under **Input exclusions and additions** produce no events. Displayed values can remain in HA restore snapshots, automation traces and external apps. Excluding keys does not erase earlier records.
 
 This automation reads the triggering state so a subsequent event cannot overwrite the left press. Replace both entity IDs.
 
 ```yaml
 triggers:
   - trigger: state
-    entity_id: event.my_mouse_approved_input
+    entity_id: event.my_mouse_input_event
     to: null
 conditions:
   - condition: template
@@ -168,7 +174,7 @@ recorder:
 
 If input is unavailable, check the device connection and the proxy’s per-device HID permissions; do not grant broad access to all input devices. Media keys assigned to AVRCP are suppressed from HID to prevent duplicate delivery.
 
-To learn a button, enable approved HID input first, then open **Configure** on **Audio devices** or **Input devices**, select the device and choose **Learn a button**. Press one supported key or button within 15 seconds; check the detected control, name it and approve the short, long or double actions you need. Closing the dialog cancels learning. Use **Edit learned buttons** to rename, change actions or delete a button; deletion requires the proxy online. If proxy cleanup remains pending, restore the proxy and choose **Finish button deletion** to check and complete it. Automations can select the named device trigger. Renaming keeps its identifier. The integration does not publish the captured input to the general event bus or keep an input history. A proxy or connection interruption discards the capture; retry explicitly after reconnecting. Actual hardware and the HA user interface remain unverified.
+To learn a button, save input settings first, then open **Configure** on **Audio devices** or **Input devices**, select the device and choose **Learn a button**. Press one supported key or button within 15 seconds; check the detected control, name it and approve the short, long or double actions you need. Closing the dialog cancels learning. Use **Edit learned buttons** to rename, change actions or delete a button; deletion requires the proxy online. If proxy cleanup remains pending, restore the proxy and choose **Finish button deletion** to check and complete it. Automations can select the named device trigger. Renaming keeps its identifier. The integration does not publish the captured input to the general event bus or keep an input history. A proxy or connection interruption discards the capture; retry explicitly after reconnecting. Actual hardware and the HA user interface remain unverified.
 
 ### Microphone permission (experimental)
 

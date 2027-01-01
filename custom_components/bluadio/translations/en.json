@@ -27,10 +27,25 @@
       "added": "Proxy added.",
       "use_add_proxy": "Bluadio is already set up. To add another proxy, open the Bluadio integration page and select **Add proxy**.",
       "unsupported": "Unsupported API.",
-      "reconfigure_successful": "Proxy registered again."
+      "reconfigure_successful": "Proxy registered again.",
+      "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
     }
   },
   "issues": {
+    "volume_consent": {
+      "title": "Confirm physical volume sync for {device}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Confirm physical volume sync for {device}",
+            "description": "The device itself may become loud. Lower the volume first. Submit to enable sync for this playback session and remember consent for this device."
+          }
+        },
+        "abort": {
+          "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
+        }
+      }
+    },
     "download_failed": {
       "title": "Service update failed on {proxy}",
       "description": "The previous download failed ({code}). Check the proxy network and stop playback. Check for updates and confirm the displayed version before installing."
@@ -41,6 +56,12 @@
     }
   },
   "exceptions": {
+    "volume_consent": {
+      "message": "Confirm physical volume sync in Settings → System → Repairs."
+    },
+    "volume_changed": {
+      "message": "Cannot confirm the output. Stop playback and start a new session before retrying."
+    },
     "update_blocked": {
       "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
     },
@@ -223,13 +244,15 @@
           "data": {
             "battery": "Battery observation",
             "reconnect": "Automatic reconnection",
-            "avrcp_mode": "Media button mode"
+            "avrcp_mode": "Media button mode",
+            "navigation": "Action"
           },
           "data_description": {
             "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
             "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
             "battery": "Show the battery level when the device reports it."
-          }
+          },
+          "submit": "Continue"
         },
         "offline_settings": {
           "title": "Disable features while offline",
@@ -237,8 +260,10 @@
           "data": {
             "battery": "Disable battery observation",
             "reconnect": "Disable automatic reconnection",
-            "avrcp": "Disable media buttons"
-          }
+            "avrcp": "Disable media buttons",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "assist_settings": {
           "title": "Configure Assist",
@@ -247,14 +272,18 @@
             "output": "Pinned response output",
             "pipeline": "Assist pipeline",
             "ptt": "Push-to-talk control",
-            "same_headset": "Allow headset profile switching (stop playback first)"
-          }
+            "same_headset": "Allow headset profile switching (stop playback first)",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "choose_button": {
           "title": "Choose a learned button",
           "data": {
-            "button": "Button"
-          }
+            "button": "Button",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "edit_button": {
           "title": "Edit learned button",
@@ -262,34 +291,45 @@
           "data": {
             "name": "Updated button name",
             "actions": "Actions to keep",
-            "delete": "Delete this button"
-          }
+            "delete": "Delete this button",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "delete_button": {
           "title": "Delete learned button",
           "description": "Remove {device} and its learned trigger permission? The proxy must be online.",
           "data": {
-            "confirm": "Confirm deletion"
-          }
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "learn_start": {
           "title": "Learn a button",
-          "description": "Start learning on {device}, then press one button. Close this dialog to cancel."
+          "description": "Start learning on {device}, then press one button. Close this dialog to cancel.",
+          "data": {
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "learn_confirm": {
           "title": "Approve the learned button",
           "description": "Detected {control} on {device}. Name it and choose the actions to approve. Nothing is saved until you submit.",
           "data": {
             "name": "Name this button",
-            "actions": "Actions to approve"
-          }
+            "actions": "Actions to approve",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "hid_controls": {
           "title": "Approve HID controls",
-          "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them. All approved key codes appear in Approved input attributes and may remain in HA restore snapshots and automation traces.",
+          "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
-            "controls": "Approved controls"
-          }
+            "controls": "Approved controls",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "discover": {
           "title": "Add audio device",
@@ -320,12 +360,14 @@
             "name": "Name",
             "proxy": "Play through",
             "preferred": "Preferred proxy when automatic",
-            "remove_route": "Remove the connection through this proxy"
+            "remove_route": "Remove the connection through this proxy",
+            "navigation": "Action"
           },
           "data_description": {
             "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
             "remove_route": "The speaker stays connected through its other proxies."
-          }
+          },
+          "submit": "Continue"
         },
         "pin": {
           "title": "Pairing code",
@@ -350,25 +392,29 @@
             "button_cleanup": "Finish button deletion",
             "output": "Audio output",
             "assist_settings": "Configure Assist",
-            "remove_device": "Delete device"
+            "remove_device": "Delete device",
+            "reconfigure": "Back to device list"
           }
         },
         "roles": {
           "title": "Roles and permissions",
-          "description": "Only enable trusted inputs. HID can include sensitive keystrokes. Select allowed keys before using it. All approved key codes appear in Approved input attributes and may remain in HA restore snapshots and automation traces.",
+          "description": "Only enable trusted inputs. HID can include sensitive keystrokes. Select allowed keys before using it. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
             "hid_input": "Allow approved buttons and keys",
             "avrcp": "Allow media button events",
-            "audio_input": "Allow microphone capture"
-          }
+            "audio_input": "Allow microphone capture",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "remove_device": {
           "title": "Delete device",
           "description": "Delete **{device}** and its Bluadio settings? Removal may finish when the proxy reconnects. Removing the pairing requires pairing again for future use. Only pairings recorded as created by the proxy at registration are eligible. Leave unchecked if you paired again outside Bluadio. Shared pairings are kept.",
           "data": {
-            "unpair": "Also remove Bluetooth pairing"
+            "unpair": "Also remove Bluetooth pairing",
+            "navigation": "Action"
           },
-          "submit": "Delete device"
+          "submit": "Continue"
         }
       },
       "progress": {
@@ -470,13 +516,15 @@
           "data": {
             "battery": "Battery observation",
             "reconnect": "Automatic reconnection",
-            "avrcp_mode": "Media button mode"
+            "avrcp_mode": "Media button mode",
+            "navigation": "Action"
           },
           "data_description": {
             "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
             "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
             "battery": "Show the battery level when the device reports it."
-          }
+          },
+          "submit": "Continue"
         },
         "offline_settings": {
           "title": "Disable features while offline",
@@ -484,14 +532,18 @@
           "data": {
             "battery": "Disable battery observation",
             "reconnect": "Disable automatic reconnection",
-            "avrcp": "Disable media buttons"
-          }
+            "avrcp": "Disable media buttons",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "choose_button": {
           "title": "Choose a learned button",
           "data": {
-            "button": "Button"
-          }
+            "button": "Button",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "edit_button": {
           "title": "Edit learned button",
@@ -499,42 +551,52 @@
           "data": {
             "name": "Updated button name",
             "actions": "Actions to keep",
-            "delete": "Delete this button"
-          }
+            "delete": "Delete this button",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "delete_button": {
           "title": "Delete learned button",
           "description": "Remove {device} and its learned trigger permission? The proxy must be online.",
           "data": {
-            "confirm": "Confirm deletion"
-          }
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "learn_start": {
           "title": "Learn a button",
-          "description": "Start learning on {device}, then press one button. Close this dialog to cancel."
+          "description": "Start learning on {device}, then press one button. Close this dialog to cancel.",
+          "data": {
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "learn_confirm": {
           "title": "Approve the learned button",
           "description": "Detected {control} on {device}. Name it and choose the actions to approve. Nothing is saved until you submit.",
           "data": {
             "name": "Name this button",
-            "actions": "Actions to approve"
-          }
+            "actions": "Actions to approve",
+            "navigation": "Action"
+          },
+          "submit": "Continue"
         },
         "hid_controls": {
           "title": "Input exclusions and additions",
-          "description": "Review inputs for {device}. Up to 64 controls can be allowed. All approved key codes appear in Approved input attributes and may remain in HA restore snapshots and automation traces.",
+          "description": "Review inputs for {device}. Saving enables the selected controls (up to 64). Exclude all to stop input. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
             "excluded": "Inputs to exclude",
             "additional": "Additional inputs to allow",
-            "pointer_interval_ms": "Movement interval"
+            "pointer_interval_ms": "Movement interval",
+            "navigation": "Action"
           },
           "data_description": {
             "excluded": "Leave empty to allow every input in this list.",
             "additional": "Optional controls, including relative movement on supported mice. Screen coordinates are never sent.",
             "pointer_interval_ms": "Add mouse or trackball movement above to send relative totals every 100–5000 ms while moving. Default 250 ms."
           },
-          "submit": "Save"
+          "submit": "Continue"
         },
         "discover": {
           "title": "Add input device",
@@ -583,21 +645,21 @@
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion",
-            "remove_device": "Delete device"
+            "remove_device": "Delete device",
+            "reconfigure": "Back to device list"
           }
         },
         "roles": {
           "title": "Input settings",
-          "description": "Only enable trusted devices. Keyboard input may include passwords. All approved key codes appear in Approved input attributes and may remain in HA restore snapshots and automation traces.",
+          "description": "Saving enables all non-excluded inputs. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
-            "hid_input": "Allow button and key input",
             "avrcp": "Allow media button events",
             "excluded": "Inputs to exclude (optional)",
-            "profile": "Device type"
+            "profile": "Device type",
+            "navigation": "Action"
           },
-          "submit": "Save",
+          "submit": "Continue",
           "data_description": {
-            "hid_input": "Turn off to keep the device registered without forwarding HID input.",
             "excluded": "Leave empty to allow all standard controls for this type. Pointer movement stays off.",
             "avrcp": "Send media button events for automations.",
             "profile": "Type could not be detected. The selected type determines which controls are allowed."
@@ -607,9 +669,10 @@
           "title": "Delete device",
           "description": "Delete **{device}** and its Bluadio settings? Removal may finish when the proxy reconnects. Removing the pairing requires pairing again for future use. Only pairings recorded as created by the proxy at registration are eligible. Leave unchecked if you paired again outside Bluadio. Shared pairings are kept.",
           "data": {
-            "unpair": "Also remove Bluetooth pairing"
+            "unpair": "Also remove Bluetooth pairing",
+            "navigation": "Action"
           },
-          "submit": "Delete device"
+          "submit": "Continue"
         }
       },
       "progress": {
@@ -637,7 +700,7 @@
         "settings_saved": "Device settings saved.",
         "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
         "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
-        "learn_failed": "Button learning did not finish. Check the device connection and HID input switch, then try again.",
+        "learn_failed": "Learning failed. Check the connection and review Input exclusions and additions.",
         "no_buttons": "No learned buttons are available.",
         "learn_media_conflict": "This media key is assigned to AVRCP. Choose another button or change the device's media button settings before learning.",
         "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it.",
@@ -653,7 +716,7 @@
         "unpair_unknown": "Registration deleted. Check Bluetooth settings on the proxy before pairing again."
       },
       "error": {
-        "select_controls": "Keep at least one input or turn off input.",
+        "select_controls": "Keep at least one input to finish registration.",
         "nothing_found": "No matching devices found. Check pairing mode and scan again.",
         "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
         "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
@@ -839,9 +902,6 @@
       "hid_input": {
         "name": "Allow HID input"
       },
-      "physical_volume_verified": {
-        "name": "I verified physical volume for this device"
-      },
       "physical_volume_sync": {
         "name": "Sync physical volume"
       },
@@ -871,7 +931,7 @@
         "name": "Media buttons"
       },
       "hid_events": {
-        "name": "Approved input"
+        "name": "Input event"
       }
     }
   },
@@ -1119,6 +1179,15 @@
         "keyboard": "Keyboard or remote",
         "mouse": "Mouse or trackball",
         "gamepad": "Gamepad"
+      }
+    },
+    "navigation": {
+      "options": {
+        "save": "Save",
+        "back": "Back without saving",
+        "learn": "Start learning",
+        "delete": "Delete",
+        "next": "Next"
       }
     }
   }

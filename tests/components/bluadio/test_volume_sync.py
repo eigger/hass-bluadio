@@ -11,7 +11,8 @@ from custom_components.bluadio.switch import PhysicalVolumeSync
 
 
 @pytest.mark.asyncio
-async def test_axis_selection_and_unconfirmed_write(monkeypatch):
+@pytest.mark.parametrize("first_use", [True, False])
+async def test_axis_selection_and_unconfirmed_write(monkeypatch, first_use):
     monkeypatch.setattr(
         "custom_components.bluadio.switch.DeviceConnection",
         lambda *_: SimpleNamespace(device_info={}),
@@ -49,7 +50,20 @@ async def test_axis_selection_and_unconfirmed_write(monkeypatch):
         device_changed=Mock(),
     )
     switch = PhysicalVolumeSync(sessions, "bridge/device")
-    await switch.async_turn_on()
+    if first_use:
+        from custom_components.bluadio.repairs import VolumeConsent
+
+        monkeypatch.setattr(
+            "custom_components.bluadio.volume.available_target", lambda *_: target
+        )
+        sessions.closed = False
+        switch.pending_target = (owner, "epoch")
+        flow = VolumeConsent(switch)
+        assert (await flow.async_step_confirm({}))["type"] == "create_entry"
+        assert sessions.data["volume_verified"][switch.key]
+        assert (await flow.async_step_confirm({}))["reason"] == "volume_changed"
+    else:
+        await switch.async_turn_on()
     sessions.command.assert_awaited_once()
     assert sessions.command.await_args.args[2] == {
         "volume": 0.5,

@@ -1106,10 +1106,10 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
         name="Remote",
     )
     devices.async_update_device(hid_dev.id, name_by_user="Living remote")
+    retired = create_ent("switch", hid_key + "-hid", hid_dev.id, bt_sub)
     hid_ents = [
         create_ent("binary_sensor", hid_key + "-device-connection", hid_dev.id, bt_sub),
         create_ent("event", hid_key + "-hid", hid_dev.id, bt_sub),
-        create_ent("switch", hid_key + "-hid", hid_dev.id, bt_sub),
         create_ent("button", hid_key + "-device-connect", hid_dev.id, bt_sub),
     ]
 
@@ -1174,6 +1174,7 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
                     entry.entry_id: {expected_sub}
                 }
 
+        assert entities.async_get(retired.entity_id) is None
         for ents, expected_sub in (
             (speaker_ents, audio_sub),
             (mic_ents, audio_sub),

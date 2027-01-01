@@ -2,11 +2,21 @@
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 from .api import BridgeError
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
-from .registry import AUDIO, INPUT, change, device_subentry, group, speaker_device
+from .registry import (
+    AUDIO,
+    INPUT,
+    change,
+    device_group,
+    device_subentry,
+    group,
+    speaker_device,
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -33,6 +43,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
     added_audio = set()
     added_volume = set()
 
+    registry = er.async_get(hass)
+    for key, record in sessions.data.get("bluetooth_devices", {}).items():
+        suffixes = ["-physical-volume-verified"]
+        if device_group(sessions, record) == INPUT:
+            suffixes.append("-hid")
+        for suffix in suffixes:
+            if entity_id := registry.async_get_entity_id(
+                "switch", DOMAIN, key + suffix
+            ):
+                registry.async_remove(entity_id)
+
     def discover_hid():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
             stream = sessions.device_streams.get(record["bridge_id"])
@@ -43,6 +64,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             )
             if (
                 key not in added_hid
+                and device_group(sessions, record) == AUDIO
                 and isinstance(device, dict)
                 and "hid_input" in stream.bridge.data.get("capabilities", [])
                 and isinstance(device.get("capabilities"), list)
@@ -55,6 +77,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
             if (
                 key not in added_volume
+                and device_group(sessions, record) == AUDIO
+                and record.get("speaker_id")
                 and isinstance(device, dict)
                 and "device_volume" in stream.bridge.data.get("capabilities", [])
                 and isinstance(device.get("avrcp_volume"), dict)
@@ -63,7 +87,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 added_volume.add(key)
                 async_add_entities(
                     [
-                        PhysicalVolumeVerified(sessions, key),
                         PhysicalVolumeSync(sessions, key),
                     ],
                     config_subentry_id=device_subentry(sessions, record),
@@ -83,9 +106,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
 
     def reset_hid():
-        from homeassistant.helpers import entity_registry as er
-
-        registry = er.async_get(hass)
         added_hid.intersection_update(
             key
             for key in added_hid
@@ -326,60 +346,6 @@ class KeepConnected(SwitchEntity):
         await self._set(False)
 
 
-class PhysicalVolumeVerified(SwitchEntity):
-    """Record the user's device-specific verification, without writing volume."""
-
-    _attr_has_entity_name = True
-    _attr_translation_key = "physical_volume_verified"
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_should_poll = False
-
-    def __init__(self, sessions, key):
-        self.sessions = sessions
-        self.key = key
-        self._attr_unique_id = key + "-physical-volume-verified"
-        self._attr_device_info = DeviceConnection(sessions, key).device_info
-
-    @property
-    def is_on(self):
-        return self.sessions.data.get("volume_verified", {}).get(self.key) is True
-
-    @property
-    def available(self):
-        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
-        return bool(
-            record and self.key not in self.sessions.data.get("device_removals", {})
-        )
-
-    async def _set(self, enabled):
-        flags = self.sessions.data.setdefault("volume_verified", {})
-        old = flags.get(self.key)
-        flags[self.key] = enabled
-        try:
-            await self.sessions.save()
-        except BaseException:
-            if not enabled:
-                flags[self.key] = False
-            elif old is None:
-                flags.pop(self.key, None)
-            else:
-                flags[self.key] = old
-            raise
-        self.sessions.device_changed()
-
-    async def async_turn_on(self, **kwargs):
-        await self._set(True)
-
-    async def async_turn_off(self, **kwargs):
-        await self._set(False)
-
-    async def async_added_to_hass(self):
-        self.sessions.device_callbacks.append(self.async_write_ha_state)
-        self.async_on_remove(
-            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
-        )
-
-
 class PhysicalVolumeSync(SwitchEntity):
     """Select the physical axis only for the confirmed active lease."""
 
@@ -411,28 +377,63 @@ class PhysicalVolumeSync(SwitchEntity):
 
     @property
     def available(self):
-        from .volume import sync_target
+        from .volume import available_target
 
-        return bool(sync_target(self.sessions, self.key))
+        return bool(available_target(self.sessions, self.key))
 
-    async def _change(self, enable):
+    @property
+    def issue_id(self):
+        return "volume_consent_" + self.registry_entry.id
+
+    def clear_consent(self):
+        ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
+        self.pending_target = None
+
+    pending_target = None
+
+    async def _change(self, enable, *, approval=None):
         from urllib.parse import quote
 
-        from .volume import sync_target
+        from .volume import available_target, sync_target
 
-        target = sync_target(self.sessions, self.key)
+        lookup = available_target if approval else sync_target
+        target = lookup(self.sessions, self.key)
         if not target:
             raise BridgeError(
                 "Physical volume unavailable. Check the active output and connection."
             )
         record, player, owner, report = target
         async with self.sessions.locks[player.key]:
-            target = sync_target(self.sessions, self.key)
+            target = lookup(self.sessions, self.key)
             if not target or target[2] is not owner:
                 raise BridgeError(
                     "Output changed. Check the active speaker and try again."
                 )
             report = target[3]
+            if approval:
+                if (
+                    self.pending_target is not approval
+                    or approval[0] is not owner
+                    or approval[1] != report["connection_epoch"]
+                    or self.sessions.closed
+                ):
+                    raise BridgeError.translated("volume_changed")
+                self.pending_target = None
+                flags = self.sessions.data.setdefault("volume_verified", {})
+                flags[self.key] = True
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    flags[self.key] = False
+                    raise
+                current = sync_target(self.sessions, self.key)
+                if (
+                    not current
+                    or current[2] is not owner
+                    or current[3]["connection_epoch"] != approval[1]
+                ):
+                    raise BridgeError.translated("volume_changed")
+                report = current[3]
             saved = self.sessions.data.setdefault("volume_sync", {})
             previous = saved.get(self.key)
             if previous and previous.get("lease_id") == owner["lease_id"]:
@@ -520,12 +521,51 @@ class PhysicalVolumeSync(SwitchEntity):
             player.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs):
+        from .volume import available_target, sync_target
+
+        if not sync_target(self.sessions, self.key):
+            target = available_target(self.sessions, self.key)
+            if not target:
+                raise BridgeError.translated("volume_changed")
+            if (
+                not self.pending_target
+                or self.pending_target[0] is not target[2]
+                or self.pending_target[1] != target[3]["connection_epoch"]
+            ):
+                self.pending_target = (target[2], target[3]["connection_epoch"])
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self.issue_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="volume_consent",
+                translation_placeholders={
+                    "device": self.hass.states.get(self.entity_id).name
+                },
+                data={"entry": self.sessions.entry.entry_id, "key": self.key},
+            )
+            raise BridgeError.translated("volume_consent")
         await self._change(True)
 
     async def async_turn_off(self, **kwargs):
+        if self.pending_target:
+            self.clear_consent()
+            return
         await self._change(False)
 
     async def async_added_to_hass(self):
+        self.sessions.volume_switches[self.key] = self
+
+        def remove_switch():
+            self.pending_target = None
+            self.sessions.volume_switches.pop(self.key, None)
+
+        self.async_on_remove(remove_switch)
+        issue_id = self.issue_id
+        self.async_on_remove(lambda: ir.async_delete_issue(self.hass, DOMAIN, issue_id))
+        for bridge in self.sessions.bridges.values():
+            self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
         self.sessions.device_callbacks.append(self.async_write_ha_state)
         self.async_on_remove(
             lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)

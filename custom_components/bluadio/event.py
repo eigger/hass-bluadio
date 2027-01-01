@@ -1,6 +1,11 @@
 """Device media-button events, delivered only after source verification."""
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
+from homeassistant.components.logbook import async_log_entry
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import slugify
 
 from .avrcp import COMMANDS
 from .binary_sensor import DeviceConnection
@@ -9,10 +14,36 @@ from .hid import HID_ACTIONS, HID_EVENT, detail_events_allowed
 from .registry import device_subentry
 
 
+def migrate_input_id(hass, key):
+    """Rename only the former default ID, leaving custom IDs and collisions alone."""
+    registry = er.async_get(hass)
+    old = registry.async_get_entity_id("event", DOMAIN, key + "-hid")
+    if (
+        not old
+        or not (item := registry.async_get(old))
+        or item.name
+        or not item.device_id
+    ):
+        return
+    device = dr.async_get(hass).async_get(item.device_id)
+    if not device or not (name := device.name_by_user or device.name):
+        return
+    prefix = "event." + slugify(name) + "_"
+    if old not in {
+        prefix + slugify(label) for label in ("Approved input", "승인된 입력")
+    }:
+        return
+    new = prefix + "input_event"
+    if not registry.async_get(new) and not hass.states.get(new):
+        registry.async_update_entity(old, new_entity_id=new)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
     added = set()
     added_hid = set()
+    for key in sessions.data.get("bluetooth_devices", {}):
+        migrate_input_id(hass, key)
 
     def discover():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
@@ -126,6 +157,7 @@ class HidEvents(EventEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "hid_events"
+    suggested_object_id = "input_event"
     _attr_should_poll = False
     _unrecorded_attributes = frozenset({"event_type", "control", "value"})
 
@@ -210,6 +242,26 @@ class HidEvents(EventEntity):
                 self._details["value"] = value
         self._trigger_event(action)
         self.async_write_ha_state()
+        if (
+            self._detail_epoch
+            and action == "press"
+            and control.startswith(("key_", "btn_"))
+        ):
+            label = self._labels.get(
+                f"component.bluadio.selector.hid_control.options.{control}", control
+            )
+            message = (
+                f"{label} 누름"
+                if self.hass.config.language == "ko"
+                else f"pressed {label}"
+            )
+            async_log_entry(
+                self.hass,
+                self.hass.states.get(self.entity_id).name,
+                message,
+                DOMAIN,
+                self.entity_id,
+            )
         if detail_events_allowed(self.hass):
             self.hass.bus.async_fire(
                 HID_EVENT,
@@ -222,6 +274,9 @@ class HidEvents(EventEntity):
             )
 
     async def async_added_to_hass(self):
+        self._labels = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", {DOMAIN}
+        )
         self.sessions.hid.listeners[self.key] = self.emit
         self.sessions.device_callbacks.append(self._refresh)
         self.async_on_remove(self._remove_listener)
