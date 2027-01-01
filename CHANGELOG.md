@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 · 2027-01-01
+
+- Restore the Home Assistant install button after a confirmed proxy download failure and a successful release check. Checking never starts an installation. The integration verifies the selected version again before installing. If the version changes, review it and choose Install again.
+- Report proxy update failures through Notifications and Repairs. A new release check does not dismiss a previous failure. Check the proxy network after a download failure and stop playback before installing. Do not repeat an unconfirmed installation.
+- Update the **Bluadio integration** through HACS and restart Home Assistant. Existing service installations do not need to be replaced for this fix.
+
+서비스 다운로드가 실패한 뒤 업데이트 확인에 성공하면 HA에서 설치 버튼을 다시 사용할 수 있습니다. 설치 직전 버전이 바뀌면 요청을 중단합니다. 이전 실패는 알림과 수리 화면에 남습니다. HACS에서 **Bluadio 통합**을 업데이트한 뒤 HA를 재시작하세요. 이 수정에 서비스 재설치는 필요하지 않습니다.
+
 ## 0.12.0 · 2027-01-01
 
 - Update Bluadio to 0.14.0 first, then update this integration through HACS and restart Home Assistant. Existing pairings and BLE address restrictions are preserved.

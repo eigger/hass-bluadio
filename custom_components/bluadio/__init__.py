@@ -230,6 +230,10 @@ async def revoke(client):
 
 
 async def async_remove_entry(hass, entry):
+    from .update_issues import clear_failure
+
+    for bid in entry.data.get("bridges", {}):
+        clear_failure(hass, bid)
     remove_adapter_entries(hass, entry.entry_id)
     await asyncio.gather(
         *(revoke(c) for c in clients(hass, entry).values()),

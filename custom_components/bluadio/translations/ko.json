@@ -30,9 +30,22 @@
       "reconfigure_successful": "프록시를 다시 등록했습니다."
     }
   },
+  "issues": {
+    "download_failed": {
+      "title": "{proxy} 서비스 업데이트 실패",
+      "description": "이전 다운로드가 실패했습니다({code}). 프록시 인터넷 연결을 확인하고 재생을 정지하세요. 업데이트 확인을 누른 뒤 표시된 버전을 확인하고 설치하세요."
+    },
+    "update_failed": {
+      "title": "{proxy} 서비스 업데이트 실패",
+      "description": "프록시에서 설치 버전과 이전 업데이트 결과({code})를 확인하세요. 복구에 실패했다면 파일을 보존하세요. 결과가 불확실하면 설치를 반복하지 마세요."
+    }
+  },
   "exceptions": {
     "update_blocked": {
       "message": "media_player.media_stop 액션으로 정지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
+    },
+    "update_refresh": {
+      "message": "설치를 시작하지 않았습니다. 재생을 정지하고 업데이트 확인을 누른 뒤 표시된 버전을 다시 확인하세요."
     },
     "update_review": {
       "message": "업데이트를 다시 보내지 않았습니다. 프록시에서 이전 요청 결과와 설치 버전을 확인하세요."

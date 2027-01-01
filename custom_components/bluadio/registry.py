@@ -430,6 +430,9 @@ async def remove_proxy(runtime, bid):
     data = dict(entry.data)
     for field in ("bridges", "scopes"):
         data[field] = {k: v for k, v in data.get(field, {}).items() if k != bid}
+    from .update_issues import clear_failure
+
+    clear_failure(runtime.hass, bid)
     runtime.hass.config_entries.async_update_entry(entry, data=data)
     runtime.hass.config_entries.async_schedule_reload(entry.entry_id)
 

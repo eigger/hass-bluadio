@@ -30,9 +30,22 @@
       "reconfigure_successful": "Proxy registered again."
     }
   },
+  "issues": {
+    "download_failed": {
+      "title": "Service update failed on {proxy}",
+      "description": "The previous download failed ({code}). Check the proxy network and stop playback. Check for updates and confirm the displayed version before installing."
+    },
+    "update_failed": {
+      "title": "Service update failed on {proxy}",
+      "description": "Check the installed version and previous update result ({code}) on the proxy. Keep all files if recovery failed. Do not repeat an unconfirmed install."
+    }
+  },
   "exceptions": {
     "update_blocked": {
       "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
+    },
+    "update_refresh": {
+      "message": "Installation did not start. Stop playback, check for updates and confirm the displayed version."
     },
     "update_review": {
       "message": "No update was repeated. Check the previous result and installed version on the proxy."
