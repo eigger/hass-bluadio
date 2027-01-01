@@ -4,3 +4,10 @@ habluetooth==6.26.5
 # Home Assistant's Bluetooth integration needs these through usb.
 aiousbwatcher==1.1.2
 serialx==1.8.2
+# Home Assistant Assist satellite and pipeline runtime dependencies.
+hassil==3.11.0
+home-assistant-intents==2026.7.30
+pymicro-vad==1.0.1
+pyspeex-noise==1.0.2
+mutagen==1.48.1
+ha-ffmpeg==3.2.2

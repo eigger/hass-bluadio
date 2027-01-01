@@ -39,6 +39,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     discover()
 
     added_devices = set()
+    added_assist = set()
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -54,6 +55,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     ],
                     config_subentry_id=target,
                 )
+            if key in sessions.data.get("audio_assist", {}) and key not in added_assist:
+                added_assist.add(key)
+                async_add_entities(
+                    [StartAssist(sessions, key)],
+                    config_subentry_id=device_subentry(
+                        sessions, sessions.data["bluetooth_devices"][key]
+                    ),
+                )
 
     def reset_devices():
         from homeassistant.helpers import entity_registry as er
@@ -64,12 +73,53 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key in added_devices
             if registry.async_get_entity_id("button", DOMAIN, key + "-device-connect")
         )
+        added_assist.intersection_update(
+            key
+            for key in added_assist
+            if registry.async_get_entity_id("button", DOMAIN, key + "-assist-start")
+        )
 
     sessions.device_callbacks.append(discover_devices)
     sessions.device_reset_callbacks.append(reset_devices)
     entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_devices))
     entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset_devices))
     discover_devices()
+
+
+class StartAssist(ButtonEntity):
+    """Start one explicitly requested Assist conversation."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "assist_start"
+
+    def __init__(self, sessions, key):
+        from .binary_sensor import DeviceConnection
+
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-assist-start"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def available(self):
+        entity = self.sessions.assist_entities.get(self.key)
+        return bool(
+            entity
+            and entity.available
+            and not (entity.run_task and not entity.run_task.done())
+        )
+
+    async def async_press(self):
+        entity = self.sessions.assist_entities.get(self.key)
+        if not entity:
+            raise BridgeError("Assist is not ready. Try again shortly.")
+        await entity.start()
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
 
 
 class CheckUpdate(CoordinatorEntity, ButtonEntity):

@@ -73,6 +73,9 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.avrcp = AvrcpManager(entry.runtime_data)
     entry.runtime_data.hid = HidInputManager(entry.runtime_data)
     entry.runtime_data.audio_input = AudioInputManager(entry.runtime_data)
+    entry.runtime_data.assist_entities = {}
+    entry.runtime_data.assist_loaded = False
+    entry.runtime_data.assist_setup_lock = asyncio.Lock()
     entry.runtime_data.device_streams = {
         bid: DeviceStream(
             bridge,
@@ -89,6 +92,8 @@ async def async_setup_entry(hass, entry):
     reconcile(entry.runtime_data)
     entry.async_on_unload(entry.add_update_listener(updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if entry.runtime_data.data.get("audio_assist"):
+        await setup_assist_platform(hass, entry)
     reconcile(entry.runtime_data)  # Something may have been deleted meanwhile.
     entry.runtime_data.refresh_selects()
     schedule_sync(entry.runtime_data)
@@ -179,13 +184,38 @@ async def async_remove_config_entry_device(hass, entry, device):
     return True
 
 
+async def setup_assist_platform(hass, entry):
+    """Load Assist only when explicitly configured; preserve existing playback."""
+    from homeassistant.setup import async_setup_component
+
+    runtime = entry.runtime_data
+    async with runtime.assist_setup_lock:
+        if runtime.assist_loaded:
+            return True
+        if runtime.closed or not await async_setup_component(
+            hass, "assist_satellite", {}
+        ):
+            return False
+        if runtime.closed or entry.runtime_data is not runtime:
+            return False
+        await hass.config_entries.async_forward_entry_setups(
+            entry, ("assist_satellite",)
+        )
+        runtime.assist_loaded = True
+        return True
+
+
 async def async_unload_entry(hass, entry):
     runtime = entry.runtime_data
     runtime.closed = True
     await runtime.audio_input.stop_all()
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        runtime.closed = False
-        return False
+    async with runtime.assist_setup_lock:
+        platforms = (
+            (*PLATFORMS, "assist_satellite") if runtime.assist_loaded else PLATFORMS
+        )
+        if not await hass.config_entries.async_unload_platforms(entry, platforms):
+            runtime.closed = False
+            return False
     await runtime.close()
     return True
 
