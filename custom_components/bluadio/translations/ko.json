@@ -31,6 +31,20 @@
     }
   },
   "issues": {
+    "volume_consent": {
+      "title": "물리 음량 동기화 확인 · {device}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "물리 음량 동기화 확인 · {device}",
+            "description": "장치 자체의 음량이 바뀌어 갑자기 큰 소리가 날 수 있습니다. 먼저 음량을 낮추세요. 제출하면 현재 재생에 동기화를 켜고 이 장치의 동의를 기억합니다."
+          }
+        },
+        "abort": {
+          "volume_changed": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
+        }
+      }
+    },
     "download_failed": {
       "title": "{proxy} 서비스 업데이트 실패",
       "description": "이전 다운로드가 실패했습니다({code}). 프록시 인터넷 연결을 확인하고 재생을 정지하세요. 업데이트 확인을 누른 뒤 표시된 버전을 확인하고 설치하세요."
@@ -41,6 +55,12 @@
     }
   },
   "exceptions": {
+    "volume_consent": {
+      "message": "설정 → 시스템 → 수리에서 물리 음량 동기화를 확인하세요."
+    },
+    "volume_changed": {
+      "message": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
+    },
     "update_blocked": {
       "message": "media_player.media_stop 액션으로 정지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
     },
@@ -223,13 +243,15 @@
           "data": {
             "battery": "배터리 관측",
             "reconnect": "자동 재연결",
-            "avrcp_mode": "미디어 버튼 동작"
+            "avrcp_mode": "미디어 버튼 동작",
+            "navigation": "동작"
           },
           "data_description": {
             "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
             "reconnect": "연결이 끊기면 다시 연결합니다. 직접 연결을 끊었다면 연결 버튼으로 재개하세요.",
             "battery": "장치가 배터리 잔량을 알려 주면 센서에 표시합니다."
-          }
+          },
+          "submit": "계속"
         },
         "offline_settings": {
           "title": "오프라인 기능 해제",
@@ -237,8 +259,10 @@
           "data": {
             "battery": "배터리 관측 해제",
             "reconnect": "자동 재연결 해제",
-            "avrcp": "미디어 버튼 해제"
-          }
+            "avrcp": "미디어 버튼 해제",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "assist_settings": {
           "title": "Assist 설정",
@@ -247,14 +271,18 @@
             "output": "고정된 응답 출력",
             "pipeline": "Assist 파이프라인",
             "ptt": "누르는 동안 말하기 입력",
-            "same_headset": "헤드셋 프로필 전환 허용 (먼저 재생 중지)"
-          }
+            "same_headset": "헤드셋 프로필 전환 허용 (먼저 재생 중지)",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "choose_button": {
           "title": "학습한 버튼 선택",
           "data": {
-            "button": "버튼"
-          }
+            "button": "버튼",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "edit_button": {
           "title": "학습한 버튼 편집",
@@ -262,34 +290,45 @@
           "data": {
             "name": "버튼 이름",
             "actions": "허용할 동작",
-            "delete": "삭제"
-          }
+            "delete": "삭제",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "delete_button": {
           "title": "학습한 버튼 삭제",
           "description": "{device}와 학습 트리거 권한을 삭제할까요? 프록시 연결이 필요합니다.",
           "data": {
-            "confirm": "삭제 확인"
-          }
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "learn_start": {
           "title": "버튼 학습",
-          "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다."
+          "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
+          "data": {
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "learn_confirm": {
           "title": "학습한 버튼 승인",
           "description": "{device}에서 {control}을 감지했습니다. 이름과 허용할 동작을 선택하세요. 제출하기 전에는 저장하지 않습니다.",
           "data": {
             "name": "버튼 이름",
-            "actions": "허용할 동작"
-          }
+            "actions": "허용할 동작",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "hid_controls": {
           "title": "HID 입력 승인",
-          "description": "{device}에서 필요한 입력만 선택하세요. 역할 및 권한에서 입력 허용 상태를 확인하세요. 허용한 모든 키 코드가 승인된 입력 속성에 표시되며 HA 복구 파일과 자동화 추적에 남을 수 있습니다.",
+          "description": "{device}에서 필요한 입력만 선택하세요. 역할 및 권한에서 입력 허용 상태를 확인하세요. 허용한 키와 버튼을 누르면 HA 로그북에 기록됩니다. 비밀번호 입력에 쓰는 키보드는 사용하지 마세요.",
           "data": {
-            "controls": "허용할 입력"
-          }
+            "controls": "허용할 입력",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "discover": {
           "title": "오디오 장치 추가",
@@ -320,12 +359,14 @@
             "name": "이름",
             "proxy": "재생할 프록시",
             "preferred": "자동일 때 선호하는 프록시",
-            "remove_route": "이 프록시로의 연결 제거"
+            "remove_route": "이 프록시로의 연결 제거",
+            "navigation": "동작"
           },
           "data_description": {
             "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
             "remove_route": "다른 프록시로의 연결은 유지합니다."
-          }
+          },
+          "submit": "계속"
         },
         "pin": {
           "title": "페어링 코드",
@@ -350,25 +391,29 @@
             "button_cleanup": "버튼 삭제 마무리",
             "output": "오디오 출력",
             "assist_settings": "Assist 설정",
-            "remove_device": "장치 삭제"
+            "remove_device": "장치 삭제",
+            "reconfigure": "장치 목록으로 돌아가기"
           }
         },
         "roles": {
           "title": "역할 및 권한",
-          "description": "신뢰하는 장치만 허용하세요. HID 입력에는 민감한 키 입력이 포함될 수 있습니다. 사용할 키만 승인하세요. 허용한 모든 키 코드가 승인된 입력 속성에 표시되며 HA 복구 파일과 자동화 추적에 남을 수 있습니다.",
+          "description": "신뢰하는 장치만 허용하세요. HID 입력에는 민감한 키 입력이 포함될 수 있습니다. 사용할 키만 승인하세요. 허용한 키와 버튼을 누르면 HA 로그북에 기록됩니다. 비밀번호 입력에 쓰는 키보드는 사용하지 마세요.",
           "data": {
             "hid_input": "승인한 버튼과 키 입력 허용",
             "avrcp": "미디어 버튼 이벤트 허용",
-            "audio_input": "마이크 수음 허용"
-          }
+            "audio_input": "마이크 수음 허용",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "remove_device": {
           "title": "장치 삭제",
           "description": "**{device}** 등록과 Bluadio 설정을 삭제할까요? 프록시가 다시 연결되면 삭제가 완료될 수 있습니다. 페어링까지 제거하면 다음 사용 시 다시 페어링해야 합니다. 등록 당시 프록시가 만든 것으로 기록된 페어링만 제거 대상입니다. 이후 외부에서 다시 페어링했다면 선택하지 마세요. 공유 중인 페어링은 유지됩니다.",
           "data": {
-            "unpair": "Bluetooth 페어링도 제거"
+            "unpair": "Bluetooth 페어링도 제거",
+            "navigation": "동작"
           },
-          "submit": "장치 삭제"
+          "submit": "계속"
         }
       },
       "progress": {
@@ -470,13 +515,15 @@
           "data": {
             "battery": "배터리 관측",
             "reconnect": "자동 재연결",
-            "avrcp_mode": "미디어 버튼 동작"
+            "avrcp_mode": "미디어 버튼 동작",
+            "navigation": "동작"
           },
           "data_description": {
             "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
             "reconnect": "연결이 끊기면 다시 연결합니다. 직접 연결을 끊었다면 연결 버튼으로 재개하세요.",
             "battery": "장치가 배터리 잔량을 알려 주면 센서에 표시합니다."
-          }
+          },
+          "submit": "계속"
         },
         "offline_settings": {
           "title": "오프라인 기능 해제",
@@ -484,14 +531,18 @@
           "data": {
             "battery": "배터리 관측 해제",
             "reconnect": "자동 재연결 해제",
-            "avrcp": "미디어 버튼 해제"
-          }
+            "avrcp": "미디어 버튼 해제",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "choose_button": {
           "title": "학습한 버튼 선택",
           "data": {
-            "button": "버튼"
-          }
+            "button": "버튼",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "edit_button": {
           "title": "학습한 버튼 편집",
@@ -499,42 +550,52 @@
           "data": {
             "name": "버튼 이름",
             "actions": "허용할 동작",
-            "delete": "삭제"
-          }
+            "delete": "삭제",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "delete_button": {
           "title": "학습한 버튼 삭제",
           "description": "{device}와 학습 트리거 권한을 삭제할까요? 프록시 연결이 필요합니다.",
           "data": {
-            "confirm": "삭제 확인"
-          }
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "learn_start": {
           "title": "버튼 학습",
-          "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다."
+          "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
+          "data": {
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "learn_confirm": {
           "title": "학습한 버튼 승인",
           "description": "{device}에서 {control}을 감지했습니다. 이름과 허용할 동작을 선택하세요. 제출하기 전에는 저장하지 않습니다.",
           "data": {
             "name": "버튼 이름",
-            "actions": "허용할 동작"
-          }
+            "actions": "허용할 동작",
+            "navigation": "동작"
+          },
+          "submit": "계속"
         },
         "hid_controls": {
           "title": "입력 제외 및 추가",
-          "description": "{device}에서 받을 입력을 설정하세요. 최대 64개까지 허용할 수 있습니다. 허용한 모든 키 코드가 승인된 입력 속성에 표시되며 HA 복구 파일과 자동화 추적에 남을 수 있습니다.",
+          "description": "{device}에서 받을 입력을 설정하세요. 최대 64개까지 선택하세요. 저장하면 선택한 입력을 받습니다. 모두 제외하면 입력을 중지합니다. 허용한 키와 버튼을 누르면 HA 로그북에 기록됩니다. 비밀번호 입력에 쓰는 키보드는 사용하지 마세요.",
           "data": {
             "excluded": "제외할 입력",
             "additional": "추가로 허용할 입력",
-            "pointer_interval_ms": "이동량 전송 간격"
+            "pointer_interval_ms": "이동량 전송 간격",
+            "navigation": "동작"
           },
           "data_description": {
             "excluded": "이 목록에서 선택한 입력만 차단합니다. 비워 두면 목록 전체를 허용합니다.",
             "additional": "지원하는 마우스와 트랙볼은 여기서 이동량을 추가할 수 있습니다. 화면 좌표는 전송하지 않습니다.",
             "pointer_interval_ms": "위에서 마우스·트랙볼 이동량을 추가하면 움직이는 동안만 상대 이동량을 합산해 보냅니다. 기본 250ms, 범위 100~5000ms입니다."
           },
-          "submit": "저장"
+          "submit": "계속"
         },
         "discover": {
           "title": "입력 장치 추가",
@@ -583,21 +644,21 @@
             "learn_start": "버튼 학습",
             "choose_button": "학습한 버튼 편집",
             "button_cleanup": "버튼 삭제 마무리",
-            "remove_device": "장치 삭제"
+            "remove_device": "장치 삭제",
+            "reconfigure": "장치 목록으로 돌아가기"
           }
         },
         "roles": {
           "title": "입력 설정",
-          "description": "신뢰하는 장치만 허용하세요. 키보드 입력에는 비밀번호가 포함될 수 있습니다. 허용한 모든 키 코드가 승인된 입력 속성에 표시되며 HA 복구 파일과 자동화 추적에 남을 수 있습니다.",
+          "description": "저장하면 제외하지 않은 입력을 받습니다. 허용한 키와 버튼을 누르면 HA 로그북에 기록됩니다. 비밀번호 입력에 쓰는 키보드는 사용하지 마세요.",
           "data": {
-            "hid_input": "버튼과 키 입력 허용",
             "avrcp": "미디어 버튼 이벤트 허용",
             "excluded": "제외할 입력 (선택 사항)",
-            "profile": "장치 종류"
+            "profile": "장치 종류",
+            "navigation": "동작"
           },
-          "submit": "저장",
+          "submit": "계속",
           "data_description": {
-            "hid_input": "끄면 장치 등록은 유지하고 버튼과 키 전달을 중지합니다.",
             "excluded": "비워 두면 장치 종류에 맞는 기본 입력을 모두 허용합니다. 마우스 이동량은 별도로 추가해야 합니다.",
             "avrcp": "재생, 정지 등의 버튼 동작을 자동화 이벤트로 보냅니다.",
             "profile": "종류를 자동으로 확인하지 못했습니다. 선택한 종류에 해당하는 입력만 기본 허용합니다."
@@ -607,9 +668,10 @@
           "title": "장치 삭제",
           "description": "**{device}** 등록과 Bluadio 설정을 삭제할까요? 프록시가 다시 연결되면 삭제가 완료될 수 있습니다. 페어링까지 제거하면 다음 사용 시 다시 페어링해야 합니다. 등록 당시 프록시가 만든 것으로 기록된 페어링만 제거 대상입니다. 이후 외부에서 다시 페어링했다면 선택하지 마세요. 공유 중인 페어링은 유지됩니다.",
           "data": {
-            "unpair": "Bluetooth 페어링도 제거"
+            "unpair": "Bluetooth 페어링도 제거",
+            "navigation": "동작"
           },
-          "submit": "장치 삭제"
+          "submit": "계속"
         }
       },
       "progress": {
@@ -637,7 +699,7 @@
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
         "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
-        "learn_failed": "버튼 학습을 완료하지 못했습니다. 장치 연결과 HID 입력 스위치를 확인하고 다시 시도하세요.",
+        "learn_failed": "버튼 학습을 완료하지 못했습니다. 연결 상태와 입력 제외 및 추가 설정을 확인하세요.",
         "no_buttons": "학습한 버튼이 없습니다.",
         "learn_media_conflict": "이 미디어 키는 AVRCP가 사용합니다. 다른 버튼을 선택하거나 장치의 미디어 버튼 설정을 변경한 뒤 학습하세요.",
         "button_cleanup_pending": "버튼은 로컬에서 차단되었지만 프록시 정리가 대기 중입니다. 프록시를 복구하고 버튼 삭제 마무리를 선택해 확인하세요.",
@@ -653,7 +715,7 @@
         "unpair_unknown": "등록을 삭제했습니다. 다시 페어링하기 전에 프록시 Bluetooth 설정을 확인하세요."
       },
       "error": {
-        "select_controls": "입력을 하나 이상 남겨 두거나 입력 허용을 꺼 주세요.",
+        "select_controls": "등록하려면 입력을 하나 이상 남겨 두세요.",
         "nothing_found": "일치하는 장치를 찾지 못했습니다. 페어링 모드를 확인한 후 다시 검색하세요.",
         "offline": "응답하지 않는 프록시가 있습니다. 전원과 네트워크를 확인하고 다시 시도하세요.",
         "scan_busy": "프록시가 지금은 검색할 수 없습니다. 이 프록시의 재생을 정지하고 다시 시도하세요.",
@@ -674,7 +736,7 @@
         "failed_code": "페어링하지 못했습니다. 오류 코드: `{code}`. 다시 검색해 시도하세요. 계속 실패하면 이 코드를 함께 알려 주세요.",
         "busy_proxy": "프록시가 다른 스피커에서 재생 중이거나 다른 작업을 마치는 중입니다. media_player.media_stop 액션으로 재생을 멈춘 뒤 다시 시도하세요.",
         "choose": "먼저 장치를 선택하세요.",
-        "too_many_controls": "최대 64개까지 허용할 수 있습니다. 제외할 입력을 더 선택하세요.",
+        "too_many_controls": "최대 64개까지 선택하세요. 저장하면 선택한 입력을 받습니다. 모두 제외하면 입력을 중지합니다. 제외할 입력을 더 선택하세요.",
         "invalid_interval": "100~5000 사이의 정수를 입력하세요."
       }
     }
@@ -839,9 +901,6 @@
       "hid_input": {
         "name": "HID 입력 허용"
       },
-      "physical_volume_verified": {
-        "name": "이 장치의 물리 음량을 직접 확인했습니다"
-      },
       "physical_volume_sync": {
         "name": "물리 음량 동기화"
       },
@@ -871,7 +930,7 @@
         "name": "미디어 버튼"
       },
       "hid_events": {
-        "name": "승인된 입력"
+        "name": "입력 이벤트"
       }
     }
   },
@@ -1119,6 +1178,15 @@
         "keyboard": "키보드 또는 리모컨",
         "mouse": "마우스 또는 트랙볼",
         "gamepad": "게임패드"
+      }
+    },
+    "navigation": {
+      "options": {
+        "save": "저장",
+        "back": "저장하지 않고 이전 단계로",
+        "learn": "학습 시작",
+        "delete": "삭제",
+        "next": "다음 단계로"
       }
     }
   }

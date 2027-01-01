@@ -2,6 +2,7 @@
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -41,6 +42,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
     added_devices = set()
     added_assist = set()
     added_recovery = set()
+    registry = er.async_get(hass)
+    for key in sessions.data.get("bluetooth_devices", {}):
+        entity_id = registry.async_get_entity_id(
+            "button", DOMAIN, key + "-device-restore-output"
+        )
+        if entity_id and registry.async_get(entity_id).hidden_by is None:
+            registry.async_update_entity(
+                entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+            )
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -65,11 +75,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 and stream.supported()
                 and "output_recovery" in stream.bridge.data.get("capabilities", [])
             ):
-                added_recovery.add(key)
-                async_add_entities(
-                    [DeviceAction(sessions, key, "restore-output")],
-                    config_subentry_id=device_subentry(sessions, record),
-                )
+                device = stream.devices.get(record["device_id"], {})
+                if (
+                    device.get("profile_transition") == "restore_failed"
+                    or sessions.data.get("device_actions", {})
+                    .get(key, {})
+                    .get("action")
+                    == "restore-output"
+                    or registry.async_get_entity_id(
+                        "button", DOMAIN, key + "-device-restore-output"
+                    )
+                ):
+                    recovery = DeviceAction(sessions, key, "restore-output")
+                    added_recovery.add(key)
+                    async_add_entities(
+                        [recovery],
+                        config_subentry_id=device_subentry(sessions, record),
+                    )
             if key in sessions.data.get("audio_assist", {}) and key not in added_assist:
                 added_assist.add(key)
                 async_add_entities(
@@ -80,8 +102,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
 
     def reset_devices():
-        from homeassistant.helpers import entity_registry as er
-
         registry = er.async_get(hass)
         added_devices.intersection_update(
             key
@@ -180,6 +200,8 @@ class DeviceAction(ButtonEntity):
         self.key = key
         self.action = action
         self._attr_unique_id = key + "-device-" + action
+        if action == "restore-output":
+            self._attr_entity_registry_visible_default = self.available
         self._attr_translation_key = "bluetooth_device_" + action.replace("-", "_")
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
@@ -228,8 +250,27 @@ class DeviceAction(ButtonEntity):
         finally:
             self.sessions.device_changed()
 
+    def update_visibility(self, hass):
+        """Preserve registry customizations while the recovery action is idle."""
+        registry = er.async_get(hass)
+        entity_id = registry.async_get_entity_id("button", DOMAIN, self.unique_id)
+        if entity_id and (entry := registry.async_get(entity_id)):
+            hidden = None if self.available else er.RegistryEntryHider.INTEGRATION
+            if (
+                entry.hidden_by is not er.RegistryEntryHider.USER
+                and entry.hidden_by != hidden
+            ):
+                registry.async_update_entity(entity_id, hidden_by=hidden)
+
+    def refresh(self):
+        if self.action == "restore-output":
+            self.update_visibility(self.hass)
+        self.async_write_ha_state()
+
     async def async_added_to_hass(self):
-        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        if self.action == "restore-output":
+            self.update_visibility(self.hass)
+        self.sessions.device_callbacks.append(self.refresh)
         self.async_on_remove(
-            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+            lambda: self.sessions.device_callbacks.remove(self.refresh)
         )

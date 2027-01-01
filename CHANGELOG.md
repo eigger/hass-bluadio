@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 장치 메뉴와 설정 폼에 이전 단계 이동을 추가했습니다. 전용 입력 장치는 별도 HID 스위치 없이 등록 설정을 저장하면 입력을 받습니다. 오디오 장치의 선택적 HID 권한은 유지합니다.
+- **업데이트 전 확인** — 허용한 키와 버튼 누름이 HA 로그북에 기록됩니다. 민감한 키보드는 등록 해제하세요. **입력 이벤트** 기본 ID가 `_input_event`로 바뀌므로 자동화 참조를 확인하세요.
+- 물리 음량 동기화의 첫 확인은 수리 화면에서 진행합니다. 출력 복구 버튼은 복구가 필요할 때 표시합니다.
+
 ## 0.15.0 · 2027-01-01
 
 - **Approved input** now identifies each allowed key or button in `control` alongside `event_type`. Left and right clicks report `btn_left` and `btn_right`. Wheel, axis and optional relative motion events include `value`. Existing exclusions are preserved.

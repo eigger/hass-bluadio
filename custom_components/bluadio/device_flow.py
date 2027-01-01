@@ -1,7 +1,7 @@
 """Explicit scan and approval for registering a Bluetooth device."""
 
 import asyncio
-from functools import partial
+from functools import partial, wraps
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -35,6 +35,51 @@ def control_selector(options):
             translation_key="hid_control",
         )
     )
+
+
+def navigable(previous="manage", action="save"):
+    """Handle navigation before any settings or device commands are submitted."""
+
+    def decorate(step):
+        step_id = step.__name__.removeprefix("async_step_")
+
+        @wraps(step)
+        async def show(self, user_input=None):
+            if self.context.get("source") != "reconfigure":
+                return await step(self, user_input)
+            if user_input is not None:
+                values = dict(user_input)
+                if values.pop("navigation", "back") == "back":
+                    target = previous
+                    if step_id == "output" and not self.settings_key:
+                        target = "reconfigure"
+                    if step_id == "hid_controls" and self.role_choices is not None:
+                        self.role_choices = None
+                        target = "roles"
+                    return await getattr(self, "async_step_" + target)()
+                user_input = values
+            result = await step(self, user_input)
+            if result.get("step_id") != step_id:
+                return result
+            schema = result.get("data_schema") or vol.Schema({})
+            result["data_schema"] = schema.extend(
+                {
+                    vol.Optional(
+                        "navigation", default="back" if action == "delete" else action
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[action, "back"],
+                            mode=SelectSelectorMode.LIST,
+                            translation_key="navigation",
+                        )
+                    )
+                }
+            )
+            return result
+
+        return show
+
+    return decorate
 
 
 REGISTRATION_POLL_SECONDS = 2
@@ -165,6 +210,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_progress_done(next_step_id="finish_pair")
 
+    @navigable()
     async def async_step_output(self, user_input=None):
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
@@ -493,7 +539,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 self.settings_key = pending["bridge_id"] + "/" + device["device_id"]
                 self.registered = device
                 self.settings_revision = device.get("config_revision")
-                if self.role_fields(device):
+                if self.role_fields(device) or self.initial_input(device):
                     return await self.async_step_roles()
             return self.async_abort(reason="added")
         if result.get("status") in ("failed", "cancelled"):
@@ -565,6 +611,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         except config_entries.UnknownSubEntry:
             return self.async_abort(reason="gone")
         self.rt = self.runtime
+        self.settings_key = None
+        self.sid = None
         choices = {}
         linked = set()
         for key, rec in self.runtime.data.get("bluetooth_devices", {}).items():
@@ -608,7 +656,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             self.sid = key
             return await self.async_step_output()
         self.settings_key = key
-        self.hid_label = choices[key]
+        self.device_label = self.hid_label = choices[key]
         return await self.async_step_manage()
 
     async def async_step_manage(self, user_input=None):
@@ -617,6 +665,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             "bluetooth_devices", {}
         ):
             return self.async_abort(reason="gone")
+        self.hid_label = self.device_label
         rec = self.runtime.data["bluetooth_devices"][key]
         options = []
         if device_uses_speaker(self.runtime, rec):
@@ -639,12 +688,14 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         options.append("connection")
         if not device_uses_speaker(self.runtime, rec):
             options.append("remove_device")
+        options.append("reconfigure")
         return self.async_show_menu(
             step_id="manage",
             menu_options=options,
             description_placeholders={"device": self.hid_label},
         )
 
+    @navigable(action="delete")
     async def async_step_remove_device(self, user_input=None):
         """Offer a separate confirmation for standalone Bluetooth registrations."""
         from . import remove_device_registration
@@ -690,6 +741,15 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             bridge.data.get("capabilities", [])
         )
 
+    def initial_input(self, device):
+        return (
+            self.family == INPUT
+            and self.registered is not None
+            and "hid_input" in self.capabilities(device)
+            and self.settings_key not in self.runtime.data.get("hid_enabled", {})
+            and self.settings_key not in self.runtime.data.get("hid_controls", {})
+        )
+
     def role_fields(self, device):
         fields = {}
         caps = self.capabilities(device)
@@ -697,7 +757,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             ("audio_input", "audio_input_enabled"),
             ("hid_input", "hid_enabled"),
         ):
-            if role in caps and (role != "audio_input" or self.family == AUDIO):
+            if role in caps and self.family == AUDIO:
                 fields[
                     vol.Required(
                         role,
@@ -718,6 +778,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             ] = bool
         return fields
 
+    @navigable()
     async def async_step_roles(self, user_input=None):
         if not self.current or self.settings_key not in self.runtime.data.get(
             "bluetooth_devices", {}
@@ -728,12 +789,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unavailable")
         fields = self.role_fields(device)
         defaults = {str(field): field.default() for field in fields}
-        saved = self.runtime.data.get("hid_controls", {})
-        first = (
-            self.family == INPUT
-            and "hid_input" in fields
-            and self.settings_key not in saved
-        )
+        first = self.initial_input(device)
         if first:
             controls = default_controls(device)
             if input_profile(device) is None:
@@ -748,12 +804,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             else:
                 choices = controls
             fields[vol.Optional("excluded", default=list)] = control_selector(choices)
-            if (
-                self.registered is not None
-                and self.settings_key not in self.runtime.data.get("hid_enabled", {})
-            ):
-                del fields["hid_input"]
-                fields = {vol.Required("hid_input", default=True): bool, **fields}
         if user_input is None:
             self.role_defaults = defaults
             self.role_controls = controls if first else None
@@ -765,7 +815,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         ):
             return self.async_abort(reason="settings_unavailable")
         changed = {k: user_input[k] for k in defaults if user_input[k] != defaults[k]}
-        if first and changed.get("hid_input"):
+        if first:
+            changed["hid_input"] = True
             controls = default_controls(device, user_input.get("profile"))
             approved = [item for item in controls if item not in user_input["excluded"]]
             if not approved:
@@ -847,6 +898,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.settings_revision = device.get("config_revision")
         return await self.async_step_settings()
 
+    @navigable()
     async def async_step_settings(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -909,6 +961,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
 
+    @navigable()
     async def async_step_offline_settings(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -934,6 +987,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unknown")
         return self.async_abort(reason="disable_queued")
 
+    @navigable()
     async def async_step_assist_settings(self, user_input=None):
         from . import setup_assist_platform
 
@@ -990,8 +1044,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 description_placeholders={"device": self.hid_label},
                 data_schema=vol.Schema(
                     {
-                        vol.Required("output"): vol.In(outputs),
-                        vol.Required("pipeline"): vol.In(pipelines),
+                        vol.Optional("output"): vol.In(outputs),
+                        vol.Optional("pipeline"): vol.In(pipelines),
                         vol.Optional("ptt", default=""): vol.In(ptt_options),
                         vol.Optional("same_headset", default=False): bool,
                     }
@@ -1055,6 +1109,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.runtime.device_changed()
         return self.async_abort(reason="settings_saved")
 
+    @navigable(action="learn")
     async def async_step_learn_start(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1063,6 +1118,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 step_id="learn_start",
                 description_placeholders={"device": self.hid_label},
             )
+        self.learned_control = self.learned_epoch = None
         tasks = getattr(self.runtime, "hid_learning_tasks", None)
         if tasks is None:
             tasks = self.runtime.hid_learning_tasks = {}
@@ -1115,6 +1171,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_progress_done(next_step_id="learn_confirm")
 
+    @navigable("learn_start")
     async def async_step_learn_confirm(self, user_input=None):
         if not self.current or self.learn_task.cancelled():
             return self.async_abort(reason="not_loaded")
@@ -1138,8 +1195,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 },
                 data_schema=vol.Schema(
                     {
-                        vol.Required("name"): vol.All(str, vol.Length(min=1, max=80)),
-                        vol.Required("actions"): SelectSelector(
+                        vol.Optional("name"): vol.All(str, vol.Length(min=1, max=80)),
+                        vol.Optional("actions"): SelectSelector(
                             SelectSelectorConfig(
                                 options=["short_press", "long_press", "double_press"],
                                 translation_key="hid_action",
@@ -1246,6 +1303,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.learned_control = None
         self.learned_epoch = None
 
+    @navigable(action="next")
     async def async_step_choose_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1269,7 +1327,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 step_id="choose_button",
                 data_schema=vol.Schema(
                     {
-                        vol.Required("button"): vol.In(
+                        vol.Required("button", default=next(iter(options))): vol.In(
                             {bid: label for bid, (_, label) in options.items()}
                         )
                     }
@@ -1282,6 +1340,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.hid_label = options[self.button_id][1]
         return await self.async_step_edit_button()
 
+    @navigable("choose_button")
     async def async_step_edit_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1348,6 +1407,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 raise
         return self.async_abort(reason="settings_saved")
 
+    @navigable("edit_button", "delete")
     async def async_step_delete_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1355,10 +1415,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_show_form(
                 step_id="delete_button",
                 description_placeholders={"device": self.hid_label},
-                data_schema=vol.Schema({vol.Required("confirm"): bool}),
             )
-        if user_input.get("confirm") is not True:
-            return self.async_abort(reason="cancelled")
         if self.settings_key in self.runtime.data.get("hid_button_cleanup", {}):
             return self.async_abort(reason="button_cleanup_pending")
         buttons = self.runtime.data.get("hid_buttons", {}).get(self.settings_key, [])
@@ -1506,6 +1563,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 await self.runtime.save()
         return self.async_abort(reason="settings_saved")
 
+    @navigable()
     async def async_step_hid_controls(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1601,6 +1659,16 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             features = device.get("enabled_features")
             if not isinstance(features, list):
                 return self.async_abort(reason="hid_unavailable")
+            gestures = None
+            buttons = self.runtime.data.get("hid_buttons", {}).get(
+                self.settings_key, []
+            )
+            if self.family == INPUT and buttons:
+                learned = {button["control"] for button in buttons}
+                existing = device.get("gesture_controls") or []
+                gestures = [
+                    item for item in controls if item in learned or item in existing
+                ]
             try:
                 await self.runtime.device_registrations.configure(
                     self.settings_key,
@@ -1608,6 +1676,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     "battery" in features,
                     device.get("reconnect_policy") == "auto",
                     hid_controls=controls,
+                    hid_enabled=bool(controls) if self.family == INPUT else None,
+                    hid_gesture_controls=gestures,
+                    expected_hid_buttons=buttons if gestures is not None else None,
                     pointer_interval_ms=interval,
                 )
             except BridgeError:

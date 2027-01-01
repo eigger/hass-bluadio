@@ -87,6 +87,7 @@ class Sessions:
         self.seen = set()
         self.device_removal_tasks = set()
         self.device_disable_tasks = set()
+        self.volume_switches = {}
         self.closed = False
         self.retired = False
 

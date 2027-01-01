@@ -566,6 +566,10 @@ class DeviceRegistrations:
             previous_controls = hid_controls.pop(key, None)
             previous_buttons = hid_buttons.pop(key, None)
             previous_cleanup = button_cleanup.pop(key, None)
+            volume = self.sessions.data.get("volume_verified", {})
+            sync = self.sessions.data.get("volume_sync", {})
+            previous_verified = volume.pop(key, None)
+            previous_sync = sync.pop(key, None)
             previous_mic = mic_flags.pop(key, None)
             previous_assist = assist.pop(key, None)
             try:
@@ -585,6 +589,10 @@ class DeviceRegistrations:
                     button_cleanup[key] = previous_cleanup
                 if previous_mic is not None:
                     mic_flags[key] = previous_mic
+                if previous_verified is not None:
+                    volume[key] = previous_verified
+                if previous_sync is not None:
+                    sync[key] = previous_sync
                 if previous_assist is not None:
                     assist[key] = previous_assist
                 raise

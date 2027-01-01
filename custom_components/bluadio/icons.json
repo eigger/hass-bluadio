@@ -116,7 +116,6 @@
       "hid_input": {
         "default": "mdi:keyboard"
       },
-      "physical_volume_verified": {"default": "mdi:check-decagram"},
       "physical_volume_sync": {"default": "mdi:volume-high"},
       "microphone": {
         "default": "mdi:microphone-settings"
