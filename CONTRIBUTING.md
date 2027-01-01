@@ -52,3 +52,5 @@ BLUADIO_TEST_SERVICE="$(cd ../bluadio && pwd)" python -m pytest -q tests/compone
 ```
 
 Set the same variable for the complete suite to include the six integration tests. Verify the loaded service comes from the requested source tree before comparing results.
+
+For documentation changes the shared HA workflow retains the README contract. Cross tests use the service repository's pinned test_scope action. A successful PR can cover a merge only when the job, PR base, resulting tree and counterpart commit match. For a manual full run, use **Bluadio cross tests → Run workflow**. Release builds are independent.

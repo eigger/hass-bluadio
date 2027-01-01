@@ -364,3 +364,137 @@ async def test_new_version_is_current_before_the_first_check(hass, offer, contra
     report["latest_version"] = "0.3.0"
     await b.async_refresh()
     assert hass.states.get(entity.entity_id).state == "on"
+
+
+@pytest.mark.parametrize("mode", ["confirmed", "changed", "lost", "busy", "replaced"])
+async def test_download_failure_allows_only_a_fresh_explicit_install(
+    hass, offer, monkeypatch, mode, contract
+):
+    bridge = offer.coordinator
+    state = contract["http"]["GET /v1/state"]["response"]
+    state["service_version"] = "0.11.0"
+    offer.report["installed_version"] = "0.11.0"
+    original = bridge.client.request
+    offer.report.update(
+        status="failed",
+        request_id="old",
+        error_code="download_failed",
+        checked_at="2027-01-01T07:07:03+00:00",
+        latest_version="0.14.0",
+    )
+    calls = []
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "GET":
+            return await original(method, path)
+        calls.append(path)
+        if path == "update/check":
+            if mode == "changed":
+                offer.report["latest_version"] = "0.15.0"
+            if mode == "lost":
+                raise BridgeError("offline")
+            if mode == "busy":
+                state["leases"] = [{}]
+            if mode == "replaced":
+                offer.report["request_id"] = "other"
+            return {}
+        assert path == "update" and body["version"] == "0.14.0"
+        assert body["request_id"] != "old"
+        offer.report.update(
+            status="pending", request_id=body["request_id"], error_code=None
+        )
+        return {"request_id": body["request_id"]}
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    await bridge.async_refresh()
+    await hass.async_block_till_done()
+    (entity,) = hass.states.async_all("update")
+    assert entity.attributes["supported_features"] & UpdateEntityFeature.INSTALL
+    assert entity.attributes["installed_version"] == "0.11.0"
+    assert entity.attributes["latest_version"] == "0.14.0"
+    assert entity.attributes["last_update_error"] == "download_failed"
+    assert "download failed" in entity.attributes["release_summary"]
+    assert not calls
+    if mode == "confirmed":
+        await hass.services.async_call(
+            "update", "install", {"entity_id": entity.entity_id}, blocking=True
+        )
+        assert calls == ["update/check", "update"]
+    else:
+        with pytest.raises(BridgeError):
+            await offer.async_install(None, False)
+        assert calls == ["update/check"]
+        assert not offer.sessions.updates
+
+
+@pytest.mark.parametrize(
+    "code", ["restore_failed", "signature_invalid", "secret", None]
+)
+async def test_other_failures_never_offer_an_immediate_retry(offer, code, monkeypatch):
+    offer.report.update(
+        status="failed", request_id="old", error_code=code, checked_at="now"
+    )
+    post = AsyncMock()
+    monkeypatch.setattr(offer.coordinator.client, "request", post)
+    assert not offer.supported_features & UpdateEntityFeature.INSTALL
+    assert "secret" not in str(offer.extra_state_attributes)
+    with pytest.raises(BridgeError):
+        await offer.async_install(None, False)
+    post.assert_not_called()
+
+
+async def test_error_survives_idle_without_duplicate_alerts(hass, offer, monkeypatch):
+    from unittest.mock import Mock
+
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.bluadio import update_issues
+
+    bridge = offer.coordinator
+    key = f"bluadio_update_{bridge.bridge_id}"
+    registry = ir.async_get(hass)
+    notify = Mock()
+    monkeypatch.setattr(update_issues.persistent_notification, "async_create", notify)
+    offer.report.update(request_id="one", status="failed", error_code="download_failed")
+    await bridge.async_refresh()
+    await bridge.async_refresh()
+    issue = registry.async_get_issue("bluadio", key)
+    assert issue.is_persistent and issue.translation_key == "download_failed"
+    offer.report.update(status="idle", latest_version="0.14.0")
+    await bridge.async_refresh()
+    assert registry.async_get_issue("bluadio", key)
+    notify.assert_called_once()
+    offer.report.update(status="failed", request_id="two", error_code="private-detail")
+    await bridge.async_refresh()
+    assert notify.call_count == 2
+    assert "private-detail" not in str(notify.call_args)
+    offer.report.update(status="succeeded", request_id="three", error_code=None)
+    await bridge.async_refresh()
+    assert registry.async_get_issue("bluadio", key) is None
+
+
+async def test_manual_rollback_clears_failure_without_another_warning(
+    hass, offer, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.bluadio import update_issues
+
+    bridge = offer.coordinator
+    key = f"bluadio_update_{bridge.bridge_id}"
+    notify = Mock()
+    monkeypatch.setattr(update_issues.persistent_notification, "async_create", notify)
+    offer.report.update(
+        request_id="one", status="rolled_back", error_code="health_check_failed"
+    )
+    await bridge.async_refresh()
+    assert ir.async_get(hass).async_get_issue("bluadio", key)
+    offer.report.update(request_id="two", status="rolled_back", error_code=None)
+    await bridge.async_refresh()
+    assert ir.async_get(hass).async_get_issue("bluadio", key) is None
+    offer.report.update(status="idle")
+    await bridge.async_refresh()
+    notify.assert_called_once()
+    assert ir.async_get(hass).async_get_issue("bluadio", key) is None

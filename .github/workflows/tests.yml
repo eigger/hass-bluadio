@@ -18,6 +18,7 @@ jobs:
       python-versions: '["3.14"]'
       requirements: requirements_test.txt
       test-profile: ha
+      docs-pytest-args: tests/components/bluadio/test_ble_coexistence.py::test_r08_readme_descriptions_match_hass_standards
       pytest-args: tests/components/bluadio/ -v
   minimum:
     uses: eigger/hass-repo-standards/.github/workflows/python-tests.yml@v1.4.0
@@ -26,5 +27,6 @@ jobs:
       python-versions: '["3.14"]'
       requirements: requirements_test_min.txt
       test-profile: ha
+      docs-pytest-args: tests/components/bluadio/test_ble_coexistence.py::test_r08_readme_descriptions_match_hass_standards
       pytest-args: tests/components/bluadio/ -v
       expected-ha-version: 2026.8.0

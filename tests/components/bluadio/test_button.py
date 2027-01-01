@@ -83,3 +83,47 @@ async def test_no_button_for_services_that_cannot_check(
     await bridge.async_refresh()
     await hass.async_block_till_done()
     assert len(hass.states.async_all("button")) == 1
+
+
+async def test_check_after_failed_download_restores_manual_install(
+    hass, mock_config_entry, contract, monkeypatch
+):
+    from homeassistant.components.update import UpdateEntityFeature
+
+    state = contract["http"]["GET /v1/state"]["response"]
+    state["service_version"] = "0.11.0"
+    report = contract["http"]["GET /v1/update"]["response"]
+    report.update(
+        installed_version="0.11.0",
+        latest_version="0.13.0",
+        status="failed",
+        error_code="download_failed",
+        request_id="previous",
+        checked_at="2027-01-01T07:00:00Z",
+        check_error="download_failed",
+    )
+    original = Client.request
+    posts = []
+
+    async def answer(self, method, path, *args, **kwargs):
+        if method == "POST":
+            posts.append(path)
+        if path == "update/check":
+            report.update(
+                latest_version="0.14.0",
+                checked_at="2027-01-01T07:07:03Z",
+                check_error=None,
+            )
+        return await original(self, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(Client, "request", answer)
+    await setup(hass, mock_config_entry)
+    (entity,) = hass.states.async_all("update")
+    assert not entity.attributes["supported_features"] & UpdateEntityFeature.INSTALL
+    await press(hass)
+    await hass.async_block_till_done()
+    attrs = hass.states.get(entity.entity_id).attributes
+    assert attrs["latest_version"] == "0.14.0"
+    assert attrs["check_status"] == "ok" and attrs["update_status"] == "failed"
+    assert attrs["supported_features"] & UpdateEntityFeature.INSTALL
+    assert posts == ["update/check"]

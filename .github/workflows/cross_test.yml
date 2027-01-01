@@ -19,16 +19,27 @@ jobs:
         with:
           path: integration
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          fetch-depth: 12
+      - id: peer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: eigger/bluadio
           ref: main
           path: service
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - name: Select tests
+        id: scope
+        uses: eigger/bluadio/.github/actions/test_scope@79e1afed6c0385ebd67a0372c4cb49eb476fc468
+        with:
+          check-id: ${{ job.check_run_id }}
+          test-step: Cross tests with ${{ steps.peer.outputs.commit }}
+          directory: integration
+      - if: steps.scope.outputs.full != 'false'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.14'
-      - name: Verify service and integration together
+      - name: Cross tests with ${{ steps.peer.outputs.commit }}
+        if: steps.scope.outputs.full != 'false'
         run: |
           git -C service rev-parse HEAD
           git -C integration rev-parse HEAD
@@ -37,3 +48,6 @@ jobs:
           export PYTHONPATH="$PWD/integration:$PWD/service/src"
           cd integration
           python -m pytest -q tests/components/bluadio/*_live.py
+      - name: PR ${{ github.event.number }} on ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'true'
+        run: echo "Full checks passed on this pull request base."

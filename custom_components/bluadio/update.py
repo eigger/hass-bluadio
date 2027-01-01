@@ -9,6 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api import BridgeError
 from .const import DOMAIN
 from .registry import PROXY, group
+from .update_issues import ERRORS, observe_result
 
 
 def eligible(bridge):
@@ -29,6 +30,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 continue
             # The service shows terminal status for ten minutes, then reports idle.
             report = b.data.get("update") or {}
+            observe_result(sessions, bid, b, report)
             previous = sessions.updates.get(bid)
             if (
                 previous
@@ -134,9 +136,30 @@ class Service(CoordinatorEntity, UpdateEntity):
     def extra_state_attributes(self):
         return {
             "update_status": self.update_status,
+            "last_update_error": self.last_update_error,
             "last_checked": self.report.get("checked_at"),
             "check_status": self.coordinator.check_status,
         }
+
+    @property
+    def last_update_error(self):
+        """Only expose recognized error codes, never a remote error message."""
+        code = self.report.get("error_code")
+        if self.update_status in ("failed", "rolled_back", "idle") and code in ERRORS:
+            return code
+        return None
+
+    def _install_window(self):
+        """A completed download failure never reached the binary switch."""
+        report = self.report
+        return report.get("status") == "idle" or (
+            report.get("status") == "failed"
+            and report.get("error_code") == "download_failed"
+            and isinstance(report.get("request_id"), str)
+            and bool(report["request_id"])
+            and self.coordinator.check_status == "ok"
+            and report.get("installed_version") == self.installed_version
+        )
 
     @property
     def in_progress(self):
@@ -156,7 +179,32 @@ class Service(CoordinatorEntity, UpdateEntity):
     @property
     def release_summary(self):
         ko = self.coordinator.hass.config.language == "ko"
+        if (
+            self.update_status == "failed"
+            and self.last_update_error == "download_failed"
+        ):
+            if (
+                self._install_window()
+                and self.coordinator.can_update
+                and self.latest_version
+            ):
+                return (
+                    "이전 다운로드가 실패했습니다. 프록시 인터넷 연결을 확인하고 재생을 정지한 뒤 표시된 버전을 설치하세요."
+                    if ko
+                    else "The previous download failed. Check the proxy network, stop playback and install the displayed version."
+                )
+            return (
+                "이전 다운로드가 실패했습니다. 프록시 연결을 확인하고 업데이트 확인을 누르세요."
+                if ko
+                else "The previous download failed. Check the proxy connection and check for updates."
+            )
         if self.update_status == "rolled_back":
+            if "error_code" in self.report and self.report["error_code"] is None:
+                return (
+                    "요청한 이전 버전으로 복구했습니다."
+                    if ko
+                    else "Rolled back to the requested version."
+                )
             return (
                 "이전 버전으로 복구됐습니다. 프록시에서 실패 원인을 확인하세요."
                 if ko
@@ -209,7 +257,7 @@ class Service(CoordinatorEntity, UpdateEntity):
             self.coordinator.can_update
             and not self.coordinator.update_stale
             and self.latest_version
-            and self.report.get("status") == "idle"
+            and self._install_window()
         ):
             features |= UpdateEntityFeature.INSTALL
         return features
@@ -227,7 +275,7 @@ class Service(CoordinatorEntity, UpdateEntity):
             and not b.data.get("maintenance", True)
             and not b.data["leases"]
             and not self.sessions.owners
-            and self.report.get("status") == "idle"
+            and self._install_window()
         )
 
     async def async_install(self, version, backup, **kwargs):
@@ -254,11 +302,26 @@ class Service(CoordinatorEntity, UpdateEntity):
                     await self.sessions.save()
                 await b.async_refresh()
                 raise BridgeError.translated("update_review")
+            # A newer release can replace the cached asset under releases/latest.
+            # A check is read-only. Never install a different version implicitly.
+            prior_id = self.report.get("request_id")
+            if self.report.get("checked_at"):
+                await b.check_release()
+                if (
+                    b.check_status != "ok"
+                    or self.report.get("request_id") != prior_id
+                    or not self.can_install(target)
+                    or self.sessions.updates.get(b.bridge_id)
+                ):
+                    raise BridgeError.translated("update_refresh")
             request_id = str(uuid4())
             self.sessions.updates[b.bridge_id] = request_id
             await self.sessions.save()
             # The offer or playback state may change while storage is busy.
-            if not self.can_install(target):
+            if (
+                not self.can_install(target)
+                or self.report.get("request_id") != prior_id
+            ):
                 del self.sessions.updates[b.bridge_id]
                 await self.sessions.save()
                 raise BridgeError.translated("update_blocked")
