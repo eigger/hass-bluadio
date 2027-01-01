@@ -8,7 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import INPUT, PROXY, device_subentry, group
+from .registry import INPUT, PROXY, device_subentry, group, optional_control
 from .update import eligible
 
 
@@ -43,14 +43,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
     added_assist = set()
     added_recovery = set()
     registry = er.async_get(hass)
-    for key in sessions.data.get("bluetooth_devices", {}):
-        entity_id = registry.async_get_entity_id(
-            "button", DOMAIN, key + "-device-restore-output"
-        )
-        if entity_id and registry.async_get(entity_id).hidden_by is None:
-            registry.async_update_entity(
-                entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
-            )
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -67,26 +59,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     config_subentry_id=target,
                 )
             record = sessions.data["bluetooth_devices"][key]
-            stream = sessions.device_streams.get(record["bridge_id"])
-            if (
-                key not in added_recovery
-                and record.get("group") != INPUT
-                and stream
-                and stream.supported()
-                and "output_recovery" in stream.bridge.data.get("capabilities", [])
-            ):
-                device = stream.devices.get(record["device_id"], {})
-                if (
-                    device.get("profile_transition") == "restore_failed"
-                    or sessions.data.get("device_actions", {})
-                    .get(key, {})
-                    .get("action")
-                    == "restore-output"
-                    or registry.async_get_entity_id(
-                        "button", DOMAIN, key + "-device-restore-output"
-                    )
-                ):
-                    recovery = DeviceAction(sessions, key, "restore-output")
+            if record.get("group") != INPUT:
+                recovery = DeviceAction(sessions, key, "restore-output")
+                needed = optional_control(
+                    registry, "button", recovery.unique_id, recovery.available
+                )
+                if needed is False:
+                    added_recovery.discard(key)
+                elif needed and key not in added_recovery:
+                    recovery.rediscover = discover_devices
                     added_recovery.add(key)
                     async_add_entities(
                         [recovery],
@@ -200,8 +181,6 @@ class DeviceAction(ButtonEntity):
         self.key = key
         self.action = action
         self._attr_unique_id = key + "-device-" + action
-        if action == "restore-output":
-            self._attr_entity_registry_visible_default = self.available
         self._attr_translation_key = "bluetooth_device_" + action.replace("-", "_")
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
@@ -250,27 +229,12 @@ class DeviceAction(ButtonEntity):
         finally:
             self.sessions.device_changed()
 
-    def update_visibility(self, hass):
-        """Preserve registry customizations while the recovery action is idle."""
-        registry = er.async_get(hass)
-        entity_id = registry.async_get_entity_id("button", DOMAIN, self.unique_id)
-        if entity_id and (entry := registry.async_get(entity_id)):
-            hidden = None if self.available else er.RegistryEntryHider.INTEGRATION
-            if (
-                entry.hidden_by is not er.RegistryEntryHider.USER
-                and entry.hidden_by != hidden
-            ):
-                registry.async_update_entity(entity_id, hidden_by=hidden)
-
-    def refresh(self):
-        if self.action == "restore-output":
-            self.update_visibility(self.hass)
-        self.async_write_ha_state()
+    rediscover = None
 
     async def async_added_to_hass(self):
-        if self.action == "restore-output":
-            self.update_visibility(self.hass)
-        self.sessions.device_callbacks.append(self.refresh)
+        if self.rediscover and not self.available:
+            self.hass.loop.call_soon(self.rediscover)
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
         self.async_on_remove(
-            lambda: self.sessions.device_callbacks.remove(self.refresh)
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
         )

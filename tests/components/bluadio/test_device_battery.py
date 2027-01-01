@@ -63,7 +63,7 @@ async def test_battery_lifecycle_and_epoch(hass, old, contract):
     update["sequence"] = 4
     update["data"] = {"connection_epoch": epoch, "available": False, "percentage": None}
     assert await stream.process(update)
-    assert hass.states.get(eid).state == "unavailable"
+    assert hass.states.get(eid).state == "100"
     # An unattributed disconnect invalidation must not clear a later connection's 0%.
     stream.invalidate()
     device["connection_epoch"] = "new"
@@ -76,10 +76,10 @@ async def test_battery_lifecycle_and_epoch(hass, old, contract):
     assert not await stream.process(update)
     assert hass.states.get(eid).state == "0"
     stream.invalidate()
-    assert hass.states.get(eid).state == "unavailable"
+    assert hass.states.get(eid).state == "0"
     device["connected"] = False
     stream.snapshot({"devices": [device]})
-    assert hass.states.get(eid).state == "unavailable"
+    assert hass.states.get(eid).state == "0"
     device["connected"] = True
     stream.snapshot({"devices": [device]})
     assert hass.states.get(eid).state == "0"

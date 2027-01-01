@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.1 · 2027-01-01
+
+- Skip the action picker when editing devices. New input devices accept all standard inputs by default. Select only the ones to exclude.
+- Battery, physical volume, mute and approved input events retain the last reading during disconnects. Check the connection sensor before relying on a reading.
+- Output recovery and physical volume sync appear when usable. Customized entities keep their settings. Tested with simulated devices. Back up Home Assistant before updating. To roll back, reinstall 0.16.0 through HACS and restart Home Assistant.
+
+- 기기 설정에서 동작 선택 단계를 없앴습니다. 새 입력 장치는 기본으로 표준 입력 전체를 허용하며 등록할 때 제외할 키만 선택할 수 있습니다.
+- 연결이 끊겨도 배터리, 물리 음량·음소거와 승인된 입력 이벤트의 마지막 값을 표시합니다. 현재 연결 여부는 연결 센서에서 확인하세요.
+- 원래 출력 복구와 물리 음량 동기화는 사용할 수 있을 때 표시합니다. 사용자 설정은 유지합니다. 모의 장치로 검증했습니다. 업데이트 전 Home Assistant를 백업하세요. 되돌리려면 HACS에서 0.16.0을 다시 설치하고 Home Assistant를 재시작하세요.
+
 ## 0.16.0 · 2027-01-01
 
 - Update the Bluadio service to 0.16.0 for 626 standard keys and buttons without the 64-control limit. Existing approvals stay unchanged. New input devices enable keys on save. Configure mouse movement and gamepad analog axes separately. Both start off.
