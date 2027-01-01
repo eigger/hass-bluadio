@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - name: Select tests
         id: scope
-        uses: eigger/bluadio/.github/actions/test_scope@79e1afed6c0385ebd67a0372c4cb49eb476fc468
+        uses: eigger/bluadio/.github/actions/test_scope@da70c2a9e2cca20b494fe90fe0b135e1d7bf80f8
         with:
           check-id: ${{ job.check_run_id }}
           test-step: Cross tests with ${{ steps.peer.outputs.commit }}
