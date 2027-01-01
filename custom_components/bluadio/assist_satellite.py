@@ -172,11 +172,15 @@ class BluadioSatellite(AssistSatelliteEntity):
             raise HomeAssistantError(
                 "Stop playback before using this headset for Assist."
             )
+        intent = player.playlist.intent
         async with self.sessions.locks[player.key]:
+            await bridge.async_refresh()
             report = player._reported()
             track, track_id = player.playlist.play, player.playlist.receipt
             if (
                 self.sessions.owners.get(player.key) is not owner
+                or not bridge.last_update_success
+                or player.playlist.intent != intent
                 or owner.get("purpose") != "playback"
                 or owner.get("bridge_id") != config["bridge_id"]
                 or owner.get("route_id") != config["route_id"]
@@ -191,6 +195,7 @@ class BluadioSatellite(AssistSatelliteEntity):
                 or not isinstance(report, dict)
                 or report.get("command_seq") != owner.get("command_seq")
                 or report.get("playback") not in ("playing", "paused")
+                or report.get("finite_headset_ready") is not True
                 or not self.valid(config)
             ):
                 raise HomeAssistantError(

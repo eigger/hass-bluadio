@@ -30,7 +30,11 @@ def rig():
     player = SimpleNamespace(
         key="key",
         playlist=playlist,
-        _reported=lambda: {"playback": "playing", "command_seq": 1},
+        _reported=lambda: {
+            "playback": "playing",
+            "command_seq": 1,
+            "finite_headset_ready": True,
+        },
         _resolve=AsyncMock(return_value="https://ha.example/response"),
     )
     client = SimpleNamespace(
@@ -43,7 +47,11 @@ def rig():
         owners={"key": owner},
         uncertain=set(),
         bridges={
-            "bridge": SimpleNamespace(data={"capabilities": ["finite_headset_resume"]})
+            "bridge": SimpleNamespace(
+                data={"capabilities": ["finite_headset_resume"]},
+                last_update_success=True,
+                async_refresh=AsyncMock(),
+            )
         },
         data={"bluetooth_devices": {"device": {"device_id": "did"}}},
         audio_input=SimpleNamespace(valid=Mock(return_value=True)),
@@ -117,7 +125,11 @@ async def test_user_control_or_missing_capability_blocks_transition():
 @pytest.mark.asyncio
 async def test_user_paused_track_is_not_automatically_resumed():
     sat, _session, config, _owner, player, sent = rig()
-    player._reported = lambda: {"playback": "paused", "command_seq": 1}
+    player._reported = lambda: {
+        "playback": "paused",
+        "command_seq": 1,
+        "finite_headset_ready": True,
+    }
     transition = await sat._prepare_active(config, "epoch")
     assert [item[0] for item in sent] == ["finite_suspend"]
     assert sent[0][1]["resume_after"] is False
@@ -242,3 +254,29 @@ def test_retention_requires_capability_and_matching_approved_device():
     audio.valid.return_value = True
     bridge.data["capabilities"] = []
     assert not player._finite_headset_approved("bridge", route)
+
+
+@pytest.mark.asyncio
+async def test_unready_source_or_stop_during_preflight_never_pauses():
+    sat, session, config, _owner, player, sent = rig()
+    player._reported = lambda: {
+        "playback": "playing",
+        "command_seq": 1,
+        "finite_headset_ready": False,
+    }
+    with pytest.raises(HomeAssistantError):
+        await sat._prepare_active(config, "epoch")
+    assert not sent
+    player._reported = lambda: {
+        "playback": "playing",
+        "command_seq": 1,
+        "finite_headset_ready": True,
+    }
+
+    async def stop_during_refresh():
+        player.playlist.intent += 1
+
+    session.bridges["bridge"].async_refresh.side_effect = stop_during_refresh
+    with pytest.raises(HomeAssistantError):
+        await sat._prepare_active(config, "epoch")
+    assert not sent

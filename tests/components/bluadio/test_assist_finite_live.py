@@ -64,7 +64,9 @@ async def test_finite_assist_against_service(
             locks={key: asyncio.Lock()},
             bridges={
                 grant["bridge_id"]: SimpleNamespace(
-                    data={"capabilities": ["finite_headset_resume"]}
+                    data={"capabilities": ["finite_headset_resume"]},
+                    last_update_success=True,
+                    async_refresh=AsyncMock(),
                 )
             },
             data={"bluetooth_devices": {"device": {"device_id": did}}},
