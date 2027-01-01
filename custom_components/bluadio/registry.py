@@ -131,6 +131,35 @@ def device_group(runtime, record):
     return INPUT
 
 
+def optional_control(registry, domain, uid, active):
+    """Keep temporary controls out of the device page when there is no action."""
+    entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+    if not entity_id:
+        # An add may still be queued. Its completion rechecks availability.
+        return True if active else None
+    item = registry.async_get(entity_id)
+    if item.hidden_by is er.RegistryEntryHider.INTEGRATION:
+        item = registry.async_update_entity(entity_id, hidden_by=None)
+    if active:
+        return True
+    if (
+        item.disabled_by
+        or item.hidden_by
+        or item.name
+        or item.icon
+        or any(isinstance(alias, str) for alias in item.aliases)
+        or item.labels
+        or item.area_id
+        or item.categories
+        or item.options
+        or not item.translation_key
+    ):
+        # A customized control keeps its registry identity and availability checks.
+        return True
+    registry.async_remove(entity_id)
+    return False
+
+
 def device_subentry(runtime, record):
     """Group by device family, independently of enabled roles."""
     return ensure_group(runtime, device_group(runtime, record))

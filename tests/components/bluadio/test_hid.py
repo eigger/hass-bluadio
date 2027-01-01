@@ -229,9 +229,22 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         device["input_allowlist"] = controls
         await rt.hid.handle(old.bid, payload)
         epoch = device["connection_epoch"]
+        last_event = hass.states.get(event_id).state
+        device["connected"] = False
+        rt.device_changed()
+        assert hass.states.get(event_id).state == last_event
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        device["connected"] = True
         device["connection_epoch"] = "new"
         rt.device_changed()
+        assert hass.states.get(event_id).state == last_event
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        device["connected"] = False
+        device["input_allowlist"] = []
+        rt.device_changed()
         assert "control" not in hass.states.get(event_id).attributes
+        device["input_allowlist"] = controls
+        device["connected"] = True
         device["connection_epoch"] = epoch
         await rt.hid.handle(old.bid, payload)
         assert hass.states.get(event_id).attributes["control"] == "key_f1"

@@ -15,6 +15,7 @@ from .registry import (
     device_group,
     device_subentry,
     group,
+    optional_control,
     speaker_device,
 )
 
@@ -75,22 +76,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     [HidEnabled(sessions, key)],
                     config_subentry_id=device_subentry(sessions, record),
                 )
-            if (
-                key not in added_volume
-                and device_group(sessions, record) == AUDIO
-                and record.get("speaker_id")
-                and isinstance(device, dict)
-                and "device_volume" in stream.bridge.data.get("capabilities", [])
-                and isinstance(device.get("avrcp_volume"), dict)
-                and device["avrcp_volume"].get("write_enabled") is True
-            ):
-                added_volume.add(key)
-                async_add_entities(
-                    [
-                        PhysicalVolumeSync(sessions, key),
-                    ],
-                    config_subentry_id=device_subentry(sessions, record),
+            if device_group(sessions, record) == AUDIO and record.get("speaker_id"):
+                sync = PhysicalVolumeSync(sessions, key)
+                needed = optional_control(
+                    registry, "switch", sync.unique_id, sync.available
                 )
+                if needed is False:
+                    added_volume.discard(key)
+                elif needed and key not in added_volume:
+                    sync.rediscover = discover_hid
+                    added_volume.add(key)
+                    async_add_entities(
+                        [sync],
+                        config_subentry_id=device_subentry(sessions, record),
+                    )
             if (
                 key not in added_audio
                 and record.get("group") != INPUT
@@ -124,6 +123,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if registry.async_get_entity_id("switch", DOMAIN, key + "-microphone")
         )
 
+    for bridge in sessions.bridges.values():
+        entry.async_on_unload(bridge.async_add_listener(discover_hid))
     sessions.device_callbacks.append(discover_hid)
     sessions.device_reset_callbacks.append(reset_hid)
     entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_hid))
@@ -386,7 +387,8 @@ class PhysicalVolumeSync(SwitchEntity):
         return "volume_consent_" + self.registry_entry.id
 
     def clear_consent(self):
-        ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
+        if self.sessions.volume_switches.get(self.key) is self and self.registry_entry:
+            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
         self.pending_target = None
 
     pending_target = None
@@ -554,16 +556,22 @@ class PhysicalVolumeSync(SwitchEntity):
             return
         await self._change(False)
 
+    rediscover = None
+
     async def async_added_to_hass(self):
+        if self.rediscover and not self.available:
+            self.hass.loop.call_soon(self.rediscover)
         self.sessions.volume_switches[self.key] = self
+
+        issue_id = self.issue_id
 
         def remove_switch():
             self.pending_target = None
-            self.sessions.volume_switches.pop(self.key, None)
+            if self.sessions.volume_switches.get(self.key) is self:
+                self.sessions.volume_switches.pop(self.key)
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
         self.async_on_remove(remove_switch)
-        issue_id = self.issue_id
-        self.async_on_remove(lambda: ir.async_delete_issue(self.hass, DOMAIN, issue_id))
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
         self.sessions.device_callbacks.append(self.async_write_ha_state)

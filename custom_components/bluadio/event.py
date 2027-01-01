@@ -124,18 +124,9 @@ class MediaButtons(EventEntity):
 
     @property
     def available(self):
-        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
-        if not record or self.sessions.data.get("avrcp_modes", {}).get(
-            self.key
-        ) not in ("event", "control"):
-            return False
-        stream = self.sessions.device_streams.get(record["bridge_id"])
-        return bool(
-            stream
-            and stream.available
-            and stream.supported()
-            and record["device_id"] in stream.devices
-        )
+        from .volume import volume_observation_allowed
+
+        return volume_observation_allowed(self.sessions, self.key)
 
     def emit(self, command):
         self._trigger_event(command)
@@ -182,19 +173,11 @@ class HidEvents(EventEntity):
         ):
             return False
         stream = self.sessions.device_streams.get(record["bridge_id"])
-        device = (
-            stream.devices.get(record["device_id"])
-            if stream and stream.available and stream.supported()
-            else None
-        )
-        status = device.get("hid") if isinstance(device, dict) else None
+        if not stream or not stream.available:
+            return True
+        device = stream.devices.get(record["device_id"])
         return bool(
-            isinstance(status, dict)
-            and status.get("state") == "connected"
-            and device.get("connected") is True
-            and "hid_input" in stream.bridge.data.get("capabilities", [])
-            and isinstance(device.get("capabilities"), list)
-            and "hid_input" in device["capabilities"]
+            isinstance(device, dict)
             and isinstance(device.get("enabled_features"), list)
             and "hid_input" in device["enabled_features"]
         )
@@ -226,11 +209,28 @@ class HidEvents(EventEntity):
         return self._details
 
     def _refresh(self):
-        if self._details and (
-            not self.available
-            or self._detail_epoch != self._visible_epoch(self._details["control"])
-        ):
-            self._details = {}
+        if self._details:
+            control = self._details["control"]
+            data = self.sessions.data
+            record = data.get("bluetooth_devices", {}).get(self.key, {})
+            stream = self.sessions.device_streams.get(record.get("bridge_id"))
+            device = (
+                stream.devices.get(record.get("device_id"))
+                if stream and stream.available
+                else None
+            )
+            if (
+                not self.available
+                or control not in data.get("hid_controls", {}).get(self.key, [])
+                or (
+                    device
+                    and (
+                        not isinstance(device.get("input_allowlist"), list)
+                        or control not in device["input_allowlist"]
+                    )
+                )
+            ):
+                self._details = {}
         self.async_write_ha_state()
 
     def emit(self, action, control, value):

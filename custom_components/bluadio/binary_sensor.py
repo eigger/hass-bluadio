@@ -18,7 +18,7 @@ from .registry import (
     group,
     speaker_device,
 )
-from .volume import physical_volume_state
+from .volume import physical_volume_state, volume_observation_allowed
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -176,11 +176,17 @@ class PhysicalMute(BinarySensorEntity):
         self._attr_unique_id = key + "-physical-mute"
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
+    _last_value = None
+
     @property
     def is_on(self):
         report = physical_volume_state(self.sessions, self.key)
         muted = report.get("muted") if report else None
-        return muted if type(muted) is bool else None
+        if type(muted) is bool:
+            self._last_value = muted
+        elif not volume_observation_allowed(self.sessions, self.key):
+            self._last_value = None
+        return self._last_value
 
     @property
     def available(self):

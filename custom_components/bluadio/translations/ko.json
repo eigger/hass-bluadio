@@ -244,8 +244,7 @@
           "data": {
             "battery": "배터리 관측",
             "reconnect": "자동 재연결",
-            "avrcp_mode": "미디어 버튼 동작",
-            "navigation": "동작"
+            "avrcp_mode": "미디어 버튼 동작"
           },
           "data_description": {
             "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
@@ -260,8 +259,7 @@
           "data": {
             "battery": "배터리 관측 해제",
             "reconnect": "자동 재연결 해제",
-            "avrcp": "미디어 버튼 해제",
-            "navigation": "동작"
+            "avrcp": "미디어 버튼 해제"
           },
           "submit": "계속"
         },
@@ -272,16 +270,14 @@
             "output": "고정된 응답 출력",
             "pipeline": "Assist 파이프라인",
             "ptt": "누르는 동안 말하기 입력",
-            "same_headset": "헤드셋 프로필 전환 허용 (먼저 재생 중지)",
-            "navigation": "동작"
+            "same_headset": "헤드셋 프로필 전환 허용 (먼저 재생 중지)"
           },
           "submit": "계속"
         },
         "choose_button": {
           "title": "학습한 버튼 선택",
           "data": {
-            "button": "버튼",
-            "navigation": "동작"
+            "button": "버튼"
           },
           "submit": "계속"
         },
@@ -291,34 +287,26 @@
           "data": {
             "name": "버튼 이름",
             "actions": "허용할 동작",
-            "delete": "삭제",
-            "navigation": "동작"
+            "delete": "삭제"
           },
           "submit": "계속"
         },
         "delete_button": {
           "title": "학습한 버튼 삭제",
           "description": "{device}와 학습 트리거 권한을 삭제할까요? 프록시 연결이 필요합니다.",
-          "data": {
-            "navigation": "동작"
-          },
-          "submit": "계속"
+          "submit": "삭제"
         },
         "learn_start": {
           "title": "버튼 학습",
           "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
-          "data": {
-            "navigation": "동작"
-          },
-          "submit": "계속"
+          "submit": "학습 시작"
         },
         "learn_confirm": {
           "title": "학습한 버튼 승인",
           "description": "{device}에서 {control}을 감지했습니다. 이름과 허용할 동작을 선택하세요. 제출하기 전에는 저장하지 않습니다.",
           "data": {
             "name": "버튼 이름",
-            "actions": "허용할 동작",
-            "navigation": "동작"
+            "actions": "허용할 동작"
           },
           "submit": "계속"
         },
@@ -326,8 +314,7 @@
           "title": "HID 입력 승인",
           "description": "{device}에서 필요한 입력만 선택하세요. 역할 및 권한에서 입력 허용 상태를 확인하세요. 허용한 키와 버튼을 누르면 HA 로그북에 기록됩니다. 비밀번호 입력에 쓰는 키보드는 사용하지 마세요.",
           "data": {
-            "controls": "허용할 입력",
-            "navigation": "동작"
+            "controls": "허용할 입력"
           },
           "submit": "계속"
         },
@@ -360,8 +347,7 @@
             "name": "이름",
             "proxy": "재생할 프록시",
             "preferred": "자동일 때 선호하는 프록시",
-            "remove_route": "이 프록시로의 연결 제거",
-            "navigation": "동작"
+            "remove_route": "이 프록시로의 연결 제거"
           },
           "data_description": {
             "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
@@ -402,8 +388,7 @@
           "data": {
             "hid_input": "승인한 버튼과 키 입력 허용",
             "avrcp": "미디어 버튼 이벤트 허용",
-            "audio_input": "마이크 수음 허용",
-            "navigation": "동작"
+            "audio_input": "마이크 수음 허용"
           },
           "submit": "계속"
         },
@@ -411,10 +396,9 @@
           "title": "장치 삭제",
           "description": "**{device}** 등록과 Bluadio 설정을 삭제할까요? 프록시가 다시 연결되면 삭제가 완료될 수 있습니다. 페어링까지 제거하면 다음 사용 시 다시 페어링해야 합니다. 등록 당시 프록시가 만든 것으로 기록된 페어링만 제거 대상입니다. 이후 외부에서 다시 페어링했다면 선택하지 마세요. 공유 중인 페어링은 유지됩니다.",
           "data": {
-            "unpair": "Bluetooth 페어링도 제거",
-            "navigation": "동작"
+            "unpair": "Bluetooth 페어링도 제거"
           },
-          "submit": "계속"
+          "submit": "삭제"
         }
       },
       "progress": {
@@ -516,8 +500,7 @@
           "data": {
             "battery": "배터리 관측",
             "reconnect": "자동 재연결",
-            "avrcp_mode": "미디어 버튼 동작",
-            "navigation": "동작"
+            "avrcp_mode": "미디어 버튼 동작"
           },
           "data_description": {
             "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
@@ -532,16 +515,14 @@
           "data": {
             "battery": "배터리 관측 해제",
             "reconnect": "자동 재연결 해제",
-            "avrcp": "미디어 버튼 해제",
-            "navigation": "동작"
+            "avrcp": "미디어 버튼 해제"
           },
           "submit": "계속"
         },
         "choose_button": {
           "title": "학습한 버튼 선택",
           "data": {
-            "button": "버튼",
-            "navigation": "동작"
+            "button": "버튼"
           },
           "submit": "계속"
         },
@@ -551,34 +532,26 @@
           "data": {
             "name": "버튼 이름",
             "actions": "허용할 동작",
-            "delete": "삭제",
-            "navigation": "동작"
+            "delete": "삭제"
           },
           "submit": "계속"
         },
         "delete_button": {
           "title": "학습한 버튼 삭제",
           "description": "{device}와 학습 트리거 권한을 삭제할까요? 프록시 연결이 필요합니다.",
-          "data": {
-            "navigation": "동작"
-          },
-          "submit": "계속"
+          "submit": "삭제"
         },
         "learn_start": {
           "title": "버튼 학습",
           "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
-          "data": {
-            "navigation": "동작"
-          },
-          "submit": "계속"
+          "submit": "학습 시작"
         },
         "learn_confirm": {
           "title": "학습한 버튼 승인",
           "description": "{device}에서 {control}을 감지했습니다. 이름과 허용할 동작을 선택하세요. 제출하기 전에는 저장하지 않습니다.",
           "data": {
             "name": "버튼 이름",
-            "actions": "허용할 동작",
-            "navigation": "동작"
+            "actions": "허용할 동작"
           },
           "submit": "계속"
         },
@@ -590,8 +563,7 @@
             "additional": "추가로 허용할 입력",
             "pointer_motion": "마우스 이동량 전송",
             "analog_axes": "게임패드 아날로그 입력",
-            "pointer_interval_ms": "이동량 전송 간격",
-            "navigation": "동작"
+            "pointer_interval_ms": "이동량 전송 간격"
           },
           "data_description": {
             "excluded": "이 목록에서 선택한 입력만 차단합니다. 비워 두면 목록 전체를 허용합니다.",
@@ -658,22 +630,22 @@
           "data": {
             "avrcp": "미디어 버튼 이벤트 허용",
             "profile": "장치 종류",
-            "navigation": "동작"
+            "excluded": "제외할 입력"
           },
           "submit": "계속",
           "data_description": {
             "avrcp": "재생, 정지 등의 버튼 동작을 자동화 이벤트로 보냅니다.",
-            "profile": "종류를 자동으로 확인하지 못했습니다. 선택한 종류에 해당하는 입력만 기본 허용합니다."
+            "profile": "종류를 자동으로 확인하지 못했습니다. 선택한 종류에 해당하는 입력만 기본 허용합니다.",
+            "excluded": "이 목록에서 선택한 입력만 차단합니다. 비워 두면 목록 전체를 허용합니다."
           }
         },
         "remove_device": {
           "title": "장치 삭제",
           "description": "**{device}** 등록과 Bluadio 설정을 삭제할까요? 프록시가 다시 연결되면 삭제가 완료될 수 있습니다. 페어링까지 제거하면 다음 사용 시 다시 페어링해야 합니다. 등록 당시 프록시가 만든 것으로 기록된 페어링만 제거 대상입니다. 이후 외부에서 다시 페어링했다면 선택하지 마세요. 공유 중인 페어링은 유지됩니다.",
           "data": {
-            "unpair": "Bluetooth 페어링도 제거",
-            "navigation": "동작"
+            "unpair": "Bluetooth 페어링도 제거"
           },
-          "submit": "계속"
+          "submit": "삭제"
         }
       },
       "progress": {
@@ -1722,15 +1694,6 @@
         "keyboard": "키보드 또는 리모컨",
         "mouse": "마우스 또는 트랙볼",
         "gamepad": "게임패드"
-      }
-    },
-    "navigation": {
-      "options": {
-        "save": "저장",
-        "back": "저장하지 않고 이전 단계로",
-        "learn": "학습 시작",
-        "delete": "삭제",
-        "next": "다음 단계로"
       }
     }
   }

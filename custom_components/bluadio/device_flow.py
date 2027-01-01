@@ -1,7 +1,7 @@
 """Explicit scan and approval for registering a Bluetooth device."""
 
 import asyncio
-from functools import partial, wraps
+from functools import partial
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -36,51 +36,6 @@ def control_selector(options):
             translation_key="hid_control",
         )
     )
-
-
-def navigable(previous="manage", action="save"):
-    """Handle navigation before any settings or device commands are submitted."""
-
-    def decorate(step):
-        step_id = step.__name__.removeprefix("async_step_")
-
-        @wraps(step)
-        async def show(self, user_input=None):
-            if self.context.get("source") != "reconfigure":
-                return await step(self, user_input)
-            if user_input is not None:
-                values = dict(user_input)
-                if values.pop("navigation", "back") == "back":
-                    target = previous
-                    if step_id == "output" and not self.settings_key:
-                        target = "reconfigure"
-                    if step_id == "hid_controls" and self.role_choices is not None:
-                        self.role_choices = None
-                        target = "roles"
-                    return await getattr(self, "async_step_" + target)()
-                user_input = values
-            result = await step(self, user_input)
-            if result.get("step_id") != step_id:
-                return result
-            schema = result.get("data_schema") or vol.Schema({})
-            result["data_schema"] = schema.extend(
-                {
-                    vol.Optional(
-                        "navigation", default="back" if action == "delete" else action
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[action, "back"],
-                            mode=SelectSelectorMode.LIST,
-                            translation_key="navigation",
-                        )
-                    )
-                }
-            )
-            return result
-
-        return show
-
-    return decorate
 
 
 REGISTRATION_POLL_SECONDS = 2
@@ -211,7 +166,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_progress_done(next_step_id="finish_pair")
 
-    @navigable()
     async def async_step_output(self, user_input=None):
         if not self.loaded:
             return self.async_abort(reason="not_loaded")
@@ -696,7 +650,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             description_placeholders={"device": self.hid_label},
         )
 
-    @navigable(action="delete")
     async def async_step_remove_device(self, user_input=None):
         """Offer a separate confirmation for standalone Bluetooth registrations."""
         from . import remove_device_registration
@@ -779,7 +732,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             ] = bool
         return fields
 
-    @navigable()
     async def async_step_roles(self, user_input=None):
         if not self.current or self.settings_key not in self.runtime.data.get(
             "bluetooth_devices", {}
@@ -804,6 +756,14 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         mode=SelectSelectorMode.DROPDOWN,
                     )
                 )
+                controls = list(
+                    dict.fromkeys(
+                        item
+                        for kind in ("keyboard", "mouse", "gamepad")
+                        for item in default_controls(device, kind)
+                    )
+                )
+            fields[vol.Optional("excluded", default=[])] = control_selector(controls)
         if user_input is None:
             self.role_defaults = defaults
             self.role_controls = controls if first else None
@@ -816,11 +776,15 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unavailable")
         changed = {k: user_input[k] for k in defaults if user_input[k] != defaults[k]}
         if first:
-            changed["hid_input"] = True
+            excluded = set(user_input.get("excluded", []))
+            approved = [
+                item
+                for item in default_controls(device, user_input.get("profile"))
+                if item not in excluded
+            ]
+            changed["hid_input"] = bool(approved)
             self.role_choices = changed
-            return await self.save_roles(
-                device, default_controls(device, user_input.get("profile"))
-            )
+            return await self.save_roles(device, approved)
         if not changed:
             return self.async_abort(
                 reason="added" if self.registered is not None else "settings_saved"
@@ -892,7 +856,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.settings_revision = device.get("config_revision")
         return await self.async_step_settings()
 
-    @navigable()
     async def async_step_settings(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -955,7 +918,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
 
-    @navigable()
     async def async_step_offline_settings(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -981,7 +943,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unknown")
         return self.async_abort(reason="disable_queued")
 
-    @navigable()
     async def async_step_assist_settings(self, user_input=None):
         from . import setup_assist_platform
 
@@ -1103,7 +1064,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.runtime.device_changed()
         return self.async_abort(reason="settings_saved")
 
-    @navigable(action="learn")
     async def async_step_learn_start(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1165,7 +1125,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_progress_done(next_step_id="learn_confirm")
 
-    @navigable("learn_start")
     async def async_step_learn_confirm(self, user_input=None):
         if not self.current or self.learn_task.cancelled():
             return self.async_abort(reason="not_loaded")
@@ -1297,7 +1256,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.learned_control = None
         self.learned_epoch = None
 
-    @navigable(action="next")
     async def async_step_choose_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1334,7 +1292,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.hid_label = options[self.button_id][1]
         return await self.async_step_edit_button()
 
-    @navigable("choose_button")
     async def async_step_edit_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1401,7 +1358,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 raise
         return self.async_abort(reason="settings_saved")
 
-    @navigable("edit_button", "delete")
     async def async_step_delete_button(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -1557,7 +1513,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 await self.runtime.save()
         return self.async_abort(reason="settings_saved")
 
-    @navigable()
     async def async_step_hid_controls(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
