@@ -143,7 +143,16 @@ class HidInputManager:
     def __init__(self, sessions):
         self.sessions = sessions
         self.listeners = {}
+        hass = getattr(sessions, "hass", None)
+        entry = getattr(sessions, "entry", None)
+        if hass is not None and getattr(entry, "entry_id", None):
+            self.trigger_listeners = hass.data.setdefault(
+                "bluadio_hid_triggers", {}
+            ).setdefault(entry.entry_id, {})
+        else:
+            self.trigger_listeners = {}
         self.revoking = set()
+        self.learning_pending = set()
 
     async def handle(self, bridge_id, event):
         sessions = self.sessions
@@ -168,6 +177,7 @@ class HidInputManager:
             or key in sessions.data.get("device_removals", {})
             or sessions.data.get("hid_enabled", {}).get(key) is not True
             or key in self.revoking
+            or key in self.learning_pending
         ):
             return
         device = stream.devices.get(did)
@@ -240,3 +250,7 @@ class HidInputManager:
             return
         if callback := self.listeners.get(key):
             callback(action, control, value)
+        gestures = device.get("gesture_controls")
+        if isinstance(gestures, list) and control in gestures:
+            for callback in tuple(self.trigger_listeners.get(key, ())):
+                callback(action, control, sessions)

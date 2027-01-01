@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestServer
 from custom_components.bluadio.api import Client
 from custom_components.bluadio.device_manager import DeviceRegistrations, DeviceStream
 from custom_components.bluadio.hid import HidInputManager
+from custom_components.bluadio.hid_learning import learn_button
 
 
 class FakeHidBackend:
@@ -232,7 +233,51 @@ async def test_service_hid_approval_and_media_dedup(
             axis = await asyncio.wait_for(anext(events), 2)
             assert await sessions.device_streams[bridge.bridge_id].process(axis)
             assert observed.call_args.args[:2] == ("axis", "abs_x")
+            # Learning uses a second stream and must not send the captured
+            # control to the ordinary device stream.
+            learning = asyncio.create_task(learn_button(sessions, key))
+            for _ in range(100):
+                state = service.devices.hid._states.get(record["device_id"])
+                if state and state.learn:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("Learning did not start")
+            service.devices.observe_hid_raw(
+                record["device_id"],
+                connection_epoch=epoch,
+                event_type=EV_KEY,
+                code=60,
+                value=1,
+            )
+            assert await asyncio.wait_for(learning, 2) == ("key_f2", epoch)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(anext(events), 0.05)
             await events.aclose()
+            current = await client.request("GET", "devices/" + record["device_id"])
+            await manager.configure(
+                key,
+                current["config_revision"],
+                True,
+                False,
+                hid_controls=[
+                    "key_f1",
+                    "key_playpause",
+                    "rel_wheel",
+                    "abs_x",
+                    "key_f2",
+                ],
+                hid_gesture_controls=["key_f2"],
+                learned_button={
+                    "id": "stable",
+                    "name": "Button",
+                    "control": "key_f2",
+                    "actions": ["short_press"],
+                },
+                learned_epoch=epoch,
+            )
+            current = await client.request("GET", "devices/" + record["device_id"])
+            assert current["gesture_controls"] == ["key_f2"]
             connects = sum(call[0] == "connect_device" for call in radio.calls)
             await manager.queue_disable(key, False, False, hid=True)
             assert sessions.data["hid_enabled"][key] is False

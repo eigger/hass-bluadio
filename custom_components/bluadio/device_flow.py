@@ -1,7 +1,9 @@
 """Explicit scan and approval for registering a Bluetooth device."""
 
 from urllib.parse import quote
+from uuid import uuid4
 
+import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers.selector import (
@@ -12,7 +14,8 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeError
 from .device_manager import DeviceStream
-from .hid import HID_CONTROLS
+from .hid import HID_CONTROLS, MEDIA_CONTROLS
+from .hid_learning import learn_button
 
 
 class DeviceFlow(config_entries.ConfigSubentryFlow):
@@ -29,6 +32,11 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         self.settings_key = None
         self.settings_revision = None
         self.hid_label = None
+        self.learning = False
+        self.learn_task = None
+        self.learned_control = None
+        self.learned_epoch = None
+        self.button_id = None
         self.rt = None
 
     @property
@@ -68,12 +76,22 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             "add": "Add",
             "settings": "Settings",
             "hid_controls": "Approved HID controls",
+            "learn_button": "Learn a button",
+            "manage_buttons": "Edit learned buttons",
             "remove": "Remove",
         }
         if self.hass.config.language == "ko":
             actions["hid_controls"] = "HID 입력 승인"
+            actions["learn_button"] = "버튼 학습"
+            actions["manage_buttons"] = "학습한 버튼 편집"
         if pending:
             actions["resume"] = "Check previous registration"
+        if self.runtime.data.get("hid_button_cleanup"):
+            actions["button_cleanup"] = (
+                "버튼 삭제 마무리"
+                if self.hass.config.language == "ko"
+                else "Finish button deletion"
+            )
         if user_input is None:
             return self.async_show_form(
                 step_id="user",
@@ -88,6 +106,13 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_choose_settings()
         if action == "hid_controls":
             return await self.async_step_hid_device()
+        if action == "learn_button":
+            self.learning = True
+            return await self.async_step_hid_device()
+        if action == "manage_buttons":
+            return await self.async_step_choose_button()
+        if action == "button_cleanup":
+            return await self.async_step_button_cleanup()
         if action != "add":
             return self.async_abort(reason="not_loaded")
         return await self.async_step_proxy()
@@ -491,7 +516,437 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             record["device_id"]
         ]
         self.settings_revision = device.get("config_revision")
+        if self.learning:
+            return await self.async_step_learn_start()
         return await self.async_step_hid_controls()
+
+    async def async_step_learn_start(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="learn_start",
+                description_placeholders={"device": self.hid_label},
+            )
+        tasks = getattr(self.runtime, "hid_learning_tasks", None)
+        if tasks is None:
+            tasks = self.runtime.hid_learning_tasks = {}
+        if self.settings_key in tasks and not tasks[self.settings_key].done():
+            return self.async_abort(reason="learn_failed")
+        self.learn_task = self._get_entry().async_create_background_task(
+            self.hass,
+            learn_button(self.runtime, self.settings_key),
+            "Bluadio learn button",
+        )
+        tasks[self.settings_key] = self.learn_task
+        self.learn_task.add_done_callback(
+            lambda task: (
+                tasks.pop(self.settings_key, None)
+                if tasks.get(self.settings_key) is task
+                else None
+            )
+        )
+        return self.async_show_progress(
+            step_id="learn_wait", progress_action="learn", progress_task=self.learn_task
+        )
+
+    async def async_step_learn_wait(self, user_input=None):
+        if not self.learn_task.done():
+            return self.async_show_progress(
+                step_id="learn_wait",
+                progress_action="learn",
+                progress_task=self.learn_task,
+            )
+        return self.async_show_progress_done(next_step_id="learn_confirm")
+
+    async def async_step_learn_confirm(self, user_input=None):
+        if not self.current or self.learn_task.cancelled():
+            return self.async_abort(reason="not_loaded")
+        if self.learned_control is None:
+            try:
+                self.learned_control, self.learned_epoch = self.learn_task.result()
+            except (
+                BridgeError,
+                aiohttp.ClientError,
+                TimeoutError,
+                StopAsyncIteration,
+                ValueError,
+            ):
+                return self.async_abort(reason="learn_failed")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="learn_confirm",
+                description_placeholders={
+                    "device": self.hid_label,
+                    "control": self.learned_control,
+                },
+                data_schema=vol.Schema(
+                    {
+                        vol.Required("name"): vol.All(str, vol.Length(min=1, max=80)),
+                        vol.Required("actions"): SelectSelector(
+                            SelectSelectorConfig(
+                                options=["short_press", "long_press", "double_press"],
+                                multiple=True,
+                                mode=SelectSelectorMode.DROPDOWN,
+                            )
+                        ),
+                    }
+                ),
+            )
+        actions = user_input.get("actions")
+        name = user_input.get("name", "").strip()
+        if (
+            not name
+            or not isinstance(actions, list)
+            or not actions
+            or any(
+                action not in ("short_press", "long_press", "double_press")
+                for action in actions
+            )
+        ):
+            return self.async_abort(reason="learn_failed")
+        record = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        stream = (
+            self.runtime.device_streams.get(record["bridge_id"]) if record else None
+        )
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available
+            else None
+        )
+        if (
+            not isinstance(device, dict)
+            or device.get("connection_epoch") != self.learned_epoch
+            or device.get("connected") is not True
+            or self.runtime.data.get("hid_enabled", {}).get(self.settings_key)
+            is not True
+            or self.settings_key in self.runtime.data.get("device_disable", {})
+            or self.settings_key in self.runtime.data.get("device_removals", {})
+        ):
+            return self.async_abort(reason="learn_failed")
+        features = device.get("enabled_features")
+        gestures = device.get("gesture_controls", [])
+        if not isinstance(features, list) or not isinstance(gestures, list):
+            return self.async_abort(reason="learn_failed")
+        if (
+            self.learned_control in MEDIA_CONTROLS
+            and device.get("media_input_source") == "avrcp"
+            and "avrcp" in features
+        ):
+            return self.async_abort(reason="learn_media_conflict")
+        controls = list(
+            self.runtime.data.get("hid_controls", {}).get(self.settings_key, [])
+        )
+        gestures = [item for item in gestures if item in controls]
+        owns_approval = self.learned_control not in controls
+        if self.learned_control not in controls:
+            controls.append(self.learned_control)
+        if self.learned_control not in gestures:
+            gestures = [*gestures, self.learned_control]
+        try:
+            await self.runtime.device_registrations.configure(
+                self.settings_key,
+                self.settings_revision,
+                "battery" in features,
+                device.get("reconnect_policy") == "auto",
+                hid_controls=controls,
+                hid_gesture_controls=gestures,
+                learned_button={
+                    "id": str(uuid4()),
+                    "name": name,
+                    "control": self.learned_control,
+                    "actions": actions,
+                    "owns_approval": owns_approval,
+                },
+                learned_epoch=self.learned_epoch,
+            )
+        except BridgeError:
+            return self.async_abort(
+                reason="button_cleanup_pending"
+                if self.settings_key in self.runtime.data.get("hid_button_cleanup", {})
+                else "settings_unknown"
+            )
+        self.learned_control = None
+        self.learned_epoch = None
+        return self.async_abort(reason="settings_saved")
+
+    def async_remove(self):
+        """Cancel the private stream when the flow is closed."""
+        if self.learn_task and not self.learn_task.done():
+            self.learn_task.cancel()
+        self.learned_control = None
+        self.learned_epoch = None
+
+    async def async_step_choose_button(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        options = {}
+        for key, buttons in self.runtime.data.get("hid_buttons", {}).items():
+            record = self.runtime.data.get("bluetooth_devices", {}).get(key)
+            if not record or not isinstance(buttons, list):
+                continue
+            for button in buttons:
+                options[button["id"]] = (
+                    key,
+                    (
+                        f"{button['name']} · {record.get('name') or 'Bluetooth device'}"
+                        f" · {record['device_id'][:8]} · {button['id'][:8]}"
+                    ),
+                )
+        if not options:
+            return self.async_abort(reason="no_buttons")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="choose_button",
+                data_schema=vol.Schema(
+                    {
+                        vol.Required("button"): vol.In(
+                            {bid: label for bid, (_, label) in options.items()}
+                        )
+                    }
+                ),
+            )
+        self.button_id = user_input.get("button")
+        if self.button_id not in options:
+            return self.async_abort(reason="no_buttons")
+        self.settings_key = options[self.button_id][0]
+        self.hid_label = options[self.button_id][1]
+        return await self.async_step_edit_button()
+
+    async def async_step_edit_button(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        manager = self.runtime.device_registrations
+        async with manager.lock:
+            buttons = self.runtime.data.get("hid_buttons", {}).get(
+                self.settings_key, []
+            )
+            button = next(
+                (item for item in buttons if item.get("id") == self.button_id), None
+            )
+            if not button:
+                return self.async_abort(reason="no_buttons")
+            if user_input is None:
+                return self.async_show_form(
+                    step_id="edit_button",
+                    description_placeholders={"device": self.hid_label},
+                    data_schema=vol.Schema(
+                        {
+                            vol.Required("name", default=button["name"]): vol.All(
+                                str, vol.Length(min=1, max=80)
+                            ),
+                            vol.Required(
+                                "actions", default=button["actions"]
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=[
+                                        "short_press",
+                                        "long_press",
+                                        "double_press",
+                                    ],
+                                    multiple=True,
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                )
+                            ),
+                            vol.Optional("delete", default=False): bool,
+                        }
+                    ),
+                )
+            if user_input.get("delete"):
+                return await self.async_step_delete_button()
+            name = user_input.get("name", "").strip()
+            actions = user_input.get("actions")
+            if (
+                not name
+                or not isinstance(actions, list)
+                or not actions
+                or any(
+                    action not in ("short_press", "long_press", "double_press")
+                    for action in actions
+                )
+            ):
+                return self.async_abort(reason="learn_failed")
+            updated = [
+                {**item, "name": name, "actions": actions} if item is button else item
+                for item in buttons
+            ]
+            self.runtime.data["hid_buttons"][self.settings_key] = updated
+            try:
+                await self.runtime.save()
+            except BaseException:
+                self.runtime.data["hid_buttons"][self.settings_key] = buttons
+                raise
+        return self.async_abort(reason="settings_saved")
+
+    async def async_step_delete_button(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="delete_button",
+                description_placeholders={"device": self.hid_label},
+                data_schema=vol.Schema({vol.Required("confirm"): bool}),
+            )
+        if user_input.get("confirm") is not True:
+            return self.async_abort(reason="cancelled")
+        if self.settings_key in self.runtime.data.get("hid_button_cleanup", {}):
+            return self.async_abort(reason="button_cleanup_pending")
+        buttons = self.runtime.data.get("hid_buttons", {}).get(self.settings_key, [])
+        button = next(
+            (item for item in buttons if item.get("id") == self.button_id), None
+        )
+        record = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        stream = (
+            self.runtime.device_streams.get(record["bridge_id"]) if record else None
+        )
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available
+            else None
+        )
+        if not button or not isinstance(device, dict):
+            return self.async_abort(reason="settings_unavailable")
+        remaining = [dict(item) for item in buttons if item.get("id") != self.button_id]
+        same = [item for item in remaining if item.get("control") == button["control"]]
+        controls = list(
+            self.runtime.data.get("hid_controls", {}).get(self.settings_key, [])
+        )
+        if button.get("owns_approval"):
+            if same:
+                same[0]["owns_approval"] = True
+            else:
+                controls = [item for item in controls if item != button["control"]]
+        gestures = device.get("gesture_controls", [])
+        features = device.get("enabled_features")
+        if not isinstance(gestures, list) or not isinstance(features, list):
+            return self.async_abort(reason="settings_unavailable")
+        gestures = [
+            item
+            for item in gestures
+            if item in controls and (item != button["control"] or same)
+        ]
+        # Revoke locally before contacting the proxy. An uncertain response must
+        # never restore a deleted trigger or a control granted by this learning.
+        async with self.runtime.device_registrations.lock:
+            if self.runtime.data.get("hid_buttons", {}).get(
+                self.settings_key
+            ) != buttons or self.settings_key in self.runtime.data.get(
+                "hid_button_cleanup", {}
+            ):
+                return self.async_abort(reason="settings_unknown")
+            self.runtime.data["hid_buttons"][self.settings_key] = remaining
+            self.runtime.data.setdefault("hid_controls", {})[self.settings_key] = (
+                controls
+            )
+            self.runtime.data.setdefault("hid_button_cleanup", {})[
+                self.settings_key
+            ] = button["control"]
+            try:
+                await self.runtime.save()
+            except BaseException:
+                self.runtime.hid.revoking.add(self.settings_key)
+                raise
+        try:
+            await self.runtime.device_registrations.configure(
+                self.settings_key,
+                device.get("config_revision"),
+                "battery" in features,
+                device.get("reconnect_policy") == "auto",
+                hid_controls=controls,
+                hid_gesture_controls=gestures,
+                expected_hid_controls=controls,
+                expected_hid_buttons=remaining,
+            )
+        except BridgeError:
+            return self.async_abort(reason="button_cleanup_pending")
+        async with self.runtime.device_registrations.lock:
+            self.runtime.data["hid_button_cleanup"].pop(self.settings_key, None)
+            await self.runtime.save()
+        return self.async_abort(reason="settings_saved")
+
+    async def async_step_button_cleanup(self, user_input=None):
+        """Reconcile a locally revoked button without replaying an unknown request."""
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        pending = self.runtime.data.get("hid_button_cleanup", {})
+        options = {}
+        for key in pending:
+            record = self.runtime.data.get("bluetooth_devices", {}).get(key)
+            if record:
+                options[key] = (
+                    f"{record.get('name') or 'Bluetooth device'} · {record['device_id'][:8]}"
+                )
+        if not options:
+            return self.async_abort(reason="no_buttons")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="button_cleanup",
+                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
+            )
+        key = user_input.get("device")
+        if key not in options:
+            return self.async_abort(reason="button_cleanup_pending")
+        intent = pending[key]
+        control = intent.get("control") if isinstance(intent, dict) else intent
+        preserve_gesture = (
+            isinstance(intent, dict) and intent.get("preserve_gesture") is True
+        )
+        record = self.runtime.data["bluetooth_devices"][key]
+        bridge = self.runtime.bridges.get(record["bridge_id"])
+        if not bridge or not DeviceStream(bridge, lambda: None).supported():
+            return self.async_abort(reason="button_cleanup_pending")
+        try:
+            prior = self.runtime.data.get("device_actions", {}).get(key)
+            if prior:
+                result = await bridge.client.lookup(prior["request_id"])
+                if (
+                    result.get("kind") != "device_" + prior["action"]
+                    or result.get("status") not in ("succeeded", "failed", "cancelled")
+                    or result.get("error_code") == "outcome_unknown"
+                ):
+                    return self.async_abort(reason="button_cleanup_pending")
+            device = await bridge.client.request(
+                "GET", "devices/" + quote(record["device_id"], safe="")
+            )
+            if (
+                device.get("device_id") != record["device_id"]
+                or device.get("device_key") != record["device_key"]
+                or device.get("adapter_id") != record["adapter_id"]
+                or type(device.get("config_revision")) is not int
+                or not isinstance(device.get("enabled_features"), list)
+                or not isinstance(device.get("gesture_controls"), list)
+            ):
+                return self.async_abort(reason="button_cleanup_pending")
+            controls = list(self.runtime.data.get("hid_controls", {}).get(key, []))
+            buttons = self.runtime.data.get("hid_buttons", {}).get(key, [])
+            still_used = any(button.get("control") == control for button in buttons)
+            gestures = [
+                item
+                for item in device["gesture_controls"]
+                if item in controls
+                and (item != control or still_used or preserve_gesture)
+            ]
+            if (
+                device.get("input_allowlist") != controls
+                or device["gesture_controls"] != gestures
+            ):
+                await self.runtime.device_registrations.configure(
+                    key,
+                    device["config_revision"],
+                    "battery" in device["enabled_features"],
+                    device.get("reconnect_policy") == "auto",
+                    hid_controls=controls,
+                    hid_gesture_controls=gestures,
+                    expected_hid_controls=controls,
+                    expected_hid_buttons=buttons,
+                )
+        except BridgeError:
+            return self.async_abort(reason="button_cleanup_pending")
+        async with self.runtime.device_registrations.lock:
+            if pending.get(key) == intent:
+                pending.pop(key)
+                await self.runtime.save()
+        return self.async_abort(reason="settings_saved")
 
     async def async_step_hid_controls(self, user_input=None):
         if not self.current:
