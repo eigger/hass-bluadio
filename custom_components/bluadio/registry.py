@@ -138,6 +138,9 @@ def optional_control(registry, domain, uid, active):
         # An add may still be queued. Its completion rechecks availability.
         return True if active else None
     item = registry.async_get(entity_id)
+    if not active and not item.translation_key:
+        # Leave migrated registry entries untouched until first actual use.
+        return False
     if item.hidden_by is er.RegistryEntryHider.INTEGRATION:
         item = registry.async_update_entity(entity_id, hidden_by=None)
     if active:
@@ -152,7 +155,6 @@ def optional_control(registry, domain, uid, active):
         or item.area_id
         or item.categories
         or item.options
-        or not item.translation_key
     ):
         # A customized control keeps its registry identity and availability checks.
         return True
