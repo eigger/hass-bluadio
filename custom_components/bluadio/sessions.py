@@ -96,6 +96,8 @@ class Sessions:
 
     def device_changed(self):
         """Notify device entities and discovery after a confirmed state change."""
+        if audio := getattr(self, "audio_input", None):
+            audio.device_changed()
         for callback in tuple(self.device_callbacks):
             callback()
         self.schedule_device_cleanup()

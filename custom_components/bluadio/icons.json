@@ -21,6 +21,12 @@
         "state": {
           "on": "mdi:volume-mute"
         }
+      },
+      "microphone_capturing": {
+        "default": "mdi:microphone-off",
+        "state": {
+          "on": "mdi:microphone"
+        }
       }
     },
     "button": {
@@ -104,6 +110,9 @@
       },
       "hid_input": {
         "default": "mdi:keyboard"
+      },
+      "microphone": {
+        "default": "mdi:microphone-settings"
       }
     },
     "event": {

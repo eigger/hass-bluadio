@@ -30,6 +30,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for sid in entry.data["speakers"]:
         add(sid)
     added_hid = set()
+    added_audio = set()
 
     def discover_hid():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
@@ -51,6 +52,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     [HidEnabled(sessions, key)],
                     config_subentry_id=device_subentry(sessions, record),
                 )
+            if (
+                key not in added_audio
+                and isinstance(device, dict)
+                and "audio_input" in stream.bridge.data.get("capabilities", [])
+                and isinstance(device.get("capabilities"), list)
+                and "audio_input" in device["capabilities"]
+            ):
+                added_audio.add(key)
+                async_add_entities(
+                    [MicrophoneEnabled(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
 
     def reset_hid():
         from homeassistant.helpers import entity_registry as er
@@ -61,12 +74,91 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key in added_hid
             if registry.async_get_entity_id("switch", DOMAIN, key + "-hid")
         )
+        added_audio.intersection_update(
+            key
+            for key in added_audio
+            if registry.async_get_entity_id("switch", DOMAIN, key + "-microphone")
+        )
 
     sessions.device_callbacks.append(discover_hid)
     sessions.device_reset_callbacks.append(reset_hid)
     entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_hid))
     entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset_hid))
     discover_hid()
+
+
+class MicrophoneEnabled(SwitchEntity):
+    """Explicit device-specific permission; enabling never starts capture."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "microphone"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-microphone"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def is_on(self):
+        return (
+            self.sessions.data.get("audio_input_enabled", {}).get(self.key) is True
+            and self.key not in self.sessions.audio_input.revoking
+        )
+
+    @property
+    def available(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        if not record or self.key in self.sessions.data.get("device_removals", {}):
+            return False
+        if self.is_on:
+            return True
+        stream = self.sessions.device_streams.get(record["bridge_id"])
+        return bool(
+            stream
+            and stream.available
+            and stream.supported()
+            and record["device_id"] in stream.devices
+        )
+
+    async def async_turn_on(self, **kwargs):
+        if self.key in self.sessions.audio_input.revoking:
+            raise BridgeError("Microphone disable is pending. Restore the proxy.")
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        stream = (
+            self.sessions.device_streams.get(record["bridge_id"]) if record else None
+        )
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available and stream.supported()
+            else None
+        )
+        if (
+            not isinstance(device, dict)
+            or type(device.get("config_revision")) is not int
+            or not isinstance(device.get("enabled_features"), list)
+        ):
+            raise BridgeError.translated("connection")
+        await self.sessions.device_registrations.configure(
+            self.key,
+            device["config_revision"],
+            "battery" in device["enabled_features"],
+            device.get("reconnect_policy") == "auto",
+            audio_input_enabled=True,
+        )
+
+    async def async_turn_off(self, **kwargs):
+        await self.sessions.device_registrations.queue_disable(
+            self.key, False, False, audio_input=True
+        )
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
 
 
 class HidEnabled(SwitchEntity):

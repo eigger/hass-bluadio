@@ -44,6 +44,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     added_devices = set()
     added_mutes = set()
+    added_captures = set()
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -64,6 +65,25 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 async_add_entities(
                     [PhysicalMute(sessions, key)], config_subentry_id=target
                 )
+            record = sessions.data["bluetooth_devices"][key]
+            stream = sessions.device_streams.get(record["bridge_id"])
+            device = (
+                stream.devices.get(record["device_id"])
+                if stream and stream.available and stream.supported()
+                else None
+            )
+            if (
+                key not in added_captures
+                and isinstance(device, dict)
+                and "audio_input" in stream.bridge.data.get("capabilities", [])
+                and isinstance(device.get("capabilities"), list)
+                and "audio_input" in device["capabilities"]
+            ):
+                added_captures.add(key)
+                async_add_entities(
+                    [MicrophoneCapturing(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
 
     def reset_devices():
         from homeassistant.helpers import entity_registry as er
@@ -83,12 +103,54 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 "binary_sensor", DOMAIN, key + "-physical-mute"
             )
         )
+        added_captures.intersection_update(
+            key
+            for key in added_captures
+            if registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, key + "-microphone-capturing"
+            )
+        )
 
     sessions.device_callbacks.append(discover_devices)
     sessions.device_reset_callbacks.append(reset_devices)
     entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_devices))
     entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset_devices))
     discover_devices()
+
+
+class MicrophoneCapturing(BinarySensorEntity):
+    """Actual capture only after the proxy reports the source has opened."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "microphone_capturing"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-microphone-capturing"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def is_on(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        stream = (
+            self.sessions.device_streams.get(record["bridge_id"]) if record else None
+        )
+        if not stream or not stream.available or not stream.supported():
+            return None
+        return stream.capture_states.get(record["device_id"], (None, None))[0]
+
+    @property
+    def available(self):
+        return self.is_on is not None
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
 
 
 class PhysicalMute(BinarySensorEntity):

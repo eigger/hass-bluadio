@@ -37,6 +37,7 @@ class DeviceStream:
         self.available = False
         self.stream_id = None
         self.sequence = 0
+        self.capture_states = {}
 
     def supported(self):
         return bool(
@@ -52,6 +53,7 @@ class DeviceStream:
         self.available = False
         self.stream_id = None
         self.sequence = 0
+        self.capture_states = {}
         self.changed()
 
     def snapshot(self, data):
@@ -65,6 +67,15 @@ class DeviceStream:
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate device identity")
         self.devices = dict(zip(ids, devices, strict=True))
+        self.capture_states = {}
+        for item in devices:
+            status = item.get("audio_input")
+            if isinstance(status, dict) and status.get("state") in (
+                "idle",
+                "waiting",
+                "stopped",
+            ):
+                self.capture_states[item["device_id"]] = (False, None)
         self.available = True
         self.changed()
 
@@ -89,6 +100,34 @@ class DeviceStream:
         if seq != self.sequence + 1:
             return False
         self.sequence = seq
+        if event.get("type") in (
+            "audio_input.started",
+            "audio_input.stopped",
+            "audio_input.error",
+        ):
+            did = event.get("device_id")
+            device = self.devices.get(did)
+            data = event.get("data")
+            if (
+                not isinstance(device, dict)
+                or not isinstance(data, dict)
+                or not isinstance(data.get("session_id"), str)
+                or not data["session_id"]
+                or not isinstance(data.get("connection_epoch"), str)
+                or data["connection_epoch"] != device.get("connection_epoch")
+            ):
+                return False
+            if event["type"] == "audio_input.started":
+                self.capture_states[did] = (True, data["session_id"])
+            elif event["type"] == "audio_input.error":
+                self.capture_states[did] = (None, data["session_id"])
+            else:
+                prior = self.capture_states.get(did)
+                if prior and prior[1] not in (None, data["session_id"]):
+                    return False
+                self.capture_states[did] = (False, None)
+            self.changed()
+            return True
         if event.get("type") == "device.capabilities_changed":
             current = self.devices.get(event.get("device_id"))
             data = event.get("data")
@@ -365,6 +404,9 @@ class DeviceRegistrations:
 
         if hid := getattr(self.sessions, "hid", None):
             hid.revoking.add(key)
+        if audio := getattr(self.sessions, "audio_input", None):
+            audio.revoking.add(key)
+            await audio.stop(key)
         if task := getattr(self.sessions, "hid_learning_tasks", {}).get(key):
             task.cancel()
         async with self.lock:
@@ -480,10 +522,12 @@ class DeviceRegistrations:
             hid_controls = self.sessions.data.get("hid_controls", {})
             hid_buttons = self.sessions.data.get("hid_buttons", {})
             button_cleanup = self.sessions.data.get("hid_button_cleanup", {})
+            mic_flags = self.sessions.data.get("audio_input_enabled", {})
             previous_hid = hid_flags.pop(key, None)
             previous_controls = hid_controls.pop(key, None)
             previous_buttons = hid_buttons.pop(key, None)
             previous_cleanup = button_cleanup.pop(key, None)
+            previous_mic = mic_flags.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
@@ -499,6 +543,8 @@ class DeviceRegistrations:
                     hid_buttons[key] = previous_buttons
                 if previous_cleanup is not None:
                     button_cleanup[key] = previous_cleanup
+                if previous_mic is not None:
+                    mic_flags[key] = previous_mic
                 raise
             self.sessions.device_changed()
             return True
@@ -654,6 +700,7 @@ class DeviceRegistrations:
         avrcp_mode=None,
         *,
         hid_enabled=None,
+        audio_input_enabled=None,
         hid_controls=None,
         hid_gesture_controls=None,
         learned_button=None,
@@ -769,6 +816,11 @@ class DeviceRegistrations:
                 raise BridgeError("Choose a supported media button mode.")
             if hid_enabled is not None and type(hid_enabled) is not bool:
                 raise BridgeError("Choose whether to enable HID input.")
+            if (
+                audio_input_enabled is not None
+                and type(audio_input_enabled) is not bool
+            ):
+                raise BridgeError("Choose whether to allow microphone capture.")
             if hid_controls is not None and (
                 not isinstance(hid_controls, list)
                 or len(hid_controls) > 64
@@ -801,7 +853,7 @@ class DeviceRegistrations:
             if (
                 not isinstance(enabled, list)
                 or not isinstance(caps, list)
-                or (battery and "battery" not in caps)
+                or (battery and "battery" not in caps and "battery" not in enabled)
             ):
                 raise BridgeError(
                     "Device features are unavailable. Refresh proxy state."
@@ -812,6 +864,15 @@ class DeviceRegistrations:
                 or "hid_input" not in bridge.data.get("capabilities", [])
             ):
                 raise BridgeError.translated("hid_select_controls")
+            if audio_input_enabled is True and (
+                "audio_input" not in caps
+                or "audio_input" not in bridge.data.get("capabilities", [])
+                or (
+                    getattr(self.sessions, "audio_input", None)
+                    and key in self.sessions.audio_input.revoking
+                )
+            ):
+                raise BridgeError("Microphone capture is unavailable on this device.")
             if avrcp_mode not in (None, "off") and (
                 "avrcp" not in caps
                 or "avrcp" not in bridge.data.get("capabilities", [])
@@ -843,11 +904,27 @@ class DeviceRegistrations:
                 features = [feature for feature in features if feature != "hid_input"]
                 if hid_enabled:
                     features.append("hid_input")
+            if audio_input_enabled is not None:
+                features = [feature for feature in features if feature != "audio_input"]
+                if audio_input_enabled:
+                    features.append("audio_input")
             # Revoke locally before the network operation; new approvals are
             # published only after the proxy confirms the exact update.
             hid_flags = self.sessions.data.setdefault("hid_enabled", {})
             previous_controls = local_controls.get(key)
             previous_flag = hid_flags.get(key)
+            mic_flags = self.sessions.data.setdefault("audio_input_enabled", {})
+            previous_mic = mic_flags.get(key)
+            if audio_input_enabled is not None:
+                mic_flags[key] = False
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    if previous_mic is None:
+                        mic_flags.pop(key, None)
+                    else:
+                        mic_flags[key] = previous_mic
+                    raise
             if hid_controls is not None or hid_enabled is not None:
                 if hid_controls is not None:
                     local_controls[key] = [
@@ -943,6 +1020,16 @@ class DeviceRegistrations:
                 result.get("device_id") != record["device_id"]
                 or result.get("config_revision") != expected_revision + 1
                 or (
+                    audio_input_enabled is not None
+                    and (
+                        result.get("device_key") != record.get("device_key")
+                        or result.get("adapter_id") != record.get("adapter_id")
+                        or not isinstance(result.get("enabled_features"), list)
+                        or ("audio_input" in result["enabled_features"])
+                        != audio_input_enabled
+                    )
+                )
+                or (
                     learned_button is not None
                     and (
                         result.get("connected") is not True
@@ -971,6 +1058,11 @@ class DeviceRegistrations:
                 hid_flags[key] = bool(
                     hid_enabled and not (hid_manager and key in hid_manager.revoking)
                 )
+            if audio_input_enabled is not None:
+                audio = getattr(self.sessions, "audio_input", None)
+                mic_flags[key] = bool(
+                    audio_input_enabled and not (audio and key in audio.revoking)
+                )
             buttons = self.sessions.data.setdefault("hid_buttons", {})
             previous_buttons = buttons.get(key)
             if learned_button is not None:
@@ -991,6 +1083,8 @@ class DeviceRegistrations:
                     ]
                 if hid_enabled is not None:
                     hid_flags[key] = False
+                if audio_input_enabled is not None:
+                    mic_flags[key] = False
                 if learned_button is not None:
                     cleanup[key] = saved_cleanup
                     if previous_buttons is None:
@@ -1008,15 +1102,21 @@ class DeviceRegistrations:
                     hid_manager.learning_pending.discard(key)
             self.sessions.device_changed()
 
-    async def queue_disable(self, key, battery, reconnect, avrcp=False, hid=False):
+    async def queue_disable(
+        self, key, battery, reconnect, avrcp=False, hid=False, audio_input=False
+    ):
         """Persist explicit revocation before waiting for proxy cleanup."""
-        if not battery and not reconnect and not avrcp and not hid:
+        if not battery and not reconnect and not avrcp and not hid and not audio_input:
             raise BridgeError("Choose a feature to disable.")
         hid_manager = getattr(self.sessions, "hid", None)
         if hid and hid_manager:
             hid_manager.revoking.add(key)
         if hid and (task := getattr(self.sessions, "hid_learning_tasks", {}).get(key)):
             task.cancel()
+        audio = getattr(self.sessions, "audio_input", None)
+        if audio_input and audio:
+            audio.revoking.add(key)
+            await audio.stop(key)
         async with self.lock:
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
@@ -1024,17 +1124,36 @@ class DeviceRegistrations:
                 raise BridgeError("Device is no longer registered.")
             queue = self.sessions.data.setdefault("device_disable", {})
             old = dict(queue[key]) if key in queue else None
-            if old and hid and not battery and not reconnect and not avrcp:
+            if (
+                old
+                and (hid or audio_input)
+                and not battery
+                and not reconnect
+                and not avrcp
+            ):
                 current = dict(old)
                 if old.get("rejected") and old.get("submitted") is False:
                     # This request was verified absent on the proxy. A new
                     # explicit disable may safely retry every pending revocation.
                     current.pop("rejected", None)
                     current.pop("request_id", None)
-                    current.pop("next_hid", None)
-                    current["hid"] = True
+                    if current.pop("next_hid", False):
+                        current["hid"] = True
+                    if current.pop("next_audio_input", False):
+                        current["audio_input"] = True
+                    if hid:
+                        current["hid"] = True
+                    if audio_input:
+                        current["audio_input"] = True
                 else:
-                    current["next_hid" if old.get("submitted") else "hid"] = True
+                    if hid:
+                        current["next_hid" if old.get("submitted") else "hid"] = True
+                    if audio_input:
+                        current[
+                            "next_audio_input"
+                            if old.get("submitted")
+                            else "audio_input"
+                        ] = True
                 queue[key] = current
             elif old and not old.get("rejected"):
                 raise BridgeError("A disable request is already pending.")
@@ -1044,15 +1163,20 @@ class DeviceRegistrations:
                     "reconnect": reconnect,
                     "avrcp": avrcp,
                     "hid": hid,
+                    "audio_input": audio_input,
                     "submitted": False,
                 }
             modes = self.sessions.data.setdefault("avrcp_modes", {})
             flags = self.sessions.data.setdefault("hid_enabled", {})
             old_mode, old_flag = modes.get(key), flags.get(key)
+            mic_flags = self.sessions.data.setdefault("audio_input_enabled", {})
+            old_mic = mic_flags.get(key)
             if avrcp:
                 modes[key] = "off"
             if hid:
                 flags[key] = False
+            if audio_input:
+                mic_flags[key] = False
             try:
                 await self.sessions.save()
             except BaseException:
@@ -1066,6 +1190,11 @@ class DeviceRegistrations:
                         flags.pop(key, None)
                     else:
                         flags[key] = old_flag
+                if audio_input:
+                    if old_mic is None:
+                        mic_flags.pop(key, None)
+                    else:
+                        mic_flags[key] = old_mic
                 if old is None:
                     del queue[key]
                 else:
@@ -1073,6 +1202,8 @@ class DeviceRegistrations:
                 raise
             if hid and hid_manager:
                 hid_manager.revoking.discard(key)
+            if audio_input and audio:
+                audio.revoking.discard(key)
             self.sessions.device_changed()
 
     async def process_disable(self, key):
@@ -1117,6 +1248,8 @@ class DeviceRegistrations:
                     features = [f for f in features if f != "avrcp"]
                 if operation.get("hid"):
                     features = [f for f in features if f != "hid_input"]
+                if operation.get("audio_input"):
+                    features = [f for f in features if f != "audio_input"]
                 reconnect = (
                     "off" if operation["reconnect"] else current.get("reconnect_policy")
                 )
@@ -1163,12 +1296,13 @@ class DeviceRegistrations:
                     or result.get("config_revision") != body["config_revision"]
                 ):
                     return False
-            if operation.get("next_hid"):
+            if operation.get("next_hid") or operation.get("next_audio_input"):
                 queue[key] = {
                     "battery": False,
                     "reconnect": False,
                     "avrcp": False,
-                    "hid": True,
+                    "hid": bool(operation.get("next_hid")),
+                    "audio_input": bool(operation.get("next_audio_input")),
                     "submitted": False,
                 }
             else:

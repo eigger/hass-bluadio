@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from . import picker, services
 from .api import BridgeError, Client
+from .audio_input import AudioInputManager
 from .avrcp import AvrcpManager
 from .ble_compat import remove_adapter_entries
 from .ble_manager import BleProxyManager
@@ -71,6 +72,7 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.device_stream_tasks = {}
     entry.runtime_data.avrcp = AvrcpManager(entry.runtime_data)
     entry.runtime_data.hid = HidInputManager(entry.runtime_data)
+    entry.runtime_data.audio_input = AudioInputManager(entry.runtime_data)
     entry.runtime_data.device_streams = {
         bid: DeviceStream(
             bridge,
@@ -93,10 +95,16 @@ async def async_setup_entry(hass, entry):
     entry.async_create_background_task(
         hass, entry.runtime_data.watch_device_cleanup(), "Bluadio device cleanup"
     )
+    entry.async_create_background_task(
+        hass,
+        entry.runtime_data.audio_input.watch_cleanup(),
+        "Bluadio microphone cleanup",
+    )
     for bridge in bridges.values():
 
         def _on_bridge(bid=bridge.bridge_id):
             schedule_sync(entry.runtime_data)
+            entry.runtime_data.audio_input.device_changed()
             if ble := getattr(entry.runtime_data, "ble", None):
                 entry.async_create_background_task(
                     hass, ble.sync_bridge(bid), "Bluadio BLE sync"
@@ -174,6 +182,7 @@ async def async_remove_config_entry_device(hass, entry, device):
 async def async_unload_entry(hass, entry):
     runtime = entry.runtime_data
     runtime.closed = True
+    await runtime.audio_input.stop_all()
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         runtime.closed = False
         return False

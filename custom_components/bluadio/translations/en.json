@@ -436,6 +436,9 @@
       },
       "physical_mute": {
         "name": "Physical device mute"
+      },
+      "microphone_capturing": {
+        "name": "Microphone capturing"
       }
     },
     "select": {
@@ -562,6 +565,9 @@
       },
       "hid_input": {
         "name": "Allow HID input"
+      },
+      "microphone": {
+        "name": "Allow microphone capture"
       }
     },
     "button": {
