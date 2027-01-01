@@ -183,7 +183,7 @@ class AudioInputManager:
                         ):
                             raise BridgeError("Invalid microphone frame.")
                         await on_frame(message.data)
-                    if socket.close_code not in (1000, 1001):
+                    if socket.close_code != 1000:
                         raise BridgeError(
                             "Microphone stream failed. Check the proxy and try again."
                         )

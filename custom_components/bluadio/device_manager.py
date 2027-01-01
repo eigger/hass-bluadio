@@ -1020,6 +1020,16 @@ class DeviceRegistrations:
                 result.get("device_id") != record["device_id"]
                 or result.get("config_revision") != expected_revision + 1
                 or (
+                    audio_input_enabled is not None
+                    and (
+                        result.get("device_key") != record.get("device_key")
+                        or result.get("adapter_id") != record.get("adapter_id")
+                        or not isinstance(result.get("enabled_features"), list)
+                        or ("audio_input" in result["enabled_features"])
+                        != audio_input_enabled
+                    )
+                )
+                or (
                     learned_button is not None
                     and (
                         result.get("connected") is not True
