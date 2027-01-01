@@ -134,6 +134,13 @@ class Sessions:
         """Periodically look up uncertain outcomes; never replay a sent request."""
         while not self.closed:
             self.schedule_device_cleanup()
+            for key in tuple(self.data.get("device_actions", {})):
+                if self.closed:
+                    return
+                try:
+                    await self.device_registrations.check_connection_action(key)
+                except BridgeError:
+                    continue
             await asyncio.sleep(DEVICE_CLEANUP_INTERVAL)
 
     async def process_device_disable(self, key):

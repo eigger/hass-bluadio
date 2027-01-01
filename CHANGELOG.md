@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 · 2027-01-01
+
+- New input devices default to automatic reconnection and all standard controls for their device type. Review exclusions before saving, especially for keyboards that may send sensitive keys. Saved approvals are preserved. Pairing checks progress automatically and closing while waiting requests cancellation.
+- Mouse and trackball movement stays off by default. Add it in **Input exclusions and additions** with service 0.15.0. The default interval is 250 ms (100–5000 ms). Check the Recorder exclusion in the guide for event details.
+- Translated control labels, connection diagnostics and a notification explaining individual device removal after group restoration. Back up HA before updating. To roll back, disable movement, reinstall 0.13.0 via HACS and restore your backup if needed.
+
+새 입력 장치는 자동 재연결과 장치 종류에 맞는 기본 입력을 미리 선택합니다. 키보드는 민감한 키 입력이 포함될 수 있으니 저장 전에 제외할 입력을 확인하세요. 기존 승인 목록은 유지합니다. 페어링 상태를 자동 확인하고 대기 중 창을 닫으면 취소를 요청합니다.
+
+마우스·트랙볼 이동량은 기본 제외됩니다. 서비스 0.15.0에서 **입력 제외 및 추가**로 켤 수 있습니다. 기본 250ms, 범위 100~5000ms입니다. 상세값은 사용 안내서의 Recorder 제외 설정을 확인하세요. 입력 이름을 번역하고 연결 진단과 그룹 복원 후 개별 삭제 알림을 추가했습니다. 업데이트 전 HA를 백업하세요. 복구 시 이동량을 해제하고 HACS에서 0.13.0을 다시 설치한 뒤 필요하면 백업을 복원하세요.
+
 ## 0.13.0 · 2027-01-01
 
 - Reorganize subentry groups into **Proxies**, **Audio devices** (speakers, headsets, microphones and wired outputs) and **Input devices** (standalone HID and media-control devices). Existing `0.12.x` `Speakers` and `Bluetooth devices` groups migrate automatically while preserving device IDs, user-assigned names, `entity_id` and `unique_id` values. Legacy standalone microphone/Assist devices stay under **Audio devices**.

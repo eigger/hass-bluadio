@@ -236,6 +236,13 @@ async def test_action_timeout_never_repeats_before_lookup():
         await manager.action("proxy/did", "disconnect")
     client.request.assert_awaited_once()
     assert sessions.data["device_actions"]["proxy/did"]["action"] == "connect"
+    sessions.device_changed = lambda: None
+    await manager.check_connection_action("proxy/did")
+    assert "proxy/did" in sessions.data["device_actions"]
+    client.lookup.return_value = {"kind": "device_connect", "status": "failed"}
+    await manager.check_connection_action("proxy/did")
+    assert not sessions.data["device_actions"]
+    client.request.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -439,7 +446,7 @@ async def test_cleanup_watcher_rechecks_without_an_event(monkeypatch):
     from custom_components.bluadio import sessions as session_module
 
     monkeypatch.setattr(session_module, "DEVICE_CLEANUP_INTERVAL", 0.01)
-    runtime = SimpleNamespace(closed=False, schedule_device_cleanup=Mock())
+    runtime = SimpleNamespace(closed=False, data={}, schedule_device_cleanup=Mock())
     task = asyncio.create_task(session_module.Sessions.watch_device_cleanup(runtime))
     await asyncio.sleep(0.04)
     runtime.closed = True
