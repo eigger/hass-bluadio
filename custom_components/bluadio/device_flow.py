@@ -28,6 +28,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         self.remove_label = None
         self.settings_key = None
         self.settings_revision = None
+        self.hid_label = None
         self.rt = None
 
     @property
@@ -471,6 +472,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     (record.get("name") or "Bluetooth device")
                     + " · "
                     + self.runtime.proxy_choice(record["bridge_id"])
+                    + " · "
+                    + record["device_id"][:8]
                 )
         if not options:
             return self.async_abort(reason="hid_unavailable")
@@ -482,6 +485,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         if user_input.get("device") not in options:
             return self.async_abort(reason="hid_unavailable")
         self.settings_key = user_input["device"]
+        self.hid_label = options[self.settings_key]
         record = self.runtime.data["bluetooth_devices"][self.settings_key]
         device = self.runtime.device_streams[record["bridge_id"]].devices[
             record["device_id"]
@@ -527,6 +531,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         )
         return self.async_show_form(
             step_id="hid_controls",
+            description_placeholders={"device": self.hid_label},
             data_schema=vol.Schema(
                 {
                     vol.Optional(

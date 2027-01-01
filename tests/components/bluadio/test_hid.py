@@ -77,12 +77,25 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         await switch.async_turn_on()
     assert not calls
     approved = ["key_f1", "key_playpause", "rel_wheel", "abs_x", "btn_south"]
+    other_id = "11111111-0000-4000-8000-000000000020"
+    other_key = old.bid + "/" + other_id
+    rt.data["bluetooth_devices"][other_key] = {
+        **rt.data["bluetooth_devices"][key],
+        "device_id": other_id,
+    }
+    stream.devices[other_id] = {**device, "device_id": other_id}
     flow = hass.config_entries.subentries
     form = await flow.async_init(
         (entry.entry_id, "bluetooth_device"), context={"source": "user"}
     )
     form = await flow.async_configure(form["flow_id"], {"action": "hid_controls"})
+    options = next(iter(form["data_schema"].schema.values())).container
+    assert options[key] != options[other_key]
+    assert (
+        device["device_id"][:8] in options[key] and other_id[:8] in options[other_key]
+    )
     form = await flow.async_configure(form["flow_id"], {"device": key})
+    assert form["description_placeholders"]["device"] == options[key]
     assert form["step_id"] == "hid_controls" and "controls" in str(form["data_schema"])
     done = await flow.async_configure(
         form["flow_id"],
@@ -493,3 +506,109 @@ async def test_failed_control_revocation_blocks_input_locally(contract):
             "key", device["config_revision"], True, False, hid_controls=[]
         )
     assert "key" in sessions.hid.revoking
+
+
+async def test_hid_disable_retries_rejected_cleanup_without_losing_flags(contract):
+    from unittest.mock import AsyncMock, Mock
+
+    from custom_components.bluadio.device_manager import DeviceRegistrations
+
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device["enabled_features"] = ["battery", "avrcp", "hid_input"]
+    writes = []
+
+    async def request(method, path, body=None):
+        if method == "GET":
+            return device
+        writes.append(body)
+        return {
+            "device_id": device["device_id"],
+            "config_revision": body["config_revision"],
+        }
+
+    bridge = SimpleNamespace(
+        last_update_success=True,
+        data={
+            "capabilities": ["bluetooth_devices", "hid_input"],
+            "scopes": ["control"],
+        },
+        client=SimpleNamespace(request=request),
+    )
+    record = {
+        "bridge_id": "bid",
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+    }
+    rejected = {
+        "battery": True,
+        "reconnect": True,
+        "avrcp": True,
+        "hid": False,
+        "next_hid": True,
+        "submitted": False,
+        "request_id": "old",
+        "rejected": "stale_revision",
+    }
+    sessions = SimpleNamespace(
+        bridges={"bid": bridge},
+        data={
+            "bluetooth_devices": {"key": record},
+            "device_disable": {"key": rejected},
+            "hid_enabled": {"key": True},
+        },
+        save=AsyncMock(),
+        device_changed=Mock(),
+    )
+    manager = DeviceRegistrations(sessions)
+    await manager.queue_disable("key", False, False, hid=True)
+    pending = sessions.data["device_disable"]["key"]
+    assert sessions.data["hid_enabled"]["key"] is False
+    assert (
+        pending["battery"]
+        and pending["reconnect"]
+        and pending["avrcp"]
+        and pending["hid"]
+    )
+    assert (
+        pending["submitted"] is False
+        and "request_id" not in pending
+        and "rejected" not in pending
+    )
+    assert await manager.process_disable("key")
+    assert writes[0]["request_id"] != "old"
+    assert (
+        writes[0]["enabled_features"] == [] and writes[0]["reconnect_policy"] == "off"
+    )
+
+
+async def test_hid_disable_keeps_uncertain_rejected_operation_blocked():
+    from unittest.mock import AsyncMock, Mock
+
+    from custom_components.bluadio.device_manager import DeviceRegistrations
+
+    original = {
+        "battery": True,
+        "reconnect": False,
+        "avrcp": False,
+        "submitted": True,
+        "request_id": "uncertain",
+        "rejected": "busy",
+    }
+    sessions = SimpleNamespace(
+        data={
+            "bluetooth_devices": {"key": {}},
+            "device_disable": {"key": original},
+            "hid_enabled": {"key": True},
+        },
+        save=AsyncMock(),
+        device_changed=Mock(),
+    )
+    manager = DeviceRegistrations(sessions)
+    await manager.queue_disable("key", False, False, hid=True)
+    pending = sessions.data["device_disable"]["key"]
+    assert pending["submitted"] is True and pending["request_id"] == "uncertain"
+    assert pending["rejected"] == "busy" and pending["next_hid"] is True
+    assert sessions.data["hid_enabled"]["key"] is False

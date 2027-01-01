@@ -345,7 +345,7 @@
         },
         "hid_controls": {
           "title": "Approve HID controls",
-          "description": "Only selected controls are delivered. Keyboard input can be sensitive, so select only what you need. Turn on the HID input switch separately.",
+          "description": "Only selected controls from {device} are delivered. Keyboard input can be sensitive, so select only what you need. Turn on the HID input switch separately.",
           "data": {
             "controls": "Approved controls"
           }

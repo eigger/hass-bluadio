@@ -867,7 +867,15 @@ class DeviceRegistrations:
             old = dict(queue[key]) if key in queue else None
             if old and hid and not battery and not reconnect and not avrcp:
                 current = dict(old)
-                current["next_hid" if old.get("submitted") else "hid"] = True
+                if old.get("rejected") and old.get("submitted") is False:
+                    # This request was verified absent on the proxy. A new
+                    # explicit disable may safely retry every pending revocation.
+                    current.pop("rejected", None)
+                    current.pop("request_id", None)
+                    current.pop("next_hid", None)
+                    current["hid"] = True
+                else:
+                    current["next_hid" if old.get("submitted") else "hid"] = True
                 queue[key] = current
             elif old and not old.get("rejected"):
                 raise BridgeError("A disable request is already pending.")
