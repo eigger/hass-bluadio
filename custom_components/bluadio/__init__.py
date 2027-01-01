@@ -104,6 +104,7 @@ async def async_setup_entry(hass, entry):
 
         def _on_bridge(bid=bridge.bridge_id):
             schedule_sync(entry.runtime_data)
+            entry.runtime_data.audio_input.device_changed()
             if ble := getattr(entry.runtime_data, "ble", None):
                 entry.async_create_background_task(
                     hass, ble.sync_bridge(bid), "Bluadio BLE sync"

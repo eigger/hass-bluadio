@@ -70,6 +70,8 @@ def rig():
 
 
 class Socket:
+    close_code = 1000
+
     async def close(self):
         pass
 
@@ -133,7 +135,11 @@ async def test_one_session_validates_frames_and_stops_without_storing_audio():
 async def test_unknown_creation_is_not_repeated_and_reconciles_by_lookup():
     manager, client, _ = rig()
     client.request.side_effect = BridgeError("connection lost")
-    client.lookup.return_value = {"kind": "audio_input_session", "status": "pending"}
+    client.lookup.return_value = {
+        "kind": "audio_input_session",
+        "status": "pending",
+        "device_id": "device",
+    }
     with pytest.raises(BridgeError):
         await manager.capture("proxy/device", "out", AsyncMock())
     assert client.request.await_count == 1
@@ -143,6 +149,7 @@ async def test_unknown_creation_is_not_repeated_and_reconciles_by_lookup():
         "kind": "audio_input_session",
         "status": "succeeded",
         "session_id": "session",
+        "device_id": "device",
     }
     client.request.side_effect = None
     client.request.return_value = {"session_id": "session", "status": "stopped"}
@@ -165,6 +172,47 @@ async def test_capture_requires_approval_and_separate_output():
     with pytest.raises(BridgeError):
         await manager.capture("proxy/device", "out", AsyncMock())
     client.request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["abnormal_close", "text", "error"])
+async def test_abnormal_streams_raise_sanitized_error(mode):
+    manager, client, _ = rig()
+    client.request.side_effect = [
+        {
+            "session_id": "session",
+            "stream_token": "private",
+            "device_id": "device",
+            "adapter_id": "adapter",
+            "status": "waiting",
+            "connection_epoch": "epoch",
+            "sample_rate": 16000,
+            "channels": 1,
+            "format": "pcm_s16le",
+            "frame_ms": 20,
+            "frame_bytes": 640,
+        },
+        {"session_id": "session", "status": "stopped"},
+    ]
+
+    class FailedSocket(Socket):
+        close_code = 1011 if mode == "abnormal_close" else 1000
+
+        async def __anext__(self):
+            if mode == "abnormal_close":
+                raise StopAsyncIteration
+            return SimpleNamespace(
+                type=aiohttp.WSMsgType.TEXT
+                if mode == "text"
+                else aiohttp.WSMsgType.ERROR,
+                data="private server detail",
+            )
+
+    client.session.ws_connect = Mock(return_value=FailedSocket())
+    with pytest.raises(BridgeError) as error:
+        await manager.capture("proxy/device", "out", AsyncMock())
+    assert "private" not in str(error.value)
+    assert client.request.await_args.args[0] == "DELETE"
 
 
 @pytest.mark.asyncio
@@ -219,6 +267,49 @@ async def test_revocation_cancels_active_delivery_and_stops_session():
         "DELETE",
         "audio-input/sessions/session",
     )
+
+
+@pytest.mark.asyncio
+async def test_bridge_loss_cancels_blocked_consumer_and_defers_cleanup():
+    manager, client, stream = rig()
+    client.request.side_effect = [
+        {
+            "session_id": "session",
+            "stream_token": "private",
+            "device_id": "device",
+            "adapter_id": "adapter",
+            "status": "waiting",
+            "connection_epoch": "epoch",
+            "sample_rate": 16000,
+            "channels": 1,
+            "format": "pcm_s16le",
+            "frame_ms": 20,
+            "frame_bytes": 640,
+        },
+        {"session_id": "session", "status": "stopped"},
+    ]
+    client.session.ws_connect = Mock(return_value=Socket())
+    entered = asyncio.Event()
+
+    async def on_frame(frame):
+        entered.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(manager.capture("proxy/device", "out", on_frame))
+    await entered.wait()
+    stream.bridge.last_update_success = False
+    manager.device_changed()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client.request.await_count == 1
+    assert manager.sessions.data["audio_input_pending"]
+    stream.bridge.last_update_success = True
+    stream.bridge.data["capabilities"].remove("audio_input")
+    await manager.reconcile("proxy/device")
+    assert client.request.await_count == 1
+    stream.bridge.data["capabilities"].append("audio_input")
+    await manager.reconcile("proxy/device")
+    assert not manager.sessions.data["audio_input_pending"]
 
 
 async def test_microphone_platforms_default_off_and_show_confirmed_capture(

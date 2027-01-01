@@ -17,6 +17,7 @@ class AudioInputManager:
         self.sessions = sessions
         self.tasks = {}
         self.sockets = {}
+        self.stop_tasks = {}
         self.targets = {}
         self.revoking = set()
         self.lock = asyncio.Lock()
@@ -73,7 +74,11 @@ class AudioInputManager:
                 )
             record, stream, epoch = valid
             request_id = str(uuid4())
-            operation = {"request_id": request_id, "bridge_id": record["bridge_id"]}
+            operation = {
+                "request_id": request_id,
+                "bridge_id": record["bridge_id"],
+                "device_id": record["device_id"],
+            }
             pending[key] = operation
             try:
                 await self.sessions.save()
@@ -169,13 +174,19 @@ class AudioInputManager:
                         if not self.valid(key, output_id, epoch):
                             raise BridgeError("Microphone connection changed.")
                         if message.type != aiohttp.WSMsgType.BINARY:
-                            break
+                            raise BridgeError(
+                                "Microphone stream failed. Check the proxy and try again."
+                            )
                         if (
                             not isinstance(message.data, bytes)
                             or len(message.data) != 640
                         ):
                             raise BridgeError("Invalid microphone frame.")
                         await on_frame(message.data)
+                    if socket.close_code not in (1000, 1001):
+                        raise BridgeError(
+                            "Microphone stream failed. Check the proxy and try again."
+                        )
         finally:
             self.tasks.pop(key, None)
             self.targets.pop(key, None)
@@ -191,16 +202,11 @@ class AudioInputManager:
             task.cancel()
             socket = self.sockets.get(key)
             if socket:
-                with suppress(aiohttp.ClientError, TimeoutError):
+                with suppress(Exception):
                     await asyncio.wait_for(socket.close(), timeout=2)
             done, _ = await asyncio.wait({task}, timeout=3)
             if done:
-                with suppress(
-                    asyncio.CancelledError,
-                    BridgeError,
-                    aiohttp.ClientError,
-                    TimeoutError,
-                ):
+                with suppress(asyncio.CancelledError, Exception):
                     task.result()
 
     async def stop_all(self):
@@ -213,6 +219,12 @@ class AudioInputManager:
             target = self.targets.get(key)
             if not target or not self.valid(key, *target):
                 task.cancel()
+                if key not in self.stop_tasks:
+                    stop_task = asyncio.create_task(self.stop(key))
+                    self.stop_tasks[key] = stop_task
+                    stop_task.add_done_callback(
+                        lambda done, key=key: self.stop_tasks.pop(key, None)
+                    )
 
     async def reconcile(self, key):
         """Stop a known session or look up an uncertain creation; never resend it."""
@@ -221,12 +233,22 @@ class AudioInputManager:
             if not operation or key in self.tasks:
                 return
             bridge = self.sessions.bridges.get(operation["bridge_id"])
-            if not bridge:
+            if (
+                not bridge
+                or not bridge.last_update_success
+                or not isinstance(bridge.data, dict)
+                or not isinstance(bridge.data.get("capabilities"), list)
+                or "audio_input" not in bridge.data["capabilities"]
+                or not isinstance(bridge.data.get("scopes"), list)
+                or "control" not in bridge.data["scopes"]
+            ):
                 return
             session_id = operation.get("session_id")
             if not session_id:
                 result = await bridge.client.lookup(operation["request_id"])
-                if result.get("kind") != "audio_input_session":
+                if result.get("kind") != "audio_input_session" or result.get(
+                    "device_id"
+                ) != operation.get("device_id"):
                     return
                 if (
                     result.get("status") in ("failed", "cancelled")
