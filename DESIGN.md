@@ -69,16 +69,19 @@
 - 일반 unload에서는 갱신을 멈추고 정리 요청을 제한 시간 안에 보낸 뒤 미해결 기록을 보존한다. 관리 화면의 프록시 삭제는 관련 경로 정리 후 DELETE /v1/session으로 토큰을 폐기한다. HA 통합 전체 삭제 시 도달 불가능한 장치는 로컬 bluadio revoke로 권한을 무효화하도록 안내한다. 단순 재시작에서는 토큰을 폐기하지 않는다.
 - 이전 소유자가 분실되거나 물리적으로 고장 난 경우 시간만으로 소유권을 넘기지 않는다. 장치 전원 및 네트워크 격리와 기존 인증 정보 폐기를 관리자가 확인한 뒤에만 복구 절차를 진행한다. 기존 장치를 다시 쓰려면 로컬 초기화와 재등록이 필요하다. 확인할 수 없으면 복구 대기를 유지한다.
 
-## 프록시와 스피커 그룹
+## 프록시·오디오 장치·입력 장치 그룹
 
-통합 항목 하나에 config subentry 두 개를 둔다. 기본 제목은 HA 언어에 따라 프록시·스피커 또는 Proxies·Speakers다. 스피커가 어느 프록시에서 재생되든 두 그룹은 대등하다. 재생할 수 있는 프록시가 하나로 정해진 스피커(경로가 하나이거나 고정)만 그 프록시를 via_device로 표시한다. 자동 선택이면 비운다. 이 표시는 등록된 경로를 뜻하며 현재 연결이나 소유권의 근거로 쓰지 않는다.
+통합 항목 하나에 config subentry 세 개를 둔다. 기본 제목은 HA 언어에 따라 프록시·오디오 장치·입력 장치 또는 Proxies·Audio devices·Input devices다. 스피커가 어느 프록시에서 재생되든 그룹은 대등하다. 재생할 수 있는 프록시가 하나로 정해진 스피커(경로가 하나이거나 고정)만 그 프록시를 via_device로 표시한다. 자동 선택이면 비운다. 이 표시는 등록된 경로를 뜻하며 현재 연결이나 소유권의 근거로 쓰지 않는다.
 
 | 그룹 | unique_id | 소속 기기와 엔티티 | 설정 |
 |---|---|---|---|
 | proxy | group:proxy | 프록시 기기별 지원되는 update, 업데이트 확인 button(`EntityCategory.CONFIG`)과 아래 진단 센서 | 추가·재등록. 같은 호스트는 포트로 구분한다. |
-| speaker | group:speaker | 승인된 스피커 기기와 각 media_player, 블루투스 연결 유지 설정 switch(`EntityCategory.CONFIG`), 코덱 또는 유선 형식 선택 select(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 아래 진단 센서 | 추가·스피커 선택·이름과 경로 변경. 동명 기기는 짧은 ID로 구분한다. |
+| audio | group:audio | 승인된 스피커·헤드셋·마이크·유선 출력 기기와 각 media_player, 블루투스 연결 유지 설정 switch(`EntityCategory.CONFIG`), 코덱 또는 유선 형식 선택 select(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 연결된 Bluetooth 기능(배터리·AVRCP·HID·마이크·Assist·원래 출력 복구), 아래 진단 센서 | 실시간 검색·승인(스피커/기능/PIN)·역할 선택·이전 등록 확인·재구성(출력·역할·HID·버튼·Assist·연결). 동명 기기는 짧은 ID로 구분한다. |
+| input | group:input | 독립 HID·미디어 제어 장치와 연결 상태·배터리·AVRCP·HID 엔티티(마이크·Assist·원래 출력 복구 제외) | 실시간 검색·승인(PIN)·역할 선택·이전 등록 확인·재구성(역할·HID·버튼·연결). |
 
-등록·경로·인증은 entry.data.speakers와 entry.data.bridges에, 미확정 작업·임대·세대는 기존 Store에 둔다. 그룹 data는 비운다. HA 기기별 이름과 영역을 보존한다. 그룹 이름 변경은 원격 이름이나 페어링에 영향을 주지 않는다. Zeroconf와 기존 통합 재등록 경로도 유지한다.
+기존 `0.12.x`의 `group:speaker` 및 `group:bluetooth_device` 하위 항목은 설정 시 기기와 모든 엔티티(`MEMBERS` 및 `DEVICE_MEMBERS`)를 먼저 옮긴 뒤 제거한다. `group` 기록이 없는 단독 마이크·Assist 장치는 `audio` 그룹으로 유지한다. 마이크나 Bluetooth 기능을 먼저 등록하고 나중에 출력을 추가해도 예약된 `speaker_id`로 같은 HA 기기와 엔티티에 합친다.
+
+등록·경로·인증은 entry.data.speakers와 entry.data.bridges에, 미확정 작업·임대·세대·Bluetooth 장치 기록은 기존 Store에 둔다. 그룹 data는 비운다. HA 기기별 이름과 영역을 보존한다. 그룹 이름 변경은 원격 이름이나 페어링에 영향을 주지 않는다. 기기 제거는 HA 기기 페이지의 **삭제**(`async_remove_config_entry_device`)로 일원화하며, 출력 삭제는 연결된 Bluetooth 등록을 먼저 확인 삭제하고 그룹 삭제는 원격 삭제 없이 해당 그룹과 엔티티만 복구한다. Zeroconf와 기존 통합 재등록 경로도 유지한다.
 
 ### 프록시 선택과 진단 센서
 

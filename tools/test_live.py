@@ -264,10 +264,16 @@ async def test_proxy(tmp_path):
         rt = entry.runtime_data
         assert len(rt.bridges) == 3
         flow = hass.config_entries.subentries
-        speaker = (entry.entry_id, "speaker")
+        speaker = (entry.entry_id, "audio")
 
-        async def add():
+        async def add(bid=None):
             form = await flow.async_init(speaker, context={"source": "user"})
+            if form.get("step_id") == "discover":
+                bid = bid or next(iter(peers))
+                aid = rt.bridges[bid].data["candidates"][0]["adapter_id"]
+                form = await flow.async_configure(
+                    form["flow_id"], {"adapter": bid + "/" + aid}
+                )
             assert form["step_id"] == "user", form
             await listed(form["flow_id"])
             return form["flow_id"]
@@ -290,11 +296,11 @@ async def test_proxy(tmp_path):
 
         async def edit(sid, **values):
             (sub,) = [
-                s for s in entry.subentries.values() if s.unique_id == "group:speaker"
+                s for s in entry.subentries.values() if s.unique_id == "group:audio"
             ]
             context = {"source": "reconfigure", "subentry_id": sub.subentry_id}
             form = await flow.async_init(speaker, context=context)
-            form = await flow.async_configure(form["flow_id"], {"speaker": sid})
+            form = await flow.async_configure(form["flow_id"], {"device": sid})
             result = await flow.async_configure(form["flow_id"], values)
             assert result["reason"] == "reconfigure_successful", result
 
@@ -313,13 +319,15 @@ async def test_proxy(tmp_path):
             candidate = next(
                 c for c in b.data["candidates"] if not extended or c["name"] == name
             )
-            fid = await add()
+            fid = await add(bid)
             pick = "/".join([bid, candidate["adapter_id"], candidate["device_key"]])
             result = await configure(fid, {"candidate": pick})
+            if result.get("step_id") == "approve":
+                result = await configure(fid, {"speaker": True, "features": False})
             assert result.get("reason") == "added", result
             await hass.async_block_till_done()
 
-        # Scan again runs on every proxy and keeps the list.
+        # Scan again runs on the selected proxy and keeps the list.
         fid = await add()
         for fake, _, _, _ in peers.values():
             fake.scan_time = 1

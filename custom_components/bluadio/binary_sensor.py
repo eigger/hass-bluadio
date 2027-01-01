@@ -9,7 +9,15 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
 from .hid import detail_events_allowed
-from .registry import PROXY, SPEAKER, device_subentry, group, speaker_device
+from .registry import (
+    AUDIO,
+    INPUT,
+    PROXY,
+    SPEAKER,
+    device_subentry,
+    group,
+    speaker_device,
+)
 from .volume import physical_volume_state
 
 
@@ -22,7 +30,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             not speaker
             or speaker.get("output_type")
             or speaker.get("deleting")
-            or not (sub := group(entry, SPEAKER))
+            or not (sub := group(entry, AUDIO))
         ):
             return
         async_add_entities(
@@ -74,6 +82,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             )
             if (
                 key not in added_captures
+                and record.get("group") != INPUT
                 and isinstance(device, dict)
                 and "audio_input" in stream.bridge.data.get("capabilities", [])
                 and isinstance(device.get("capabilities"), list)

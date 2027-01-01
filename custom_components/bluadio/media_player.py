@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 from yarl import URL
 
 from .api import BridgeError
-from .registry import SPEAKER, group, speaker_device
+from .registry import AUDIO, group, speaker_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def add(key):
         speaker = entry.data["speakers"][key]
-        if speaker.get("deleting") or not (sub := group(entry, SPEAKER)):
+        if speaker.get("deleting") or not (sub := group(entry, AUDIO)):
             return  # Deleted while this platform was being set up.
         async_add_entities(
             [Player(key, sessions)],

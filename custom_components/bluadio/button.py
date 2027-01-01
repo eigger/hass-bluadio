@@ -7,7 +7,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import PROXY, device_subentry, group
+from .registry import INPUT, PROXY, device_subentry, group
 from .update import eligible
 
 
@@ -60,6 +60,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             stream = sessions.device_streams.get(record["bridge_id"])
             if (
                 key not in added_recovery
+                and record.get("group") != INPUT
                 and stream
                 and stream.supported()
                 and "output_recovery" in stream.bridge.data.get("capabilities", [])

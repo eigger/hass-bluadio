@@ -75,9 +75,9 @@ async def old(hass, contract, mock_config_entry, monkeypatch):
 
 def check_linked(hass, old):
     entry = old.entry
-    subentry = group(entry, "speaker")
-    assert len(entry.subentries) == 2
-    assert subentry.title == "Speakers"
+    subentry = group(entry, "audio")
+    assert len(entry.subentries) == 3
+    assert subentry.title == "Audio devices"
     assert entry.data["speakers"] == {SID: old.record}
     entity = er.async_get(hass).async_get(old.entity.entity_id)
     assert entity.id == old.entity.id and entity.unique_id == SID
@@ -155,7 +155,8 @@ async def test_speaker_added_after_a_downgrade(hass, old):
     assert not entry.data["speakers"]["new"].get("deleting")
     assert {s.unique_id for s in entry.subentries.values()} == {
         "group:proxy",
-        "group:speaker",
+        "group:audio",
+        "group:input",
     }
     assert not old.peer.count("DELETE", "")
 
@@ -189,7 +190,7 @@ async def test_deletion_begun_by_an_older_version(hass, old):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
-    assert not entry.data["speakers"] and len(entry.subentries) == 2
+    assert not entry.data["speakers"] and len(entry.subentries) == 3
     assert not old.peer.state["speakers"]
     assert not er.async_get(hass).async_get(old.entity.entity_id)
 
@@ -295,7 +296,7 @@ async def test_deleting_while_another_route_is_pairing(hass, old):
     await until(lambda: not entry.data["speakers"])
     await settled(hass, entry)
     assert not any(left(hass, entry, peer))
-    assert len(entry.subentries) == 2
+    assert len(entry.subentries) == 3
 
 
 async def test_deleting_from_the_device_page(hass, old, remove):
@@ -303,13 +304,13 @@ async def test_deleting_from_the_device_page(hass, old, remove):
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert (await remove(hass, entry, SID))["success"]
     await settled(hass, entry)
-    assert not any(left(hass, entry, peer)) and len(entry.subentries) == 2
+    assert not any(left(hass, entry, peer)) and len(entry.subentries) == 3
 
 
 async def test_renaming_on_the_integration_page(hass, old):
     entry, peer = old.entry, old.peer
     assert await hass.config_entries.async_setup(entry.entry_id)
-    subentry = group(entry, "speaker")
+    subentry = group(entry, "audio")
     hass.config_entries.async_update_subentry(entry, subentry, title="Rooms")
     await settled(hass, entry)
     assert entry.data["speakers"][SID]["name"] == "Room"
@@ -335,8 +336,8 @@ async def test_pairing_confirmed_after_closing_adds_one_subentry(hass, rig):  # 
     assert await reload
     await settled(hass, entry)
     (sid,) = entry.data["speakers"]
-    subentry = group(entry, "speaker")
-    assert subentry.unique_id == "group:speaker" and sid in entry.data["speakers"]
+    subentry = group(entry, "audio")
+    assert subentry.unique_id == "group:audio" and sid in entry.data["speakers"]
     assert len(hass.states.async_all("media_player")) == 1
 
 
@@ -458,7 +459,7 @@ async def test_speaker_without_a_route_stays_and_reconnects(hass, old, two, remo
     result = await finish(hass, *await approve(hass, entry, peer))
     assert result["reason"] == "added"
     await hass.async_block_till_done()
-    assert list(entry.data["speakers"]) == [SID] and len(entry.subentries) == 2
+    assert list(entry.data["speakers"]) == [SID] and len(entry.subentries) == 3
     assert hass.states.get(old.entity.entity_id).state == "idle"
 
 
@@ -555,7 +556,7 @@ async def test_deleted_while_not_loaded_with_an_open_pairing(hass, old):
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
-    assert len(entry.subentries) == 2
+    assert len(entry.subentries) == 3
     assert not any(left(hass, entry, peer))
 
 
@@ -605,13 +606,13 @@ async def test_deleting_during_a_retried_rename(hass, old):
 async def test_settings_open_while_the_speaker_is_deleted(hass, old):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)
-    subentry = group(entry, "speaker")
+    subentry = group(entry, "audio")
     flow = hass.config_entries.subentries
     form = await flow.async_init(
-        (entry.entry_id, "speaker"),
+        (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
-    form = await flow.async_configure(form["flow_id"], {"speaker": SID})
+    form = await flow.async_configure(form["flow_id"], {"device": SID})
     delete(hass, entry, SID)
     await settled(hass, entry)
     result = await flow.async_configure(form["flow_id"], {"name": "Late"})
@@ -633,7 +634,7 @@ async def test_registry_entries_moved_back_by_a_downgrade(hass, old):
     check_linked(hass, old)
 
 
-@pytest.mark.parametrize("kind", ["proxy", "speaker"])
+@pytest.mark.parametrize("kind", ["proxy", "audio", "input"])
 async def test_group_removal_keeps_registration(hass, old, kind):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -644,7 +645,7 @@ async def test_group_removal_keeps_registration(hass, old, kind):
     await hass.async_block_till_done()
     assert entry.data == cfg
     assert not old.peer.count("DELETE", "")
-    assert len(entry.subentries) == 2
+    assert len(entry.subentries) == 3
     assert len(hass.states.async_all("media_player")) == 1
     assert len(hass.states.async_all("switch")) == 1
     assert hass.states.get(old.entity.entity_id)
@@ -652,7 +653,7 @@ async def test_group_removal_keeps_registration(hass, old, kind):
     assert er.async_get(hass).async_get(old.entity.entity_id).id == old.entity.id
 
 
-async def test_two_groups_and_individual_removal(hass, old, remove):
+async def test_three_groups_and_individual_removal(hass, old, remove):
     entry = old.entry
     second = dict(old.record, name="Second", device_key="bc" * 32, routes={})
     hass.config_entries.async_update_entry(
@@ -662,8 +663,8 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     await settled(hass, entry)
     devices = dr.async_get(hass)
     entities = er.async_get(hass)
-    ids = {kind: group(entry, kind).subentry_id for kind in ("proxy", "speaker")}
-    assert len(entry.subentries) == 2
+    ids = {kind: group(entry, kind).subentry_id for kind in ("proxy", "audio", "input")}
+    assert len(entry.subentries) == 3
     members = er.async_entries_for_config_entry(entities, entry.entry_id)
     assert {x.domain for x in members} == {
         "binary_sensor",
@@ -676,7 +677,7 @@ async def test_two_groups_and_individual_removal(hass, old, remove):
     }
     for record in members:
         proxy = record.unique_id.startswith(old.bid)
-        target = ids["proxy" if proxy else "speaker"]
+        target = ids["proxy" if proxy else "audio"]
         assert record.config_subentry_id == target
         assert devices.async_get(record.device_id).config_subentry_id == target
     assert len(hass.states.async_all("switch")) == 2
@@ -709,7 +710,7 @@ async def test_proxy_group_flow(hass, old):
         flow.async_abort(form["flow_id"])
 
 
-@pytest.mark.parametrize("kind", ["speaker", "proxy"])
+@pytest.mark.parametrize("kind", ["audio", "proxy"])
 async def test_group_recovery_preserves_active_lease(hass, old, kind):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -719,7 +720,7 @@ async def test_group_recovery_preserves_active_lease(hass, old, kind):
     old.peer.calls.clear()
     hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
     await settled(hass, entry)
-    assert len(entry.subentries) == 2 and entry.runtime_data is rt
+    assert len(entry.subentries) == 3 and entry.runtime_data is rt
     assert rt.owners[key]["lease_id"] == lease
     assert not old.peer.count("DELETE", "")
     assert hass.states.get(old.entity.entity_id)
@@ -1002,3 +1003,270 @@ async def test_delay_reports(hass, old):
     state.update(connection="disconnected")
     await bridge.async_refresh()
     assert hass.states.get(support).state == "unconfirmed"
+
+
+async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old):
+    """0.12.x group:speaker and group:bluetooth_device migrate cleanly to audio/input."""
+    from custom_components.bluadio.sessions import Records
+
+    entry = old.entry
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+
+    def add_group(kind):
+        sub = ConfigSubentry(
+            data=MappingProxyType({}),
+            subentry_type=kind,
+            title=kind,
+            unique_id="group:" + kind,
+        )
+        hass.config_entries.async_add_subentry(entry, sub)
+        return sub.subentry_id
+
+    speaker_sub = add_group("speaker")
+    bt_sub = add_group("bluetooth_device")
+
+    headset_key = f"{old.bid}/headset"
+    mic_key = f"{old.bid}/mic"
+    hid_key = f"{old.bid}/hid"
+
+    def move_dev(device_id, sub_id):
+        device = devices.async_get(device_id)
+        if hasattr(device, "config_subentry_id"):
+            devices.async_update_device(device_id, new_config_subentry_id=sub_id)
+        else:
+            devices.async_update_device(
+                device_id,
+                add_config_entry_id=entry.entry_id,
+                add_config_subentry_id=sub_id,
+            )
+
+    def create_ent(platform, uid, dev_id, sub_id):
+        return entities.async_get_or_create(
+            platform,
+            "bluadio",
+            uid,
+            config_entry=entry,
+            config_subentry_id=sub_id,
+            device_id=dev_id,
+        )
+
+    # Speaker + linked headset entities under legacy group:speaker.
+    # Move entities before the device, matching HA's subentry ownership rules.
+    entities.async_update_entity(old.entity.entity_id, config_subentry_id=speaker_sub)
+    move_dev(old.device.id, speaker_sub)
+    speaker_ents = [old.entity]
+    for platform, suffix in (
+        ("sensor", "-output-audio"),
+        ("sensor", "-output-comparison"),
+        ("sensor", "-delay_reporting"),
+        ("sensor", "-bluetooth_delay"),
+    ):
+        speaker_ents.append(
+            create_ent(platform, SID + suffix, old.device.id, speaker_sub)
+        )
+    for platform, suffix in (
+        ("binary_sensor", "-device-connection"),
+        ("sensor", "-battery"),
+        ("switch", "-microphone"),
+        ("assist_satellite", "-assist"),
+        ("button", "-device-restore-output"),
+    ):
+        speaker_ents.append(
+            create_ent(platform, headset_key + suffix, old.device.id, speaker_sub)
+        )
+
+    # Standalone legacy microphone (no group field, audio_input_enabled=True) -> audio.
+    mic_dev = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=bt_sub,
+        identifiers={("bluadio", "bluetooth:" + mic_key)},
+        name="Mic",
+    )
+    devices.async_update_device(mic_dev.id, name_by_user="Desk mic")
+    mic_ents = [
+        create_ent("binary_sensor", mic_key + "-device-connection", mic_dev.id, bt_sub),
+        create_ent("switch", mic_key + "-microphone", mic_dev.id, bt_sub),
+    ]
+
+    # Standalone HID device (no group field, no audio markers) -> input.
+    hid_dev = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=bt_sub,
+        identifiers={("bluadio", "bluetooth:" + hid_key)},
+        name="Remote",
+    )
+    devices.async_update_device(hid_dev.id, name_by_user="Living remote")
+    hid_ents = [
+        create_ent("binary_sensor", hid_key + "-device-connection", hid_dev.id, bt_sub),
+        create_ent("event", hid_key + "-hid", hid_dev.id, bt_sub),
+        create_ent("switch", hid_key + "-hid", hid_dev.id, bt_sub),
+        create_ent("button", hid_key + "-device-connect", hid_dev.id, bt_sub),
+    ]
+
+    store = Records(hass, f"bluadio.{entry.entry_id}")
+    await store.async_save(
+        {
+            "generations": {},
+            "owners": {},
+            "pending": {},
+            "bluetooth_devices": {
+                headset_key: {
+                    "bridge_id": old.bid,
+                    "device_id": "headset",
+                    "adapter_id": "adapter-demo",
+                    "device_key": old.record["device_key"],
+                    "speaker_id": SID,
+                    "name": "Room",
+                },
+                mic_key: {
+                    "bridge_id": old.bid,
+                    "device_id": "mic",
+                    "adapter_id": "adapter-demo",
+                    "device_key": "ab" * 32,
+                    "speaker_id": None,
+                    "name": "Mic",
+                },
+                hid_key: {
+                    "bridge_id": old.bid,
+                    "device_id": "hid",
+                    "adapter_id": "adapter-demo",
+                    "device_key": "cd" * 32,
+                    "speaker_id": None,
+                    "name": "Remote",
+                },
+            },
+            "audio_input_enabled": {mic_key: True},
+        }
+    )
+
+    for _ in range(2):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await settled(hass, entry)
+        assert {s.unique_id for s in entry.subentries.values()} == {
+            "group:proxy",
+            "group:audio",
+            "group:input",
+        }
+        audio_sub = group(entry, "audio").subentry_id
+        input_sub = group(entry, "input").subentry_id
+
+        for dev, expected_name, expected_sub in (
+            (old.device, "My room", audio_sub),
+            (mic_dev, "Desk mic", audio_sub),
+            (hid_dev, "Living remote", input_sub),
+        ):
+            current = devices.async_get(dev.id)
+            assert current is not None and current.name_by_user == expected_name
+            if hasattr(current, "config_subentry_id"):
+                assert current.config_subentry_id == expected_sub
+            else:
+                assert current.config_entries_subentries == {
+                    entry.entry_id: {expected_sub}
+                }
+
+        for ents, expected_sub in (
+            (speaker_ents, audio_sub),
+            (mic_ents, audio_sub),
+            (hid_ents, input_sub),
+        ):
+            for ent in ents:
+                current = entities.async_get(ent.entity_id)
+                assert current is not None and current.id == ent.id
+                assert current.unique_id == ent.unique_id
+                assert current.config_subentry_id == expected_sub
+
+        assert not old.peer.count("DELETE", "")
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_device_removal_cleans_all_device_member_entities(hass, old, monkeypatch):
+    """process_device_removal removes every entity suffix defined in DEVICE_MEMBERS."""
+    from custom_components.bluadio.registry import DEVICE_MEMBERS
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    key = f"{old.bid}/combo"
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    input_sub = group(entry, "audio").subentry_id
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=input_sub,
+        identifiers={("bluadio", "bluetooth:" + key)},
+        name="Combo",
+    )
+    created = [
+        entities.async_get_or_create(
+            platform,
+            "bluadio",
+            key + suffix,
+            config_entry=entry,
+            config_subentry_id=input_sub,
+            device_id=device.id,
+        )
+        for platform, suffix in DEVICE_MEMBERS
+    ]
+
+    async def removed(target):
+        return target == key
+
+    monkeypatch.setattr(rt.device_registrations, "process_remove", removed)
+    await rt.process_device_removal(key)
+    for ent in created:
+        assert entities.async_get(ent.entity_id) is None
+    assert devices.async_get(device.id) is None
+
+
+async def test_input_device_excludes_restore_output_button(hass, old):
+    """Input-group devices never get a headset output-recovery button."""
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = [
+        "bluetooth_devices",
+        "output_recovery",
+        "audio_input",
+    ]
+    key = f"{old.bid}/pad"
+    rt.data["bluetooth_devices"] = {
+        key: {
+            "bridge_id": old.bid,
+            "device_id": "pad",
+            "adapter_id": "adapter-demo",
+            "device_key": "ef" * 32,
+            "speaker_id": None,
+            "name": "Gamepad",
+            "group": "input",
+        }
+    }
+    rt.device_streams[old.bid].snapshot(
+        {
+            "devices": [
+                {
+                    "device_id": "pad",
+                    "device_key": "ef" * 32,
+                    "adapter_id": "adapter-demo",
+                    "capabilities": ["hid_input", "audio_input"],
+                    "enabled_features": [],
+                    "connected": True,
+                    "connection_epoch": "e1",
+                }
+            ]
+        }
+    )
+    rt.device_changed()
+    await hass.async_block_till_done()
+    entities = er.async_get(hass)
+    assert entities.async_get_entity_id("button", "bluadio", key + "-device-connect")
+    assert not entities.async_get_entity_id(
+        "button", "bluadio", key + "-device-restore-output"
+    )
+    assert not entities.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    assert not entities.async_get_entity_id(
+        "binary_sensor", "bluadio", key + "-microphone-capturing"
+    )

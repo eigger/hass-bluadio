@@ -6,7 +6,7 @@ from homeassistant.const import EntityCategory
 from .api import BridgeError
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
-from .registry import SPEAKER, change, device_subentry, group, speaker_device
+from .registry import AUDIO, INPUT, change, device_subentry, group, speaker_device
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -18,7 +18,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             not speaker
             or speaker.get("output_type")
             or speaker.get("deleting")
-            or not (sub := group(entry, SPEAKER))
+            or not (sub := group(entry, AUDIO))
         ):
             return
         async_add_entities(
@@ -70,6 +70,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
             if (
                 key not in added_audio
+                and record.get("group") != INPUT
                 and isinstance(device, dict)
                 and "audio_input" in stream.bridge.data.get("capabilities", [])
                 and isinstance(device.get("capabilities"), list)

@@ -55,11 +55,11 @@ response_variable: scan_result
 
 ## Manage
 
-- **Rename or pin:** select the gear on **Speakers** and choose the speaker. A pinned speaker plays only while that proxy responds. The same screen sets a preferred proxy or removes one proxy's connection.
+- **Rename or pin:** select the gear on **Audio devices** and choose the device. A pinned speaker plays only while that proxy responds. The same screen sets a preferred proxy or removes one proxy's connection.
 - **Keep Bluetooth connected:** a switch under **Configuration** on the speaker's device page. It is on by default so idle speakers stay awake and respond faster; turn it off to use the speaker with other devices. When off, Bluadio disconnects after playback. Bluadio also disconnects a speaker that connects by itself when switched on, after about 10 to 15 seconds without sound. It stays connected while another app plays. Speakers on several proxies stay connected only when pinned to one.
 - **See or change a speaker's proxy:** if only one proxy can play a speaker, its device page shows it as connected through that proxy. With two or more, choose **Automatic** or one proxy under **Configuration → Proxy**. It cannot be changed during playback.
 - **Check the state:** see **Diagnostic** on the device page. Speakers show **Bluetooth connection** (the `proxy` attribute names the proxy) and **Last error**. Proxies show **Status**, **Address**, **Bluetooth adapter** and **Speaker in use**.
-- **Use another proxy too:** select **Add speaker** again and choose the entry that says it also connects the existing speaker. The `proxy` attribute shows the proxy in use.
+- **Use another proxy too:** select **Add audio device** again and choose the entry that says it also connects the existing speaker. The `proxy` attribute shows the proxy in use.
 - **New address:** when a proxy registered by IP address moves, for example from Wi-Fi to Ethernet, the integration finds it on the local network, verifies its certificate and ID, and saves the new address. While the registered address still answers, it is kept, so stop playback and turn Wi-Fi off once Ethernet works. Playback that is running during the move may stop. Start it again yourself. A registered host name is never replaced. If discovery (mDNS) cannot reach Home Assistant, for example across VLANs, use **Reconfigure** as below.
 - **New certificate or undiscovered address:** select **Reconfigure** on the integration, or the gear on **Proxies**, and enter the current address, fingerprint and new code shown by `~/.local/bin/bluadio enroll`. Speakers are kept.
 
@@ -68,7 +68,7 @@ response_variable: scan_result
 1. Run `~/.local/bin/bluadio enroll` in a terminal on the proxy to get a new one-time code.
 2. In HA, select **Settings → Devices & services → Bluadio → Add proxy**. If you deleted the integration entry too, select **Add integration → Bluadio**.
 3. Verify the HTTPS address and SHA-256 certificate fingerprint against the proxy’s output and enter the new code.
-4. To reconnect a speaker through this proxy, put it in pairing mode and select **Add speaker**. For an existing speaker, choose the option to connect it through this proxy too.
+4. To reconnect a speaker through this proxy, put it in pairing mode and select **Add audio device**. For an existing speaker, choose the option to connect it through this proxy too.
 
 ## Maintenance
 
@@ -100,11 +100,11 @@ Run `wpctl status` as the service user on the proxy and check Audio → Sinks. O
 
 ## Remove
 
-- **Speaker:** open its device page and select **Delete** from the device menu. It is removed from every proxy and unpaired if Home Assistant created the pairing (pre-existing OS pairings are kept); offline proxies are cleaned when they respond again.
+- **Audio or input device:** open its device page and select **Delete** from the device menu. Deleting an audio output removes linked Bluetooth registrations first (if confirmed) and then removes and unpairs the output on every proxy if Home Assistant created the pairing (pre-existing OS pairings are kept); offline proxies are cleaned when they respond again. Deleting a standalone Bluetooth device removes its registration while preserving OS pairing.
 - **Proxy:** unpin speakers from it first. Keep it on, stop playback, and select **Delete** on its device page. Speakers without another proxy stay unavailable until added again. For the last proxy, remove the integration.
 - **Integration:** delete the integration entry, then remove it in HACS and restart. If a proxy was offline, run `~/.local/bin/bluadio revoke` on it. The service stays installed.
 
-Deleting a **Proxies** or **Speakers** group does not delete devices: the registrations are kept and the group is created again. If devices stay missing, stop playback and reload the integration.
+Deleting a **Proxies**, **Audio devices** or **Input devices** group does not delete devices: the registrations are kept and the group is created again. If devices stay missing, stop playback and reload the integration.
 
 ## Hardware testing
 
@@ -112,11 +112,11 @@ Deleting a **Proxies** or **Speakers** group does not delete devices: the regist
 
 ### Bluetooth device registration (experimental)
 
-This requires a proxy that advertises `bluetooth_devices` and grants control access. Open **Add Bluetooth device** on the integration, choose **Add**, select a proxy and Bluetooth adapter, then put the device in pairing mode. Refresh the scan until the intended device appears. Selecting it approves pairing and battery observation; automatic reconnection and other device features are off. Choose the device's pairing method. If a PIN is displayed while registration is pending, enter it on the device; Bluadio does not save the PIN. Use the registration screen to check or cancel the request. Closing the screen does not cancel a request.
+This requires a proxy that advertises `bluetooth_devices` and grants control access. Devices are separated into **Audio devices** (speakers, headsets, microphones and wired outputs) and **Input devices** (standalone HID and media-control devices). Open **Add audio device** or **Add input device** on the integration; when more than one proxy/adapter path is available, choose the adapter first, then put the device in pairing mode. Select the device from the live scan list to review approval options (**Use as speaker**, **Add Bluetooth features** for audio devices, and optional **Display PIN**). Selecting the device approves pairing and battery observation; automatic reconnection and other device features start off, and you can enable supported roles immediately after registration completes. If a PIN is displayed while registration is pending, enter it on the device; Bluadio does not save the PIN. Use the registration screen to check or cancel the request. Closing the screen does not cancel a request.
 
-Reopen **Add Bluetooth device** and choose **Check previous registration** to check a previous request after a restart or connection loss. If its outcome cannot be confirmed, restore the same proxy and check again; do not repeat pairing. A confirmed failure can be acknowledged after checking the device and proxy. An unknown outcome remains pending for investigation. Connection status and explicit connect/disconnect buttons are provided for registered devices; shared activity can prevent disconnection. Device settings allow battery observation and automatic reconnection to be changed while the proxy is online. Review the setting before enabling reconnection. While offline, you can queue battery observation or automatic reconnection to be disabled; enabling features requires the proxy to be online.
+If a previous registration is still pending, reopen the matching flow (**Add audio device** or **Add input device**) and choose **Check a previous registration** to check it after a restart or connection loss. If its outcome cannot be confirmed, restore the same proxy and check again; do not repeat pairing. A confirmed failure can be acknowledged after checking the device and proxy. An unknown outcome remains pending for investigation. Connection status and explicit connect/disconnect buttons are provided for registered devices; shared activity can prevent disconnection. Use the gear icon (**Configure**) on **Audio devices** or **Input devices** and select the device to change output settings, roles, connection settings (battery observation, automatic reconnection, media-button mode), HID controls, learned buttons or Assist settings. While offline, you can queue battery observation, automatic reconnection or media-button disable; enabling features requires the proxy to be online.
 
-Choose **Remove** and confirm to remove the Bluetooth registration. If the proxy is offline, the request waits for it to return. Confirmation permits removing the device registration even when it is shared with a speaker. Removal preserves OS pairing and existing speaker registrations. A request with an unconfirmed result remains pending and is checked by request ID rather than resent. Support depends on proxy version; test results below do not establish support for a particular adapter or device.
+To remove a Bluetooth device registration, open its device page and select **Delete** from the device menu. If the proxy is offline or cleanup is unconfirmed, removal stays pending and the HA device is kept until deletion is confirmed; restore the proxy and try again. Standalone device removal preserves OS pairing. When deleting an audio output that also has linked Bluetooth features, Bluadio removes the linked Bluetooth registration first after confirming cleanup and rejects deletion if pending registrations or unlinked records remain. A request with an unconfirmed result remains pending and is checked by request ID rather than resent. Support depends on proxy version; test results below do not establish support for a particular adapter or device.
 
 The battery sensor appears only when the proxy and the device report battery support and battery observation is approved. It shows a percentage, including 0%, and becomes unavailable when the connection or reading is lost. Battery observation uses existing reports and does not open a separate connection. If another integration already provides the same sensor, you can disable either entity in Home Assistant.
 
@@ -126,7 +126,7 @@ When media buttons are enabled and a supported device reports physical volume, B
 
 ### HID input (experimental)
 
-For a supported HID device, open **Add Bluetooth device → Approved HID controls**, choose only the keys, buttons, wheel or gamepad axes you want to permit (up to 64), then turn on that device’s **Allow HID input** switch. It is off by default. Turning it off stops local delivery immediately; if the proxy is offline, cleanup waits for reconnection. The service version used for this implementation does not expose numeric-keypad codes such as `key_kp1`.
+For a supported HID device, open the gear icon (**Configure**) on **Audio devices** or **Input devices**, select the device, choose **Approved HID controls**, select only the keys, buttons, wheel or gamepad axes you want to permit (up to 64), then turn on that device’s **Allow HID input** switch. It is off by default. Turning it off stops local delivery immediately; if the proxy is offline, cleanup waits for reconnection. The service version used for this implementation does not expose numeric-keypad codes such as `key_kp1`.
 
 The **Approved input** event entity reports the action only. To receive the approved control and value, listen for the `bluadio_hid_input` event filtered by that entity ID. Bluadio sends these details only if Recorder is absent or excludes this event type. With Recorder enabled, add the following to its existing configuration and restart Home Assistant; otherwise details are withheld. The connection diagnostic’s `hid_detail_events_blocked` attribute indicates this condition. Other event listeners and automations can still receive or store the data; approve keyboard controls only when you trust them. Bluadio does not log input contents, and the entity does not restore the last control or value.
 
@@ -139,7 +139,7 @@ recorder:
 
 If input is unavailable, check the device connection and the proxy’s per-device HID permissions; do not grant broad access to all input devices. Media keys assigned to AVRCP are suppressed from HID to prevent duplicate delivery.
 
-To learn a button, enable approved HID input first, then open **Add Bluetooth device → Learn a button**, choose the device and start learning. Press one supported key or button within 15 seconds; check the detected control, name it and approve the short, long or double actions you need. Closing the dialog cancels learning. Use **Edit learned buttons** to rename, change actions or delete a button; deletion requires the proxy online. If proxy cleanup remains pending, restore the proxy and choose **Finish button deletion** to check and complete it. Automations can select the named device trigger. Renaming keeps its identifier. The integration does not publish the captured input to the general event bus or keep an input history. A proxy or connection interruption discards the capture; retry explicitly after reconnecting. Actual hardware and the HA user interface remain unverified.
+To learn a button, enable approved HID input first, then open **Configure** on **Audio devices** or **Input devices**, select the device and choose **Learn a button**. Press one supported key or button within 15 seconds; check the detected control, name it and approve the short, long or double actions you need. Closing the dialog cancels learning. Use **Edit learned buttons** to rename, change actions or delete a button; deletion requires the proxy online. If proxy cleanup remains pending, restore the proxy and choose **Finish button deletion** to check and complete it. Automations can select the named device trigger. Renaming keeps its identifier. The integration does not publish the captured input to the general event bus or keep an input history. A proxy or connection interruption discards the capture; retry explicitly after reconnecting. Actual hardware and the HA user interface remain unverified.
 
 ### Microphone permission (experimental)
 
@@ -150,8 +150,8 @@ On a supported connected device, **Allow microphone capture** is off by default.
 | Feature | Recommended pairing |
 |---|---|
 | BLE scanning and slots | Integration 0.11.0 and service 0.12.0 or later |
-| Device registration, battery, buttons, physical volume and microphone | Integration 0.12.0 and service 0.13.0 or later |
-| Same-headset Assist during playback | Integration 0.12.0 and service 0.14.0 or later |
+| Device registration, battery, buttons, physical volume and microphone | Integration 0.13.0 and service 0.13.0 or later |
+| Same-headset Assist during playback | Integration 0.13.0 and service 0.14.0 or later |
 
 Update the service first. Keep existing pairings. Availability depends on proxy and device support and user approval. Allow microphone capture and headset profile switching separately. Only fully received seekable tracks up to 8 MiB qualify. Only previously playing tracks resume after a successful response. Stop other sources first. If recovery fails, reconnect the original headset and check status before requesting recovery. Never repeat an unconfirmed command.
 

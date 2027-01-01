@@ -12,7 +12,15 @@ from homeassistant.helpers.storage import Store
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import PROXY, SPEAKER, link, mark_deleted, proxy_choice, proxy_name
+from .registry import (
+    DEVICE_MEMBERS,
+    PROXY,
+    SPEAKER,
+    link,
+    mark_deleted,
+    proxy_choice,
+    proxy_name,
+)
 
 DEVICE_CLEANUP_INTERVAL = 15
 
@@ -143,17 +151,7 @@ class Sessions:
                 from homeassistant.helpers import entity_registry as er
 
                 registry = er.async_get(self.hass)
-                for platform, suffix in (
-                    ("binary_sensor", "-device-connection"),
-                    ("sensor", "-battery"),
-                    ("sensor", "-physical-volume"),
-                    ("binary_sensor", "-physical-mute"),
-                    ("event", "-avrcp"),
-                    ("event", "-hid"),
-                    ("switch", "-hid"),
-                    ("button", "-device-connect"),
-                    ("button", "-device-disconnect"),
-                ):
+                for platform, suffix in DEVICE_MEMBERS:
                     entity_id = registry.async_get_entity_id(
                         platform, DOMAIN, key + suffix
                     )

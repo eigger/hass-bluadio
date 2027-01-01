@@ -320,10 +320,18 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     monkeypatch.setattr(bridge.client, "request", request)
     flow = hass.config_entries.subentries
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "input"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "input"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "learn_button"})
     form = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(form["flow_id"], {"next_step_id": "learn_start"})
     assert form.get("step_id") == "learn_start", form
     form = await flow.async_configure(form["flow_id"], {})
     assert form.get("type") == "progress", form
@@ -385,9 +393,20 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     entry.runtime_data = rt
     remove()
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "input"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "input"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "manage_buttons"})
+    form = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(
+        form["flow_id"], {"next_step_id": "choose_button"}
+    )
     form = await flow.async_configure(form["flow_id"], {"button": button["id"]})
     done = await flow.async_configure(
         form["flow_id"],
@@ -397,9 +416,20 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     assert rt.data["hid_buttons"][key][0]["id"] == button["id"]
     assert rt.data["hid_buttons"][key][0]["name"] == "Renamed"
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "input"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "input"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "manage_buttons"})
+    form = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(
+        form["flow_id"], {"next_step_id": "choose_button"}
+    )
     form = await flow.async_configure(form["flow_id"], {"button": button["id"]})
     form = await flow.async_configure(
         form["flow_id"],
@@ -419,10 +449,20 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     lookup = AsyncMock(return_value={"kind": "device_config", "status": "pending"})
     monkeypatch.setattr(bridge.client, "lookup", lookup)
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "input"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "input"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "button_cleanup"})
-    done = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(form["flow_id"], {"device": key})
+    done = await flow.async_configure(
+        form["flow_id"], {"next_step_id": "button_cleanup"}
+    )
     assert done["reason"] == "button_cleanup_pending"
     assert rt.data["hid_button_cleanup"][key] == "key_f1"
     lookup.return_value = {
@@ -431,10 +471,20 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
         "error_code": "invalid_argument",
     }
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "input"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "input"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "button_cleanup"})
-    done = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(form["flow_id"], {"device": key})
+    done = await flow.async_configure(
+        form["flow_id"], {"next_step_id": "button_cleanup"}
+    )
     assert done["reason"] == "settings_saved"
     assert not rt.data["hid_button_cleanup"]
     assert "key_f1" not in device["input_allowlist"]

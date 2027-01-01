@@ -957,7 +957,7 @@ async def test_queue_controls(hass, proxies, extended):
         group_id = next(
             sub.subentry_id
             for sub in entry.subentries.values()
-            if sub.subentry_type == "speaker"
+            if sub.subentry_type == "audio"
         )
         hass.config_entries.async_remove_subentry(entry, group_id)
         await hass.async_block_till_done()
