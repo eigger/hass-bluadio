@@ -5,6 +5,8 @@ import re
 
 from homeassistant.helpers.recorder import DATA_INSTANCE
 
+from .hid_keys import KEY_NAMES
+
 HID_EVENT = "bluadio_hid_input"
 
 
@@ -17,7 +19,7 @@ def detail_events_allowed(hass):
     return isinstance(excluded, (set, frozenset)) and HID_EVENT in excluded
 
 
-HID_CONTROLS = (
+LEGACY_CONTROLS = (
     "key_esc",
     "key_backspace",
     "key_tab",
@@ -115,6 +117,16 @@ HID_CONTROLS = (
 )
 
 
+HID_CONTROLS = (
+    *KEY_NAMES.values(),
+    *(k for k in LEGACY_CONTROLS if k.startswith(("rel_", "abs_"))),
+)
+
+
+def supported_controls(device):
+    return HID_CONTROLS if device.get("standard_hid_keys") is True else LEGACY_CONTROLS
+
+
 def input_profile(device):
     """Use names only for editable suggestions when disabled HID has no subtype."""
     hid = device.get("hid")
@@ -136,7 +148,11 @@ def input_profile(device):
 
 
 def default_controls(device, profile=None):
-    """The three profiles fit the API's per-device limit of 64 controls."""
+    """Keep requests compatible with older proxies."""
+    if device.get("standard_hid_keys") is True:
+        # The proxy may identify the gamepad only after HID is enabled.
+        # Both endpoints gate actual axis events on verified gamepad status.
+        return [*KEY_NAMES.values(), "rel_wheel", "abs_hat0x", "abs_hat0y"]
     subtype = profile or input_profile(device)
     mouse = ("btn_left", "btn_right", "btn_middle", "btn_side", "btn_extra")
     if subtype == "mouse":
@@ -144,10 +160,10 @@ def default_controls(device, profile=None):
     if subtype == "gamepad":
         return [
             item
-            for item in HID_CONTROLS
-            if item.startswith(("btn_", "abs_")) and item not in mouse
+            for item in LEGACY_CONTROLS
+            if item.startswith(("btn_", "abs_hat")) and item not in mouse
         ]
-    return [item for item in HID_CONTROLS if item.startswith("key_")]
+    return [item for item in LEGACY_CONTROLS if item.startswith("key_")]
 
 
 MEDIA_CONTROLS = frozenset(

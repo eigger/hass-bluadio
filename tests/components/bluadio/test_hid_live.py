@@ -13,7 +13,7 @@ from aiohttp.test_utils import TestServer
 
 from custom_components.bluadio.api import Client
 from custom_components.bluadio.device_manager import DeviceRegistrations, DeviceStream
-from custom_components.bluadio.hid import HidInputManager
+from custom_components.bluadio.hid import HidInputManager, default_controls
 from custom_components.bluadio.hid_learning import learn_button
 
 
@@ -125,12 +125,20 @@ async def test_service_hid_approval_and_media_dedup(
             assert result["status"] == "succeeded"
             key, record = next(iter(sessions.data["bluetooth_devices"].items()))
             current = await client.request("GET", "devices/" + record["device_id"])
+            # Cross CI also runs against the peer's main branch before merge.
+            if current.get("standard_hid_keys"):
+                approved = [k for k in default_controls(current) if k != "key_a"]
+                assert len(approved) > 64
+                code, control = 79, "key_kp1"
+            else:
+                approved = ["key_f1", "key_playpause", "rel_wheel"]
+                code, control = 59, "key_f1"
             await manager.configure(
                 key,
                 current["config_revision"],
                 True,
                 False,
-                hid_controls=["key_f1", "key_playpause", "rel_wheel", "abs_x"],
+                hid_controls=[*approved, "abs_x"],
             )
             current = await client.request("GET", "devices/" + record["device_id"])
             await manager.configure(
@@ -166,13 +174,13 @@ async def test_service_hid_approval_and_media_dedup(
                 record["device_id"],
                 connection_epoch=epoch,
                 event_type=EV_KEY,
-                code=59,
+                code=code,
                 value=1,
             )
             event = await asyncio.wait_for(anext(events), 2)
-            assert event["type"] == "hid.input" and event["data"]["control"] == "key_f1"
+            assert event["type"] == "hid.input" and event["data"]["control"] == control
             assert await sessions.device_streams[bridge.bridge_id].process(event)
-            observed.assert_called_once_with("press", "key_f1", None)
+            observed.assert_called_once_with("press", control, None)
             service.devices.observe_hid_raw(
                 record["device_id"],
                 connection_epoch=epoch,

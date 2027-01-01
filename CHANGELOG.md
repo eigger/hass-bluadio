@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 · 2027-01-01
+
+- Update the Bluadio service to 0.16.0 for 626 standard keys and buttons without the 64-control limit. Existing approvals stay unchanged. New input devices enable keys on save. Configure mouse movement and gamepad analog axes separately. Both start off.
+- Approved presses appear in HA Activity. Avoid keyboards used for passwords. Check automations for the new default `_input_event` suffix. Device settings now include back navigation. Confirm physical volume sync in Repairs on first use. Output recovery appears when needed.
+- Back up HA before upgrading. To roll back, clear expanded approvals and reinstall 0.15.0 through HACS. Tested with simulated Bluetooth devices only.
+
+- Bluadio 서비스도 0.16.0으로 업데이트하면 64개 제한 없이 표준 키와 버튼 626개를 지원합니다. 기존 승인은 유지됩니다. 마우스 이동량 토글과 게임패드 아날로그 축 다중 선택은 기본으로 꺼져 있습니다.
 
 - 장치 메뉴와 설정 폼에 이전 단계 이동을 추가했습니다. 전용 입력 장치는 별도 HID 스위치 없이 등록 설정을 저장하면 입력을 받습니다. 오디오 장치의 선택적 HID 권한은 유지합니다.
 - **업데이트 전 확인** — 허용한 키와 버튼 누름이 HA 로그북에 기록됩니다. 민감한 키보드는 등록 해제하세요. **입력 이벤트** 기본 ID가 `_input_event`로 바뀌므로 자동화 참조를 확인하세요.
 - 물리 음량 동기화의 첫 확인은 수리 화면에서 진행합니다. 출력 복구 버튼은 복구가 필요할 때 표시합니다.
+- 업데이트 전에 HA를 백업하세요. 복구하려면 확장된 승인을 해제하고 HACS에서 0.15.0을 다시 설치하세요. 모의 Bluetooth 환경에서 검증했으며 실기기는 미확인입니다.
 
 ## 0.15.0 · 2027-01-01
 

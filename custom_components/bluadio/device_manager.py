@@ -948,14 +948,14 @@ class DeviceRegistrations:
                 hid_controls = default_controls(current)
             if hid_controls is not None and (
                 not isinstance(hid_controls, list)
-                or len(hid_controls) > 64
+                or len(hid_controls) > len(HID_CONTROLS)
                 or any(
                     not isinstance(item, str) or item not in HID_CONTROLS
                     for item in hid_controls
                 )
                 or len(set(hid_controls)) != len(hid_controls)
             ):
-                raise BridgeError("Choose up to 64 supported HID controls.")
+                raise BridgeError("Choose supported HID controls without duplicates.")
             if pointer_interval_ms is not None and (
                 type(pointer_interval_ms) is not int
                 or not 100 <= pointer_interval_ms <= 5000
@@ -966,7 +966,7 @@ class DeviceRegistrations:
                 )
             if hid_gesture_controls is not None and (
                 not isinstance(hid_gesture_controls, list)
-                or len(hid_gesture_controls) > 64
+                or len(hid_gesture_controls) > len(HID_CONTROLS)
                 or any(
                     not isinstance(item, str)
                     or item not in HID_CONTROLS

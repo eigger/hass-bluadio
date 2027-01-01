@@ -9,6 +9,7 @@ import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -19,7 +20,7 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeError
 from .device_manager import DeviceStream
-from .hid import HID_CONTROLS, MEDIA_CONTROLS, default_controls, input_profile
+from .hid import MEDIA_CONTROLS, default_controls, input_profile, supported_controls
 from .hid_learning import learn_button
 from .picker import FLOWS, SpeakerSelector
 from .registry import AUDIO, INPUT, device_group, device_uses_speaker
@@ -792,7 +793,10 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         first = self.initial_input(device)
         if first:
             controls = default_controls(device)
-            if input_profile(device) is None:
+            if (
+                device.get("standard_hid_keys") is not True
+                and input_profile(device) is None
+            ):
                 fields[vol.Optional("profile", default="keyboard")] = SelectSelector(
                     SelectSelectorConfig(
                         options=["keyboard", "mouse", "gamepad"],
@@ -800,10 +804,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         mode=SelectSelectorMode.DROPDOWN,
                     )
                 )
-                choices = [item for item in HID_CONTROLS if item != "rel_motion"]
-            else:
-                choices = controls
-            fields[vol.Optional("excluded", default=list)] = control_selector(choices)
         if user_input is None:
             self.role_defaults = defaults
             self.role_controls = controls if first else None
@@ -817,16 +817,10 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         changed = {k: user_input[k] for k in defaults if user_input[k] != defaults[k]}
         if first:
             changed["hid_input"] = True
-            controls = default_controls(device, user_input.get("profile"))
-            approved = [item for item in controls if item not in user_input["excluded"]]
-            if not approved:
-                return self.async_show_form(
-                    step_id="roles",
-                    data_schema=vol.Schema(fields),
-                    errors={"excluded": "select_controls"},
-                )
             self.role_choices = changed
-            return await self.save_roles(device, approved)
+            return await self.save_roles(
+                device, default_controls(device, user_input.get("profile"))
+            )
         if not changed:
             return self.async_abort(
                 reason="added" if self.registered is not None else "settings_saved"
@@ -1589,25 +1583,55 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             old_interval = device.get("pointer_interval_ms")
             supported = type(old_interval) is int and 100 <= old_interval <= 5000
             motion_available = supported and (
-                "rel_wheel" in profile or "rel_motion" in previous
+                input_profile(device) == "mouse"
+                or "rel_motion" in previous
+                or (
+                    device.get("standard_hid_keys") is not True
+                    and "rel_wheel" in profile
+                )
             )
+            gamepad = input_profile(device) == "gamepad" or (
+                device.get("standard_hid_keys") is not True and "abs_hat0x" in profile
+            )
+            axes = [
+                item
+                for item in supported_controls(device)
+                if item.startswith("abs_")
+                and not item.startswith("abs_hat")
+                and (gamepad or item in previous)
+            ]
             extra = [
                 item
-                for item in HID_CONTROLS
-                if item not in profile and item != "rel_motion"
+                for item in supported_controls(device)
+                if item not in profile
+                and item != "rel_motion"
+                and item not in axes
+                and (not item.startswith("abs_") or item in previous)
             ]
-            if motion_available:
-                extra.insert(0, "rel_motion")
             fields = {
                 vol.Optional(
                     "excluded",
                     default=[item for item in profile if item not in previous],
                 ): control_selector(profile),
-                vol.Optional(
-                    "additional", default=[item for item in extra if item in previous]
-                ): control_selector(extra),
             }
+            if extra:
+                fields[
+                    vol.Optional(
+                        "additional",
+                        default=[item for item in extra if item in previous],
+                    )
+                ] = control_selector(extra)
+            if axes:
+                fields[
+                    vol.Optional(
+                        "analog_axes",
+                        default=[item for item in axes if item in previous],
+                    )
+                ] = control_selector(axes)
             if motion_available:
+                fields[
+                    vol.Required("pointer_motion", default="rel_motion" in previous)
+                ] = BooleanSelector()
                 fields[vol.Optional("pointer_interval_ms", default=old_interval)] = (
                     NumberSelector(
                         NumberSelectorConfig(
@@ -1620,8 +1644,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     )
                 )
             if user_input is None:
-                self.control_profile = profile
-            elif self.control_profile != profile:
+                self.control_profile = (profile, extra, axes, motion_available)
+            elif self.control_profile != (profile, extra, axes, motion_available):
                 return self.async_abort(reason="settings_unavailable")
             else:
                 controls = [
@@ -1629,6 +1653,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     for item in profile
                     if item not in user_input.get("excluded", [])
                 ] + user_input.get("additional", [])
+                controls.extend(user_input.get("analog_axes", []))
+                if user_input.get("pointer_motion"):
+                    controls.append("rel_motion")
                 if "pointer_interval_ms" in user_input:
                     raw_interval = user_input["pointer_interval_ms"]
                     if (
@@ -1638,14 +1665,16 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         errors["pointer_interval_ms"] = "invalid_interval"
                     else:
                         interval = int(raw_interval)
-                if len(controls) > 64:
-                    errors["additional"] = "too_many_controls"
+                if device.get("standard_hid_keys") is not True and len(controls) > 64:
+                    errors["additional"] = "update_hid_proxy"
         else:
             fields = {
                 vol.Optional(
                     "controls",
                     default=list(saved.get(self.settings_key, [])),
-                ): control_selector(k for k in HID_CONTROLS if k != "rel_motion")
+                ): control_selector(
+                    k for k in supported_controls(device) if k != "rel_motion"
+                )
             }
             controls = (user_input or {}).get("controls", [])
         if user_input is not None and not errors:
