@@ -145,6 +145,18 @@ class BluadioSatellite(AssistSatelliteEntity):
         self.response_media = None
         self.failed = False
         config = self.run_config
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key, {})
+        stream = getattr(self.sessions, "device_streams", {}).get(
+            record.get("bridge_id")
+        )
+        initial = stream.devices.get(record.get("device_id"), {}) if stream else {}
+        capture_epoch = initial.get("connection_epoch")
+        original_player = self.sessions.players.get(config["output_id"])
+        original_intent = (
+            original_player.playlist.intent
+            if config.get("same_headset") and original_player
+            else None
+        )
 
         async def on_frame(frame):
             if not self.valid(config) or (self.ptt_run and not self.ptt_valid(config)):
@@ -210,6 +222,43 @@ class BluadioSatellite(AssistSatelliteEntity):
                 and (not self.ptt_run or self.ptt_valid(config))
                 and self.key not in self.sessions.data.get("audio_input_pending", {})
             ):
+                if config.get("same_headset"):
+                    record = self.sessions.data["bluetooth_devices"][self.key]
+                    stream = self.sessions.device_streams[record["bridge_id"]]
+                    from urllib.parse import quote
+
+                    async with asyncio.timeout(15):
+                        while True:
+                            device = await stream.bridge.client.request(
+                                "GET", "devices/" + quote(record["device_id"], safe="")
+                            )
+                            if (
+                                device.get("device_id") != record["device_id"]
+                                or device.get("device_key") != record["device_key"]
+                                or device.get("adapter_id") != record["adapter_id"]
+                                or not capture_epoch
+                                or device.get("connection_epoch") != capture_epoch
+                                or device.get("profile_transition") == "restore_failed"
+                                or not self.valid(config)
+                                or record["device_key"] in self.sessions.owners
+                                or not original_player
+                                or self.sessions.players.get(config["output_id"])
+                                is not original_player
+                                or original_player.playlist.intent != original_intent
+                            ):
+                                raise HomeAssistantError(
+                                    "Restore the original headset output and try again."
+                                )
+                            if (
+                                device.get("profile_transition") == "idle"
+                                and device.get("output_ready") is True
+                            ):
+                                break
+                            if device.get("profile_transition") != "restoring":
+                                raise HomeAssistantError(
+                                    "Headset output could not be confirmed."
+                                )
+                            await asyncio.sleep(0.5)
                 player = self.sessions.players.get(config["output_id"])
                 if player and player.key == config["output_key"]:
                     receipt = await player.async_play_assist(
@@ -218,9 +267,24 @@ class BluadioSatellite(AssistSatelliteEntity):
                         config["route_id"],
                         lambda: (
                             self.valid(config)
+                            and (
+                                not config.get("same_headset")
+                                or self.key
+                                not in self.sessions.data.get("audio_input_pending", {})
+                            )
                             and not self.failed
+                            and (
+                                not config.get("same_headset")
+                                or (
+                                    self.sessions.players.get(config["output_id"])
+                                    is original_player
+                                    and original_player.playlist.intent
+                                    == original_intent
+                                )
+                            )
                             and (not self.ptt_run or self.ptt_valid(config))
                         ),
+                        require_idle=config.get("same_headset") is True,
                     )
                     if isinstance(receipt, tuple):
                         await player.async_wait_assist(

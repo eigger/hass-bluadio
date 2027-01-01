@@ -391,3 +391,49 @@ async def test_microphone_platforms_default_off_and_show_confirmed_capture(
     stream.invalidate()
     await hass.async_block_till_done()
     assert hass.states.get(sensor_id).state == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_same_headset_capture_requires_idle_and_explicit_approval():
+    manager, client, stream = rig()
+    key = "proxy/device"
+    sessions = manager.sessions
+    sessions.owners = {"input-key": {"lease_id": "active"}}
+    sessions.entry.data["speakers"]["out"] = {
+        "device_key": "input-key",
+        "fixed": "proxy",
+    }
+    sessions.data["bluetooth_devices"][key]["speaker_id"] = "out"
+    sessions.data["audio_assist"] = {key: {"output_id": "out", "same_headset": True}}
+    stream.bridge.data["capabilities"].append("output_recovery")
+    stream.devices["device"].update(
+        same_headset_switching=True, profile_transition="idle", output_ready=True
+    )
+    with pytest.raises(BridgeError):
+        await manager.capture(key, "out", AsyncMock())
+    client.request.assert_not_awaited()
+    sessions.owners.clear()
+
+    def request(method, path, body=None):
+        if method == "POST":
+            return {
+                "session_id": "session",
+                "stream_token": "private",
+                "device_id": "device",
+                "adapter_id": "adapter",
+                "status": "waiting",
+                "connection_epoch": "epoch",
+                "sample_rate": 16000,
+                "channels": 1,
+                "format": "pcm_s16le",
+                "frame_ms": 20,
+                "frame_bytes": 640,
+            }
+        return {"session_id": "session", "status": "stopped"}
+
+    client.request.side_effect = request
+    client.session.ws_connect = Mock(return_value=Socket())
+    await manager.capture(key, "out", AsyncMock())
+    body = client.request.await_args_list[0].args[2]
+    assert body["same_headset"] is True and body["pause_confirmed"] is True
+    assert not sessions.data["audio_input_pending"]

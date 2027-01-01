@@ -81,3 +81,7 @@ Under **Settings → Devices & services → Bluadio → Configure**, you can opt
 
 Released under the [MIT License](LICENSE).
 <!-- hass-standards:license:end -->
+
+For Assist on the same headset, stop playback first and explicitly allow headset profile switching in Assist settings. If output recovery fails, reconnect the original headset and use **Restore original output** when available; start playback yourself afterward. An unconfirmed recovery request must be checked on the proxy before retrying.
+
+After you verify the device volume behavior yourself, enable **I verified physical volume for this device**. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.

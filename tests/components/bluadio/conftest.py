@@ -73,3 +73,16 @@ def remove(hass_ws_client):
         return await client.receive_json()
 
     return run
+
+
+@pytest.fixture
+def mock_service_boot_id(monkeypatch):
+    """Provide a stable boot ID for mocked service tests on non-Linux hosts."""
+    original = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if str(path) == "/proc/sys/kernel/random/boot_id" and not path.exists():
+            return "00000000-0000-4000-8000-000000000001"
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)

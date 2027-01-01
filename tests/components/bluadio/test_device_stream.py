@@ -439,3 +439,73 @@ async def test_cleanup_watcher_rechecks_without_an_event(monkeypatch):
     runtime.closed = True
     await task
     assert runtime.schedule_device_cleanup.call_count >= 2
+
+
+@pytest.mark.asyncio
+async def test_restore_output_requires_confirmed_capture_end_and_never_replays():
+    from unittest.mock import AsyncMock
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.device_manager import DeviceRegistrations
+
+    client = SimpleNamespace(
+        request=AsyncMock(side_effect=BridgeError("connection")),
+        lookup=AsyncMock(return_value={"kind": "restore_output", "status": "pending"}),
+    )
+    bridge = SimpleNamespace(
+        last_update_success=True,
+        data={
+            "capabilities": ["bluetooth_devices", "output_recovery"],
+            "scopes": ["control"],
+        },
+        client=client,
+    )
+    device = {
+        "device_id": "did",
+        "device_key": "key",
+        "adapter_id": "adapter",
+        "connected": True,
+        "connection_epoch": "epoch",
+        "profile_transition": "restore_failed",
+    }
+    stream = DeviceStream(bridge, Mock())
+    stream.devices = {"did": device}
+    stream.available = True
+    sessions = SimpleNamespace(
+        bridges={"proxy": bridge},
+        device_streams={"proxy": stream},
+        data={
+            "bluetooth_devices": {
+                "proxy/did": {
+                    "bridge_id": "proxy",
+                    "device_id": "did",
+                    "device_key": "key",
+                    "adapter_id": "adapter",
+                }
+            }
+        },
+        audio_input=SimpleNamespace(tasks={}),
+        save=AsyncMock(),
+    )
+    manager = DeviceRegistrations(sessions)
+    with pytest.raises(BridgeError):
+        await manager.action("proxy/did", "restore-output")
+    client.request.assert_not_awaited()
+    stream.capture_states["did"] = (False, None)
+    with pytest.raises(BridgeError):
+        await manager.action("proxy/did", "restore-output")
+    with pytest.raises(BridgeError):
+        await manager.action("proxy/did", "restore-output")
+    client.request.assert_awaited_once()
+    assert sessions.data["device_actions"]["proxy/did"]["action"] == "restore-output"
+    client.lookup.return_value = {"kind": "restore_output", "status": "succeeded"}
+    client.request.side_effect = None
+    client.request.return_value = {
+        **device,
+        "profile_transition": "idle",
+        "output_ready": True,
+    }
+    await manager.action("proxy/did", "restore-output")
+    assert client.request.await_count == 2
+    assert client.request.await_args.args == ("GET", "devices/did")
+    assert "proxy/did" not in sessions.data["device_actions"]

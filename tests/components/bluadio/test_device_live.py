@@ -18,7 +18,9 @@ from custom_components.bluadio.device_manager import DeviceRegistrations, Device
 @pytest.mark.skipif(
     not os.environ.get("BLUADIO_TEST_SERVICE"), reason="Service checkout not supplied"
 )
-async def test_real_service_device_registration_and_removal(tmp_path, socket_enabled):
+async def test_real_service_device_registration_and_removal(
+    tmp_path, socket_enabled, mock_service_boot_id
+):
     """Exercise real HTTPS, SQLite and mock radio with the HA transport/manager."""
     root = Path(os.environ["BLUADIO_TEST_SERVICE"])
     spec = importlib.util.spec_from_file_location(

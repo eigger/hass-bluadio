@@ -40,6 +40,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     added_devices = set()
     added_assist = set()
+    added_recovery = set()
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -54,6 +55,19 @@ async def async_setup_entry(hass, entry, async_add_entities):
                         DeviceAction(sessions, key, "disconnect"),
                     ],
                     config_subentry_id=target,
+                )
+            record = sessions.data["bluetooth_devices"][key]
+            stream = sessions.device_streams.get(record["bridge_id"])
+            if (
+                key not in added_recovery
+                and stream
+                and stream.supported()
+                and "output_recovery" in stream.bridge.data.get("capabilities", [])
+            ):
+                added_recovery.add(key)
+                async_add_entities(
+                    [DeviceAction(sessions, key, "restore-output")],
+                    config_subentry_id=device_subentry(sessions, record),
                 )
             if key in sessions.data.get("audio_assist", {}) and key not in added_assist:
                 added_assist.add(key)
@@ -72,6 +86,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added_devices
             if registry.async_get_entity_id("button", DOMAIN, key + "-device-connect")
+        )
+        added_recovery.intersection_update(
+            key
+            for key in added_recovery
+            if registry.async_get_entity_id(
+                "button", DOMAIN, key + "-device-restore-output"
+            )
         )
         added_assist.intersection_update(
             key
@@ -158,7 +179,7 @@ class DeviceAction(ButtonEntity):
         self.key = key
         self.action = action
         self._attr_unique_id = key + "-device-" + action
-        self._attr_translation_key = "bluetooth_device_" + action
+        self._attr_translation_key = "bluetooth_device_" + action.replace("-", "_")
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
     @property
@@ -171,11 +192,33 @@ class DeviceAction(ButtonEntity):
         ):
             return False
         stream = self.sessions.device_streams.get(record["bridge_id"])
+        device = stream.devices.get(record["device_id"]) if stream else None
         return bool(
             stream
             and stream.available
             and stream.supported()
-            and record["device_id"] in stream.devices
+            and device
+            and (
+                self.action != "restore-output"
+                or self.sessions.data.get("device_actions", {})
+                .get(self.key, {})
+                .get("action")
+                == "restore-output"
+                or (
+                    "output_recovery" in stream.bridge.data.get("capabilities", [])
+                    and device.get("connected") is True
+                    and device.get("device_key") == record.get("device_key")
+                    and device.get("adapter_id") == record.get("adapter_id")
+                    and device.get("profile_transition") == "restore_failed"
+                    and isinstance(device.get("connection_epoch"), str)
+                    and bool(device["connection_epoch"])
+                    and stream.capture_states.get(record["device_id"], (None,))[0]
+                    is False
+                    and self.key
+                    not in self.sessions.data.get("audio_input_pending", {})
+                    and self.key not in self.sessions.audio_input.tasks
+                )
+            )
         )
 
     async def async_press(self):

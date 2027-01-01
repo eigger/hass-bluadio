@@ -102,6 +102,10 @@ class Player(MediaPlayerEntity):
 
     async def async_added_to_hass(self):
         self.sessions.players[self.unique_id] = self
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
         self.async_on_remove(lambda: self._unregister_player())
         if self.playlist.items and self.key in self.sessions.owners:
             self._metadata(self.playlist.items[self.playlist.index])
@@ -144,7 +148,7 @@ class Player(MediaPlayerEntity):
                 if history.get(self.unique_id) != route:
                     history[self.unique_id] = route
                     changed = True
-            levels = [self.volume_level, self.is_volume_muted]
+            levels = [self._attr_volume_level, self.is_volume_muted]
             if changed or levels != self.sessions.levels.get(self.unique_id):
                 self.sessions.levels[self.unique_id] = levels
                 self.sessions.entry.async_create_background_task(
@@ -295,6 +299,33 @@ class Player(MediaPlayerEntity):
         bid = min(eligible, key=priority)
         return bid, eligible[bid]
 
+    def _volume_sync(self):
+        for key, saved in self.sessions.data.get("volume_sync", {}).items():
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key, {})
+            owner = self.sessions.owners.get(self.key)
+            if (
+                record.get("speaker_id") == self.unique_id
+                and owner
+                and saved.get("lease_id") == owner.get("lease_id")
+            ):
+                return key, saved
+        return None, None
+
+    @property
+    def volume_level(self):
+        from .volume import sync_target
+
+        key, saved = self._volume_sync()
+        if key and saved.get("status") == "active":
+            target = sync_target(self.sessions, key)
+            if (
+                target
+                and target[3].get("connection_epoch") == saved.get("epoch")
+                and target[3].get("volume_axis") == "device"
+            ):
+                return target[3]["volume"]
+        return self._attr_volume_level
+
     @property
     def available(self):
         return bool(self.route(free=False) or self.key in self.sessions.owners)
@@ -444,12 +475,16 @@ class Player(MediaPlayerEntity):
             if not keep:
                 self.playlist.next_items = 0
 
-    async def async_play_assist(self, media_id, bridge_id, route_id, guard):
+    async def async_play_assist(
+        self, media_id, bridge_id, route_id, guard, *, require_idle=False
+    ):
         """Play one response only on the explicitly pinned, unchanged route."""
         intent = self.playlist.intent
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             expected_owner = self.sessions.owners.get(self.key)
+            if require_idle and expected_owner is not None:
+                return False
             acquiring = False
 
             def valid():
@@ -503,7 +538,7 @@ class Player(MediaPlayerEntity):
                     return False
                 args = {
                     "url": url,
-                    "volume": self.volume_level,
+                    "volume": self._attr_volume_level,
                     "muted": self.is_volume_muted,
                 }
                 if state.get("player_extensions") == 1:
@@ -601,7 +636,7 @@ class Player(MediaPlayerEntity):
                 self.playlist.accepted_at = self.hass.loop.time()
             args = {
                 "url": url,
-                "volume": self.volume_level,
+                "volume": self._attr_volume_level,
                 "muted": self.is_volume_muted,
             }
             preference = self.speaker.get("output_preference", "auto")
@@ -752,7 +787,11 @@ class Player(MediaPlayerEntity):
         async with self.sessions.locks[self.key]:
             await self._reconcile_ended()
             if self.key in self.sessions.owners:
-                await self.sessions.command(self.key, command, args)
+                key, saved = self._volume_sync()
+                if command == "volume_set" and key:
+                    await self._set_physical_volume(key, saved, args["volume"])
+                else:
+                    await self.sessions.command(self.key, command, args)
             elif command == "volume_set":
                 self._attr_volume_level = args["volume"]
             elif command == "mute_set":
@@ -761,11 +800,78 @@ class Player(MediaPlayerEntity):
                 raise BridgeError.translated("resume")
             if self.key not in self.sessions.owners:
                 self.sessions.levels[self.unique_id] = [
-                    self.volume_level,
+                    self._attr_volume_level,
                     self.is_volume_muted,
                 ]
                 await self.sessions.save()
             self.async_write_ha_state()
+
+    async def _set_physical_volume(self, key, saved, volume):
+        from urllib.parse import quote
+
+        from .volume import sync_target, valid_volume
+
+        target = sync_target(self.sessions, key)
+        if (
+            not valid_volume(volume)
+            or saved.get("status") != "active"
+            or not target
+            or target[3].get("connection_epoch") != saved.get("epoch")
+            or target[3].get("volume_axis") != "device"
+        ):
+            raise BridgeError(
+                "Physical volume is unconfirmed. Stop playback before trying again."
+            )
+        record, _, owner, report = target
+        epoch = report["connection_epoch"]
+        saved["status"] = "pending"
+        await self.sessions.save()
+
+        def valid():
+            current = sync_target(self.sessions, key)
+            return bool(
+                current
+                and current[2] is owner
+                and current[3].get("connection_epoch") == epoch
+            )
+
+        sent = await self.sessions.command(
+            self.key,
+            "volume_set",
+            {"volume": volume, "volume_axis": "device", "connection_epoch": epoch},
+            guard=valid,
+        )
+        if not sent:
+            raise BridgeError("Output changed. Stop playback before trying again.")
+        await self.sessions.seek_result(
+            self.sessions.client(owner), owner["lease_id"], owner["command_id"]
+        )
+        device = await self.sessions.client(owner).request(
+            "GET", "devices/" + quote(record["device_id"], safe="")
+        )
+        observed = device.get("avrcp_volume")
+        if (
+            not valid()
+            or device.get("device_key") != record["device_key"]
+            or device.get("connection_epoch") != epoch
+            or not isinstance(observed, dict)
+            or observed.get("connection_epoch") != epoch
+            or observed.get("volume_axis") != "device"
+            or not valid_volume(observed.get("volume"))
+        ):
+            raise BridgeError(
+                "Physical volume is unconfirmed. Stop playback before trying again."
+            )
+        stream = self.sessions.device_streams[record["bridge_id"]]
+        current = stream.devices[record["device_id"]]
+        stream.devices[record["device_id"]] = {**current, "avrcp_volume": observed}
+        saved["status"] = "active"
+        try:
+            await self.sessions.save()
+        except BaseException:
+            saved["status"] = "pending"
+            raise
+        self.sessions.device_changed()
 
     async def async_set_volume_level(self, volume):
         await self.control("volume_set", volume=volume)

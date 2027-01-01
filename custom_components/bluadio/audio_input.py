@@ -26,14 +26,25 @@ class AudioInputManager:
         sessions = self.sessions
         record = sessions.data.get("bluetooth_devices", {}).get(key)
         output = sessions.entry.data.get("speakers", {}).get(output_id)
+        config = sessions.data.get("audio_assist", {}).get(key, {})
+        same = bool(
+            config.get("same_headset") is True and config.get("output_id") == output_id
+        )
         if (
             sessions.closed
             or not record
             or not isinstance(output, dict)
             or output.get("deleting")
-            or output_id == record.get("speaker_id")
             or not output.get("device_key")
-            or output["device_key"] == record.get("device_key")
+            or (output["device_key"] == record.get("device_key")) != same
+            or (not same and output_id == record.get("speaker_id"))
+            or (
+                same
+                and (
+                    output_id != record.get("speaker_id")
+                    or output.get("fixed") != record.get("bridge_id")
+                )
+            )
             or key in self.revoking
             or key in sessions.data.get("device_disable", {})
             or key in sessions.data.get("device_removals", {})
@@ -55,6 +66,15 @@ class AudioInputManager:
             or not isinstance(device.get("connection_epoch"), str)
             or not device["connection_epoch"]
             or (epoch is not None and device["connection_epoch"] != epoch)
+            or (
+                same
+                and (
+                    device.get("same_headset_switching") is not True
+                    or "output_recovery"
+                    not in stream.bridge.data.get("capabilities", [])
+                    or device.get("profile_transition") == "restore_failed"
+                )
+            )
             or not isinstance(device.get("enabled_features"), list)
             or "audio_input" not in device["enabled_features"]
             or not isinstance(device.get("capabilities"), list)
@@ -73,6 +93,22 @@ class AudioInputManager:
                     "Microphone unavailable. Check its approval and output."
                 )
             record, stream, epoch = valid
+            same = (
+                self.sessions.data.get("audio_assist", {})
+                .get(key, {})
+                .get("same_headset")
+                is True
+            )
+            if same:
+                device = stream.devices[record["device_id"]]
+                if (
+                    record["device_key"] in self.sessions.owners
+                    or device.get("profile_transition") != "idle"
+                    or device.get("output_ready") is not True
+                ):
+                    raise BridgeError(
+                        "Stop playback and check headset output before Assist."
+                    )
             request_id = str(uuid4())
             operation = {
                 "request_id": request_id,
@@ -103,7 +139,8 @@ class AudioInputManager:
                         "request_id": request_id,
                         "device_id": record["device_id"],
                         "max_duration_s": 30,
-                        "same_headset": False,
+                        "same_headset": same,
+                        **({"pause_confirmed": True} if same else {}),
                     },
                 )
             except BridgeError as err:
