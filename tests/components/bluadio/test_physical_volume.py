@@ -144,7 +144,17 @@ def test_invalid_volume_values_are_not_observations():
     assert all(valid_volume(value) for value in (0, 0.5, 1))
     assert not any(
         valid_volume(value)
-        for value in (True, False, -0.1, 1.1, float("nan"), float("inf"), None, "0.5")
+        for value in (
+            True,
+            False,
+            -0.1,
+            1.1,
+            float("nan"),
+            float("inf"),
+            10**400,
+            None,
+            "0.5",
+        )
     )
 
 
