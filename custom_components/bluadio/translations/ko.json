@@ -436,6 +436,9 @@
       },
       "physical_mute": {
         "name": "물리 장치 음소거"
+      },
+      "microphone_capturing": {
+        "name": "마이크 수음 중"
       }
     },
     "select": {
@@ -562,6 +565,9 @@
       },
       "hid_input": {
         "name": "HID 입력 허용"
+      },
+      "microphone": {
+        "name": "마이크 수음 허용"
       }
     },
     "button": {

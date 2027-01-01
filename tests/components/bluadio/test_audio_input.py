@@ -1,0 +1,302 @@
+"""Bounded microphone session, revocation and status contract."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import aiohttp
+import pytest
+
+from custom_components.bluadio.api import BridgeError
+from custom_components.bluadio.audio_input import AudioInputManager
+from custom_components.bluadio.device_manager import DeviceStream
+
+from .test_subentries import old, settled  # noqa: F401
+
+# ruff: noqa: F811
+
+
+def rig():
+    device = {
+        "device_id": "device",
+        "device_key": "input-key",
+        "adapter_id": "adapter",
+        "connected": True,
+        "connection_epoch": "epoch",
+        "enabled_features": ["audio_input"],
+        "capabilities": ["audio_input"],
+        "audio_input": {"state": "idle"},
+    }
+    client = SimpleNamespace(
+        request=AsyncMock(),
+        lookup=AsyncMock(),
+        headers={"Authorization": "secret"},
+        pin="pin",
+        base="https://proxy/v1/",
+        session=SimpleNamespace(),
+    )
+    bridge = SimpleNamespace(
+        bridge_id="proxy",
+        client=client,
+        last_update_success=True,
+        data={
+            "capabilities": ["bluetooth_devices", "audio_input"],
+            "scopes": ["control"],
+        },
+    )
+    stream = DeviceStream(bridge, Mock())
+    stream.snapshot({"devices": [device]})
+    stream.stream_id = "stream"
+    stream.sequence = 1
+    sessions = SimpleNamespace(
+        closed=False,
+        entry=SimpleNamespace(data={"speakers": {"out": {"device_key": "output-key"}}}),
+        data={
+            "bluetooth_devices": {
+                "proxy/device": {
+                    "bridge_id": "proxy",
+                    "device_id": "device",
+                    "device_key": "input-key",
+                    "adapter_id": "adapter",
+                }
+            },
+            "audio_input_enabled": {"proxy/device": True},
+        },
+        bridges={"proxy": bridge},
+        device_streams={"proxy": stream},
+        save=AsyncMock(),
+    )
+    return AudioInputManager(sessions), client, stream
+
+
+class Socket:
+    async def close(self):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if getattr(self, "sent", False):
+            raise StopAsyncIteration
+        self.sent = True
+        return SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=bytes(640))
+
+
+@pytest.mark.asyncio
+async def test_one_session_validates_frames_and_stops_without_storing_audio():
+    manager, client, _ = rig()
+
+    def request(method, path, body=None):
+        if method == "POST":
+            return {
+                "session_id": "session",
+                "stream_token": "private",
+                "device_id": "device",
+                "adapter_id": "adapter",
+                "status": "waiting",
+                "connection_epoch": "epoch",
+                "sample_rate": 16000,
+                "channels": 1,
+                "format": "pcm_s16le",
+                "frame_ms": 20,
+                "frame_bytes": 640,
+            }
+        assert method == "DELETE"
+        return {"session_id": "session", "status": "stopped"}
+
+    client.request.side_effect = request
+    client.session.ws_connect = Mock(return_value=Socket())
+    frames = []
+
+    async def on_frame(frame):
+        frames.append(len(frame))
+
+    await manager.capture("proxy/device", "out", on_frame)
+    assert frames == [640]
+    assert manager.sessions.data["audio_input_pending"] == {}
+    assert "private" not in str(manager.sessions.data)
+    assert (
+        client.session.ws_connect.call_args.kwargs["headers"]["X-Bluadio-Stream-Token"]
+        == "private"
+    )
+    assert client.request.await_args_list[0].args[2]["same_headset"] is False
+
+
+@pytest.mark.asyncio
+async def test_unknown_creation_is_not_repeated_and_reconciles_by_lookup():
+    manager, client, _ = rig()
+    client.request.side_effect = BridgeError("connection lost")
+    client.lookup.return_value = {"kind": "audio_input_session", "status": "pending"}
+    with pytest.raises(BridgeError):
+        await manager.capture("proxy/device", "out", AsyncMock())
+    assert client.request.await_count == 1
+    with pytest.raises(BridgeError):
+        await manager.capture("proxy/device", "out", AsyncMock())
+    client.lookup.return_value = {
+        "kind": "audio_input_session",
+        "status": "succeeded",
+        "session_id": "session",
+    }
+    client.request.side_effect = None
+    client.request.return_value = {"session_id": "session", "status": "stopped"}
+    await manager.reconcile("proxy/device")
+    assert manager.sessions.data["audio_input_pending"] == {}
+    assert client.request.await_args.args[:2] == (
+        "DELETE",
+        "audio-input/sessions/session",
+    )
+
+
+@pytest.mark.asyncio
+async def test_capture_requires_approval_and_separate_output():
+    manager, client, _ = rig()
+    manager.sessions.data["audio_input_enabled"]["proxy/device"] = False
+    with pytest.raises(BridgeError):
+        await manager.capture("proxy/device", "out", AsyncMock())
+    manager.sessions.data["audio_input_enabled"]["proxy/device"] = True
+    manager.sessions.entry.data["speakers"]["out"]["device_key"] = "input-key"
+    with pytest.raises(BridgeError):
+        await manager.capture("proxy/device", "out", AsyncMock())
+    client.request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stream_status_only_marks_actual_started_and_loses_certainty_on_disconnect():
+    _, _, stream = rig()
+    assert stream.capture_states["device"][0] is False
+    event = {
+        "stream_id": "stream",
+        "sequence": 2,
+        "device_id": "device",
+        "type": "audio_input.started",
+        "data": {"session_id": "session", "connection_epoch": "epoch"},
+    }
+    assert await stream.process(event)
+    assert stream.capture_states["device"][0] is True
+    stream.invalidate()
+    assert not stream.capture_states
+
+
+@pytest.mark.asyncio
+async def test_revocation_cancels_active_delivery_and_stops_session():
+    manager, client, _ = rig()
+    client.request.side_effect = [
+        {
+            "session_id": "session",
+            "stream_token": "private",
+            "device_id": "device",
+            "adapter_id": "adapter",
+            "status": "waiting",
+            "connection_epoch": "epoch",
+            "sample_rate": 16000,
+            "channels": 1,
+            "format": "pcm_s16le",
+            "frame_ms": 20,
+            "frame_bytes": 640,
+        },
+        {"session_id": "session", "status": "stopped"},
+    ]
+    client.session.ws_connect = Mock(return_value=Socket())
+    entered = asyncio.Event()
+
+    async def on_frame(frame):
+        entered.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(manager.capture("proxy/device", "out", on_frame))
+    await entered.wait()
+    manager.revoking.add("proxy/device")
+    await manager.stop("proxy/device")
+    assert task.cancelled()
+    assert client.request.await_args.args[:2] == (
+        "DELETE",
+        "audio-input/sessions/session",
+    )
+
+
+async def test_microphone_platforms_default_off_and_show_confirmed_capture(
+    hass, old, contract, monkeypatch
+):
+    from copy import deepcopy
+
+    from homeassistant.helpers import entity_registry as er
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = ["bluetooth_devices", "audio_input"]
+    bridge.data["scopes"] = ["control"]
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        capabilities=["audio_input"], enabled_features=[], audio_input={"state": "idle"}
+    )
+    key = f"{old.bid}/{device['device_id']}"
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+    }
+    stream = rt.device_streams[old.bid]
+    assert await stream.process(
+        {
+            "stream_id": "stream",
+            "sequence": 1,
+            "type": "device.snapshot",
+            "data": {"devices": [device]},
+        }
+    )
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    switch_id = registry.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    sensor_id = registry.async_get_entity_id(
+        "binary_sensor", "bluadio", key + "-microphone-capturing"
+    )
+    assert hass.states.get(switch_id).state == "off"
+    assert hass.states.get(sensor_id).state == "off"
+    writes = []
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "GET":
+            return deepcopy(device)
+        writes.append(body)
+        device.update(
+            config_revision=body["config_revision"],
+            enabled_features=body["enabled_features"],
+        )
+        return deepcopy(device)
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    )
+    assert writes and "audio_input" in writes[0]["enabled_features"]
+    assert not rt.data.get("audio_input_pending")
+    assert await stream.process(
+        {
+            "stream_id": "stream",
+            "sequence": 2,
+            "type": "audio_input.started",
+            "device_id": device["device_id"],
+            "data": {
+                "session_id": "session",
+                "connection_epoch": device["connection_epoch"],
+            },
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor_id).state == "on"
+    stream.invalidate()
+    await hass.async_block_till_done()
+    assert hass.states.get(sensor_id).state == "unavailable"
