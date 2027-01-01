@@ -2,6 +2,8 @@
   "domain": "bluadio",
   "name": "Bluadio",
   "after_dependencies": [
+    "assist_pipeline",
+    "assist_satellite",
     "bluetooth",
     "frontend",
     "media_source"
