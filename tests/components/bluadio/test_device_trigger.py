@@ -25,34 +25,48 @@ async def test_named_trigger_is_stable_and_only_approved_gestures_fire(
             "hid_controls": {"proxy/device": ["key_f1"]},
         },
         hid=SimpleNamespace(trigger_listeners={}),
+        entry=SimpleNamespace(entry_id="entry"),
     )
     monkeypatch.setattr(
         device_trigger,
         "_devices",
         lambda hass, device_id: iter([(sessions, "proxy/device", [button])]),
     )
-    hass = SimpleNamespace(async_run_hass_job=Mock())
+    entry = SimpleNamespace(entry_id="entry", domain="bluadio")
+    monkeypatch.setattr(
+        device_trigger.dr,
+        "async_get",
+        lambda hass: SimpleNamespace(
+            async_get=lambda device_id: SimpleNamespace(config_entries={"entry"})
+        ),
+    )
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(async_get_entry=lambda entry_id: entry),
+        async_run_hass_job=Mock(),
+    )
     choices = await device_trigger.async_get_triggers(hass, "device")
-    assert {item["subtype"] for item in choices} == {
+    assert {item["type"] for item in choices} == {
         "short_press",
         "long_press",
         "double_press",
     }
-    config = next(item for item in choices if item["subtype"] == gesture)
+    config = next(item for item in choices if item["type"] == gesture)
     remove = await device_trigger.async_attach_trigger(
         hass, config, lambda _: None, {"trigger_data": {}}
     )
-    receive = sessions.hid.trigger_listeners["proxy/device"][0]
-    receive(config["subtype"], "key_other")
+    listeners = hass.data["bluadio_hid_triggers"]["entry"]["proxy/device"]
+    receive = listeners[0]
+    receive(config["type"], "key_other", sessions)
     assert not hass.async_run_hass_job.called
     button["name"] = "Renamed"
-    receive(config["subtype"], "key_f1")
+    receive(config["type"], "key_f1", sessions)
     assert hass.async_run_hass_job.call_count == 1
     payload = hass.async_run_hass_job.call_args.args[1]
     assert payload["trigger"]["button_id"] == "stable-id"
     assert "control" not in payload["trigger"]
     button["actions"] = []
-    receive(config["subtype"], "key_f1")
+    receive(config["type"], "key_f1", sessions)
     assert hass.async_run_hass_job.call_count == 1
     remove()
-    assert not sessions.hid.trigger_listeners["proxy/device"]
+    assert not listeners

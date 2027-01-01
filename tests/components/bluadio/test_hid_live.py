@@ -274,6 +274,7 @@ async def test_service_hid_approval_and_media_dedup(
                     "control": "key_f2",
                     "actions": ["short_press"],
                 },
+                learned_epoch=epoch,
             )
             current = await client.request("GET", "devices/" + record["device_id"])
             assert current["gesture_controls"] == ["key_f2"]

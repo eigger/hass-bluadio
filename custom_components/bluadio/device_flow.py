@@ -14,7 +14,7 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeError
 from .device_manager import DeviceStream
-from .hid import HID_CONTROLS
+from .hid import HID_CONTROLS, MEDIA_CONTROLS
 from .hid_learning import learn_button
 
 
@@ -86,6 +86,12 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             actions["manage_buttons"] = "학습한 버튼 편집"
         if pending:
             actions["resume"] = "Check previous registration"
+        if self.runtime.data.get("hid_button_cleanup"):
+            actions["button_cleanup"] = (
+                "버튼 삭제 마무리"
+                if self.hass.config.language == "ko"
+                else "Finish button deletion"
+            )
         if user_input is None:
             return self.async_show_form(
                 step_id="user",
@@ -105,6 +111,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_hid_device()
         if action == "manage_buttons":
             return await self.async_step_choose_button()
+        if action == "button_cleanup":
+            return await self.async_step_button_cleanup()
         if action != "add":
             return self.async_abort(reason="not_loaded")
         return await self.async_step_proxy()
@@ -620,6 +628,12 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         gestures = device.get("gesture_controls", [])
         if not isinstance(features, list) or not isinstance(gestures, list):
             return self.async_abort(reason="learn_failed")
+        if (
+            self.learned_control in MEDIA_CONTROLS
+            and device.get("media_input_source") == "avrcp"
+            and "avrcp" in features
+        ):
+            return self.async_abort(reason="learn_media_conflict")
         controls = list(
             self.runtime.data.get("hid_controls", {}).get(self.settings_key, [])
         )
@@ -644,6 +658,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     "actions": actions,
                     "owns_approval": owns_approval,
                 },
+                learned_epoch=self.learned_epoch,
             )
         except BridgeError:
             return self.async_abort(reason="settings_unknown")
@@ -770,6 +785,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             )
         if user_input.get("confirm") is not True:
             return self.async_abort(reason="cancelled")
+        if self.settings_key in self.runtime.data.get("hid_button_cleanup", {}):
+            return self.async_abort(reason="button_cleanup_pending")
         buttons = self.runtime.data.get("hid_buttons", {}).get(self.settings_key, [])
         button = next(
             (item for item in buttons if item.get("id") == self.button_id), None
@@ -807,15 +824,19 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         # Revoke locally before contacting the proxy. An uncertain response must
         # never restore a deleted trigger or a control granted by this learning.
         async with self.runtime.device_registrations.lock:
-            if (
-                self.runtime.data.get("hid_buttons", {}).get(self.settings_key)
-                != buttons
+            if self.runtime.data.get("hid_buttons", {}).get(
+                self.settings_key
+            ) != buttons or self.settings_key in self.runtime.data.get(
+                "hid_button_cleanup", {}
             ):
                 return self.async_abort(reason="settings_unknown")
             self.runtime.data["hid_buttons"][self.settings_key] = remaining
             self.runtime.data.setdefault("hid_controls", {})[self.settings_key] = (
                 controls
             )
+            self.runtime.data.setdefault("hid_button_cleanup", {})[
+                self.settings_key
+            ] = button["control"]
             try:
                 await self.runtime.save()
             except BaseException:
@@ -829,9 +850,82 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 device.get("reconnect_policy") == "auto",
                 hid_controls=controls,
                 hid_gesture_controls=gestures,
+                expected_hid_controls=controls,
             )
         except BridgeError:
-            return self.async_abort(reason="settings_unknown")
+            return self.async_abort(reason="button_cleanup_pending")
+        async with self.runtime.device_registrations.lock:
+            self.runtime.data["hid_button_cleanup"].pop(self.settings_key, None)
+            await self.runtime.save()
+        return self.async_abort(reason="settings_saved")
+
+    async def async_step_button_cleanup(self, user_input=None):
+        """Reconcile a locally revoked button without replaying an unknown request."""
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        pending = self.runtime.data.get("hid_button_cleanup", {})
+        options = {}
+        for key in pending:
+            record = self.runtime.data.get("bluetooth_devices", {}).get(key)
+            if record:
+                options[key] = (
+                    f"{record.get('name') or 'Bluetooth device'} · {record['device_id'][:8]}"
+                )
+        if not options:
+            return self.async_abort(reason="no_buttons")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="button_cleanup",
+                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
+            )
+        key = user_input.get("device")
+        if key not in options:
+            return self.async_abort(reason="button_cleanup_pending")
+        control = pending[key]
+        record = self.runtime.data["bluetooth_devices"][key]
+        bridge = self.runtime.bridges.get(record["bridge_id"])
+        if not bridge or not DeviceStream(bridge, lambda: None).supported():
+            return self.async_abort(reason="button_cleanup_pending")
+        try:
+            device = await bridge.client.request(
+                "GET", "devices/" + quote(record["device_id"], safe="")
+            )
+            if (
+                device.get("device_id") != record["device_id"]
+                or device.get("device_key") != record["device_key"]
+                or device.get("adapter_id") != record["adapter_id"]
+                or type(device.get("config_revision")) is not int
+                or not isinstance(device.get("enabled_features"), list)
+                or not isinstance(device.get("gesture_controls"), list)
+            ):
+                return self.async_abort(reason="button_cleanup_pending")
+            controls = list(self.runtime.data.get("hid_controls", {}).get(key, []))
+            buttons = self.runtime.data.get("hid_buttons", {}).get(key, [])
+            still_used = any(button.get("control") == control for button in buttons)
+            gestures = [
+                item
+                for item in device["gesture_controls"]
+                if item in controls and (item != control or still_used)
+            ]
+            if (
+                device.get("input_allowlist") != controls
+                or device["gesture_controls"] != gestures
+            ):
+                await self.runtime.device_registrations.configure(
+                    key,
+                    device["config_revision"],
+                    "battery" in device["enabled_features"],
+                    device.get("reconnect_policy") == "auto",
+                    hid_controls=controls,
+                    hid_gesture_controls=gestures,
+                    expected_hid_controls=controls,
+                )
+        except BridgeError:
+            return self.async_abort(reason="button_cleanup_pending")
+        async with self.runtime.device_registrations.lock:
+            if pending.get(key) == control:
+                pending.pop(key)
+                await self.runtime.save()
         return self.async_abort(reason="settings_saved")
 
     async def async_step_hid_controls(self, user_input=None):

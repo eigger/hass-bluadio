@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.bluadio.api import BridgeError
+from custom_components.bluadio.device_manager import DeviceRegistrations
 from custom_components.bluadio.hid_learning import learn_button
 
 from .test_subentries import old, settled  # noqa: F401
@@ -139,6 +140,54 @@ async def test_snapshot_connection_change_prevents_learning():
     client.request.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_revocation_while_config_is_read_prevents_learning_write():
+    from unittest.mock import Mock
+
+    sessions, client = setup([])
+    device = sessions.device_streams["proxy"].devices["dev"]
+    device.update(device_id="dev", config_revision=1, capabilities=["hid_input"])
+    bridge = sessions.device_streams["proxy"].bridge
+    bridge.last_update_success = True
+    bridge.data = {
+        "capabilities": ["bluetooth_devices", "hid_input"],
+        "scopes": ["control"],
+    }
+    sessions.bridges = {"proxy": bridge}
+    sessions.hid = SimpleNamespace(revoking=set(), learning_pending=set())
+    sessions.save = AsyncMock()
+    sessions.device_changed = Mock()
+    entered, proceed = asyncio.Event(), asyncio.Event()
+
+    async def request(method, path, body=None):
+        assert method == "GET"
+        entered.set()
+        await proceed.wait()
+        return device
+
+    client.request = AsyncMock(side_effect=request)
+    manager = DeviceRegistrations(sessions)
+    task = asyncio.create_task(
+        manager.configure(
+            "proxy/dev",
+            1,
+            False,
+            False,
+            hid_controls=["key_f1"],
+            hid_gesture_controls=["key_f1"],
+            learned_button={"control": "key_f1"},
+            learned_epoch="epoch",
+        )
+    )
+    await entered.wait()
+    sessions.hid.revoking.add("proxy/dev")
+    proceed.set()
+    with pytest.raises(BridgeError):
+        await task
+    assert client.request.await_count == 1
+    assert not sessions.data.get("hid_buttons")
+
+
 async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypatch):
     from copy import deepcopy
 
@@ -188,9 +237,17 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
         await ready.wait()
         return "key_f1", "epoch"
 
+    fail_delete = False
+
     async def request(method, path, body=None, **kwargs):
+        nonlocal fail_delete
         if method == "GET":
             return deepcopy(device)
+        if fail_delete:
+            fail_delete = False
+            error = BridgeError("rejected")
+            error.code = "invalid_argument"
+            raise error
         device.update(
             {
                 k: body[k]
@@ -262,6 +319,15 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     await rt.hid.handle(old.bid, event)
     await hass.async_block_till_done()
     assert len(fired) == 1 and "control" not in fired[0]["trigger"]
+    from custom_components.bluadio.hid import HidInputManager
+
+    reloaded = SimpleNamespace(**vars(rt))
+    reloaded.hid = HidInputManager(reloaded)
+    entry.runtime_data = reloaded
+    await reloaded.hid.handle(old.bid, event)
+    await hass.async_block_till_done()
+    assert len(fired) == 2
+    entry.runtime_data = rt
     remove()
     form = await flow.async_init(
         (entry.entry_id, "bluetooth_device"), context={"source": "user"}
@@ -285,7 +351,17 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
         {"name": "Renamed", "actions": ["long_press"], "delete": True},
     )
     assert form["step_id"] == "delete_button"
+    fail_delete = True
     done = await flow.async_configure(form["flow_id"], {"confirm": True})
-    assert done["reason"] == "settings_saved"
+    assert done["reason"] == "button_cleanup_pending"
     assert rt.data["hid_buttons"][key] == []
     assert "key_f1" not in rt.data["hid_controls"][key]
+    assert rt.data["hid_button_cleanup"][key] == "key_f1"
+    form = await flow.async_init(
+        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+    )
+    form = await flow.async_configure(form["flow_id"], {"action": "button_cleanup"})
+    done = await flow.async_configure(form["flow_id"], {"device": key})
+    assert done["reason"] == "settings_saved"
+    assert not rt.data["hid_button_cleanup"]
+    assert "key_f1" not in device["input_allowlist"]

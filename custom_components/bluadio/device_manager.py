@@ -7,7 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
-from .hid import HID_CONTROLS
+from .hid import HID_CONTROLS, MEDIA_CONTROLS
 from .volume import valid_volume
 
 
@@ -363,6 +363,8 @@ class DeviceRegistrations:
         """Record explicit removal; the Bluetooth bond is never unpaired here."""
         from uuid import uuid4
 
+        if hid := getattr(self.sessions, "hid", None):
+            hid.revoking.add(key)
         if task := getattr(self.sessions, "hid_learning_tasks", {}).get(key):
             task.cancel()
         async with self.lock:
@@ -477,9 +479,11 @@ class DeviceRegistrations:
             hid_flags = self.sessions.data.get("hid_enabled", {})
             hid_controls = self.sessions.data.get("hid_controls", {})
             hid_buttons = self.sessions.data.get("hid_buttons", {})
+            button_cleanup = self.sessions.data.get("hid_button_cleanup", {})
             previous_hid = hid_flags.pop(key, None)
             previous_controls = hid_controls.pop(key, None)
             previous_buttons = hid_buttons.pop(key, None)
+            previous_cleanup = button_cleanup.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
@@ -493,6 +497,8 @@ class DeviceRegistrations:
                     hid_controls[key] = previous_controls
                 if previous_buttons is not None:
                     hid_buttons[key] = previous_buttons
+                if previous_cleanup is not None:
+                    button_cleanup[key] = previous_cleanup
                 raise
             self.sessions.device_changed()
             return True
@@ -651,6 +657,8 @@ class DeviceRegistrations:
         hid_controls=None,
         hid_gesture_controls=None,
         learned_button=None,
+        learned_epoch=None,
+        expected_hid_controls=None,
     ):
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
@@ -658,6 +666,12 @@ class DeviceRegistrations:
         async with self.lock:
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
+            if (
+                expected_hid_controls is not None
+                and self.sessions.data.get("hid_controls", {}).get(key, [])
+                != expected_hid_controls
+            ):
+                raise BridgeError("HID approval changed. Check the device settings.")
             record = self.sessions.data.get("bluetooth_devices", {}).get(key)
             if (
                 not record
@@ -668,6 +682,40 @@ class DeviceRegistrations:
             bridge = self.sessions.bridges.get(record["bridge_id"])
             if not bridge or not DeviceStream(bridge, lambda: None).supported():
                 raise BridgeError("Proxy unavailable. Check its connection.")
+
+            def check_learning():
+                if learned_button is None:
+                    return
+                stream = self.sessions.device_streams.get(record["bridge_id"])
+                device = stream.devices.get(record["device_id"]) if stream else None
+                hid = getattr(self.sessions, "hid", None)
+                if (
+                    getattr(self.sessions, "closed", False)
+                    or self.sessions.data.get("hid_enabled", {}).get(key) is not True
+                    or key in self.sessions.data.get("device_disable", {})
+                    or key in self.sessions.data.get("device_removals", {})
+                    or (hid is not None and key in hid.revoking)
+                    or not stream
+                    or not stream.available
+                    or not stream.supported()
+                    or not isinstance(device, dict)
+                    or device.get("device_id") != record["device_id"]
+                    or device.get("device_key") != record.get("device_key")
+                    or device.get("adapter_id") != record.get("adapter_id")
+                    or device.get("connected") is not True
+                    or not isinstance(device.get("enabled_features"), list)
+                    or "hid_input" not in device["enabled_features"]
+                    or not learned_epoch
+                    or device.get("connection_epoch") != learned_epoch
+                    or (
+                        learned_button.get("control") in MEDIA_CONTROLS
+                        and device.get("media_input_source") == "avrcp"
+                        and "avrcp" in device["enabled_features"]
+                    )
+                ):
+                    raise BridgeError("Device or HID approval changed. Learn again.")
+
+            check_learning()
             pending = self.sessions.data.setdefault("device_actions", {})
             if key in pending:
                 prior = pending[key]
@@ -689,11 +737,19 @@ class DeviceRegistrations:
                     raise
             path = "devices/" + quote(record["device_id"], safe="")
             current = await bridge.client.request("GET", path)
+            check_learning()
             if (
                 current.get("device_id") != record["device_id"]
                 or current.get("device_key") != record["device_key"]
                 or current.get("adapter_id") != record["adapter_id"]
                 or current.get("config_revision") != expected_revision
+                or (
+                    learned_button is not None
+                    and (
+                        current.get("connected") is not True
+                        or current.get("connection_epoch") != learned_epoch
+                    )
+                )
             ):
                 raise BridgeError("Device settings changed. Open settings again.")
             enabled = current.get("enabled_features")
@@ -835,6 +891,16 @@ class DeviceRegistrations:
                 del pending[key]
                 raise
             try:
+                check_learning()
+            except BridgeError:
+                del pending[key]
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    pending[key] = operation
+                    raise
+                raise
+            try:
                 result = await bridge.client.request("PUT", path + "/config", body)
             except BridgeError as err:
                 if err.code in ("stale_revision", "invalid_argument"):
@@ -845,9 +911,17 @@ class DeviceRegistrations:
                         pending[key] = operation
                         raise
                 raise
+            check_learning()
             if (
                 result.get("device_id") != record["device_id"]
                 or result.get("config_revision") != expected_revision + 1
+                or (
+                    learned_button is not None
+                    and (
+                        result.get("connected") is not True
+                        or result.get("connection_epoch") != learned_epoch
+                    )
+                )
                 or (
                     hid_gesture_controls is not None
                     and (
@@ -857,6 +931,9 @@ class DeviceRegistrations:
                 )
             ):
                 raise BridgeError("Settings outcome unknown. Check proxy state.")
+            hid_manager = getattr(self.sessions, "hid", None)
+            if learned_button is not None and hid_manager:
+                hid_manager.learning_pending.add(key)
             del pending[key]
             if avrcp_mode is not None:
                 self.sessions.data.setdefault("avrcp_modes", {})[key] = avrcp_mode
@@ -873,6 +950,7 @@ class DeviceRegistrations:
                 buttons[key] = [*(previous_buttons or []), learned_button]
             try:
                 await self.sessions.save()
+                check_learning()
             except BaseException:
                 pending[key] = operation
                 if avrcp_mode is not None:
@@ -890,13 +968,24 @@ class DeviceRegistrations:
                         buttons.pop(key, None)
                     else:
                         buttons[key] = previous_buttons
+                    try:
+                        await self.sessions.save()
+                    except BaseException:  # noqa: BLE001 - keep revocation on cancellation
+                        if hid_manager:
+                            hid_manager.revoking.add(key)
                 raise
+            finally:
+                if learned_button is not None and hid_manager:
+                    hid_manager.learning_pending.discard(key)
             self.sessions.device_changed()
 
     async def queue_disable(self, key, battery, reconnect, avrcp=False, hid=False):
         """Persist explicit revocation before waiting for proxy cleanup."""
         if not battery and not reconnect and not avrcp and not hid:
             raise BridgeError("Choose a feature to disable.")
+        hid_manager = getattr(self.sessions, "hid", None)
+        if hid and hid_manager:
+            hid_manager.revoking.add(key)
         if hid and (task := getattr(self.sessions, "hid_learning_tasks", {}).get(key)):
             task.cancel()
         async with self.lock:
@@ -953,6 +1042,8 @@ class DeviceRegistrations:
                 else:
                     queue[key] = old
                 raise
+            if hid and hid_manager:
+                hid_manager.revoking.discard(key)
             self.sessions.device_changed()
 
     async def process_disable(self, key):
