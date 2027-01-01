@@ -144,7 +144,10 @@
       "message": "제거가 확인되지 않았습니다. 프록시를 복구하고 장치 연결 진단을 확인하세요. 거절된 경우 사용을 중지한 후 다시 시도하세요. 연결된 플레이어가 남으면 정리 후 다시 제거하세요."
     },
     "hid_select_controls": {
-      "message": "장치 설정에서 허용할 입력을 먼저 선택하고 프록시의 HID 지원과 권한을 확인하세요."
+      "message": "허용된 입력이 없습니다. 장치 구성에서 입력 제외 및 추가 또는 HID 입력 승인을 확인하세요."
+    },
+    "hid_unsupported": {
+      "message": "장치 또는 프록시가 HID 지원을 보고하지 않습니다. 프록시의 HID 지원과 입력 권한을 확인한 뒤 다시 연결하세요."
     },
     "hid_disable_pending": {
       "message": "입력 해제가 처리 중입니다. 프록시 연결을 복구하고 다시 시도하세요."
@@ -201,13 +204,6 @@
           },
           "submit": "계속"
         },
-        "wait": {
-          "title": "등록 진행 중",
-          "description": "제출하면 등록 상태를 확인합니다. 창을 닫아도 등록 요청은 취소되지 않습니다.",
-          "data": {
-            "cancel": "등록 취소 요청"
-          }
-        },
         "resume": {
           "title": "이전 등록 확인",
           "data": {
@@ -230,7 +226,9 @@
             "avrcp_mode": "미디어 버튼 동작"
           },
           "data_description": {
-            "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요."
+            "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
+            "reconnect": "연결이 끊기면 다시 연결합니다. 직접 연결을 끊었다면 연결 버튼으로 재개하세요.",
+            "battery": "장치가 배터리 잔량을 알려 주면 센서에 표시합니다."
           }
         },
         "offline_settings": {
@@ -330,11 +328,9 @@
           }
         },
         "pin": {
-          "title": "페어링 PIN",
-          "description": "장치에서 **{pin}**을 입력한 다음 제출해 진행 상태를 확인하세요. PIN은 저장하지 않습니다.",
-          "data": {
-            "cancel": "등록 취소 요청"
-          }
+          "title": "페어링 코드",
+          "description": "Bluetooth 장치에서 **{pin}**을 입력한 뒤 계속하세요. 창을 닫으면 취소를 요청합니다.",
+          "submit": "계속"
         },
         "reconfigure": {
           "title": "오디오 장치 구성",
@@ -368,7 +364,8 @@
       },
       "progress": {
         "learn": "버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
-        "pair": "오디오 출력을 등록하는 중입니다. 취소하려면 이 창을 닫으세요."
+        "pair": "오디오 출력을 등록하는 중입니다. 취소하려면 이 창을 닫으세요.",
+        "register": "페어링 중입니다. 창을 닫으면 취소를 요청합니다. 이미 등록된 장치는 유지됩니다."
       },
       "abort": {
         "added": "장치를 추가했습니다.",
@@ -400,6 +397,7 @@
         "speaker_pin": "스피커 출력은 PIN 페어링을 지원하지 않습니다. 다시 검색해 Bluetooth 기능만 선택하세요."
       },
       "error": {
+        "select_controls": "입력을 허용하려면 버튼이나 휠 등 하나 이상을 선택하세요.",
         "nothing_found": "일치하는 장치를 찾지 못했습니다. 페어링 모드를 확인한 후 다시 검색하세요.",
         "offline": "응답하지 않는 프록시가 있습니다. 전원과 네트워크를 확인하고 다시 시도하세요.",
         "scan_busy": "프록시가 지금은 검색할 수 없습니다. 이 프록시의 재생을 정지하고 다시 시도하세요.",
@@ -437,13 +435,6 @@
           },
           "submit": "계속"
         },
-        "wait": {
-          "title": "등록 진행 중",
-          "description": "제출하면 등록 상태를 확인합니다. 창을 닫아도 등록 요청은 취소되지 않습니다.",
-          "data": {
-            "cancel": "등록 취소 요청"
-          }
-        },
         "resume": {
           "title": "이전 등록 확인",
           "data": {
@@ -466,7 +457,9 @@
             "avrcp_mode": "미디어 버튼 동작"
           },
           "data_description": {
-            "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요."
+            "avrcp_mode": "이벤트만 사용하면 자동화로 동작을 처리할 수 있습니다. 재생 제어와 같은 동작을 자동화에서 중복 실행하지 마세요.",
+            "reconnect": "연결이 끊기면 다시 연결합니다. 직접 연결을 끊었다면 연결 버튼으로 재개하세요.",
+            "battery": "장치가 배터리 잔량을 알려 주면 센서에 표시합니다."
           }
         },
         "offline_settings": {
@@ -513,11 +506,19 @@
           }
         },
         "hid_controls": {
-          "title": "HID 입력 승인",
-          "description": "{device}에서 필요한 입력만 선택하세요. 역할 및 권한에서 입력 허용 상태를 확인하세요.",
+          "title": "입력 제외 및 추가",
+          "description": "{device}에서 받을 입력을 설정하세요. 최대 64개까지 허용할 수 있습니다.",
           "data": {
-            "controls": "허용할 입력"
-          }
+            "excluded": "제외할 입력",
+            "additional": "추가로 허용할 입력",
+            "pointer_interval_ms": "이동량 전송 간격"
+          },
+          "data_description": {
+            "excluded": "이 목록에서 선택한 입력만 차단합니다. 비워 두면 목록 전체를 허용합니다.",
+            "additional": "지원하는 마우스와 트랙볼은 여기서 이동량을 추가할 수 있습니다. 화면 좌표는 전송하지 않습니다.",
+            "pointer_interval_ms": "위에서 마우스·트랙볼 이동량을 추가하면 움직이는 동안만 상대 이동량을 합산해 보냅니다. 기본 250ms, 범위 100~5000ms입니다."
+          },
+          "submit": "저장"
         },
         "discover": {
           "title": "입력 장치 추가",
@@ -534,18 +535,21 @@
         },
         "approve": {
           "title": "{device} 등록",
-          "description": "페어링과 배터리 확인을 승인합니다. 마이크와 버튼 입력 권한은 기본적으로 꺼져 있습니다.",
+          "description": "장치 이름을 확인한 뒤 등록하세요. 다음 단계에서 버튼과 키 입력을 설정할 수 있습니다.",
           "data": {
-            "display_pin": "장치에서 입력할 PIN 표시"
+            "reconnect": "연결이 끊어지면 자동 재연결",
+            "display_pin": "키보드 페어링 코드 표시"
           },
-          "submit": "등록"
+          "submit": "등록",
+          "data_description": {
+            "reconnect": "장치가 깨어나거나 다시 가까워지면 연결을 시도합니다.",
+            "display_pin": "페어링 코드를 입력해야 하는 키보드에서만 켜세요. 마우스는 꺼 두세요."
+          }
         },
         "pin": {
-          "title": "페어링 PIN",
-          "description": "장치에서 **{pin}**을 입력한 다음 제출해 진행 상태를 확인하세요. PIN은 저장하지 않습니다.",
-          "data": {
-            "cancel": "등록 취소 요청"
-          }
+          "title": "페어링 코드",
+          "description": "Bluetooth 장치에서 **{pin}**을 입력한 뒤 계속하세요. 창을 닫으면 취소를 요청합니다.",
+          "submit": "계속"
         },
         "reconfigure": {
           "title": "입력 장치 구성",
@@ -557,25 +561,35 @@
         "manage": {
           "title": "{device}",
           "menu_options": {
-            "roles": "역할 및 권한",
+            "roles": "입력 설정",
             "connection": "연결 및 배터리",
-            "hid_controls": "HID 입력 승인",
+            "hid_controls": "입력 제외 및 추가",
             "learn_start": "버튼 학습",
             "choose_button": "학습한 버튼 편집",
             "button_cleanup": "버튼 삭제 마무리"
           }
         },
         "roles": {
-          "title": "역할 및 권한",
-          "description": "신뢰하는 장치만 허용하세요. HID 입력에는 민감한 키 입력이 포함될 수 있습니다. 사용할 키만 승인하세요.",
+          "title": "입력 설정",
+          "description": "신뢰하는 장치만 허용하세요. 키보드 입력에는 비밀번호가 포함될 수 있습니다.",
           "data": {
-            "hid_input": "승인한 버튼과 키 입력 허용",
-            "avrcp": "미디어 버튼 이벤트 허용"
+            "hid_input": "버튼과 키 입력 허용",
+            "avrcp": "미디어 버튼 이벤트 허용",
+            "excluded": "제외할 입력 (선택 사항)",
+            "profile": "장치 종류"
+          },
+          "submit": "저장",
+          "data_description": {
+            "hid_input": "끄면 장치 등록은 유지하고 버튼과 키 전달을 중지합니다.",
+            "excluded": "비워 두면 장치 종류에 맞는 기본 입력을 모두 허용합니다. 마우스 이동량은 별도로 추가해야 합니다.",
+            "avrcp": "재생, 정지 등의 버튼 동작을 자동화 이벤트로 보냅니다.",
+            "profile": "종류를 자동으로 확인하지 못했습니다. 선택한 종류에 해당하는 입력만 기본 허용합니다."
           }
         }
       },
       "progress": {
-        "learn": "버튼 하나를 누르세요. 창을 닫으면 취소합니다."
+        "learn": "버튼 하나를 누르세요. 창을 닫으면 취소합니다.",
+        "register": "페어링 중입니다. 창을 닫으면 취소를 요청합니다. 이미 등록된 장치는 유지됩니다."
       },
       "abort": {
         "added": "장치를 추가했습니다.",
@@ -607,6 +621,7 @@
         "speaker_pin": "스피커 출력은 PIN 페어링을 지원하지 않습니다. 다시 검색해 Bluetooth 기능만 선택하세요."
       },
       "error": {
+        "select_controls": "입력을 하나 이상 남겨 두거나 입력 허용을 꺼 주세요.",
         "nothing_found": "일치하는 장치를 찾지 못했습니다. 페어링 모드를 확인한 후 다시 검색하세요.",
         "offline": "응답하지 않는 프록시가 있습니다. 전원과 네트워크를 확인하고 다시 시도하세요.",
         "scan_busy": "프록시가 지금은 검색할 수 없습니다. 이 프록시의 재생을 정지하고 다시 시도하세요.",
@@ -626,7 +641,9 @@
         "lost": "페어링을 시작하기 전에 프록시에서 스피커가 사라졌습니다. 페어링 모드를 유지한 채 다시 검색하고 바로 고르세요.",
         "failed_code": "페어링하지 못했습니다. 오류 코드: `{code}`. 다시 검색해 시도하세요. 계속 실패하면 이 코드를 함께 알려 주세요.",
         "busy_proxy": "프록시가 다른 스피커에서 재생 중이거나 다른 작업을 마치는 중입니다. media_player.media_stop 액션으로 재생을 멈춘 뒤 다시 시도하세요.",
-        "choose": "먼저 장치를 선택하세요."
+        "choose": "먼저 장치를 선택하세요.",
+        "too_many_controls": "최대 64개까지 허용할 수 있습니다. 제외할 입력을 더 선택하세요.",
+        "invalid_interval": "100~5000 사이의 정수를 입력하세요."
       }
     }
   },
@@ -639,7 +656,9 @@
   },
   "entity": {
     "assist_satellite": {
-      "assist": {"name": "Assist"}
+      "assist": {
+        "name": "Assist"
+      }
     },
     "binary_sensor": {
       "bluetooth": {
@@ -788,18 +807,26 @@
       "hid_input": {
         "name": "HID 입력 허용"
       },
-      "physical_volume_verified": {"name": "이 장치의 물리 음량을 직접 확인했습니다"},
-      "physical_volume_sync": {"name": "물리 음량 동기화"},
+      "physical_volume_verified": {
+        "name": "이 장치의 물리 음량을 직접 확인했습니다"
+      },
+      "physical_volume_sync": {
+        "name": "물리 음량 동기화"
+      },
       "microphone": {
         "name": "마이크 수음 허용"
       }
     },
     "button": {
-      "assist_start": {"name": "Assist 시작"},
+      "assist_start": {
+        "name": "Assist 시작"
+      },
       "check_update": {
         "name": "업데이트 확인"
       },
-      "bluetooth_device_restore_output": {"name": "원래 출력 복구"},
+      "bluetooth_device_restore_output": {
+        "name": "원래 출력 복구"
+      },
       "bluetooth_device_connect": {
         "name": "연결"
       },
@@ -948,6 +975,118 @@
         "auto": "자동 (권장, 기기 배터리 절약)",
         "active": "활성(기기 배터리 소모량 많음, 업데이트 속도 빠름)",
         "passive": "수동 모드(기기 배터리 소모량이 가장 적음, 일부 세부 정보가 누락될 수 있음)"
+      }
+    },
+    "hid_control": {
+      "options": {
+        "key_esc": "Esc (취소)",
+        "key_backspace": "백스페이스",
+        "key_tab": "탭",
+        "key_q": "Q",
+        "key_w": "W",
+        "key_e": "E",
+        "key_r": "R",
+        "key_t": "T",
+        "key_y": "Y",
+        "key_u": "U",
+        "key_i": "I",
+        "key_o": "O",
+        "key_p": "P",
+        "key_enter": "엔터",
+        "key_a": "A",
+        "key_s": "S",
+        "key_d": "D",
+        "key_f": "F",
+        "key_g": "G",
+        "key_h": "H",
+        "key_j": "J",
+        "key_k": "K",
+        "key_l": "L",
+        "key_z": "Z",
+        "key_x": "X",
+        "key_c": "C",
+        "key_v": "V",
+        "key_b": "B",
+        "key_n": "N",
+        "key_m": "M",
+        "key_space": "스페이스바",
+        "key_f1": "F1",
+        "key_f2": "F2",
+        "key_f3": "F3",
+        "key_f4": "F4",
+        "key_f5": "F5",
+        "key_f6": "F6",
+        "key_f7": "F7",
+        "key_f8": "F8",
+        "key_f9": "F9",
+        "key_f10": "F10",
+        "key_f11": "F11",
+        "key_f12": "F12",
+        "key_home": "Home (처음)",
+        "key_up": "위쪽 화살표",
+        "key_pageup": "Page Up (이전 페이지)",
+        "key_left": "왼쪽 화살표",
+        "key_right": "오른쪽 화살표",
+        "key_end": "End (끝)",
+        "key_down": "아래쪽 화살표",
+        "key_pagedown": "Page Down (다음 페이지)",
+        "key_delete": "삭제",
+        "key_mute": "음소거",
+        "key_volumedown": "음량 낮추기",
+        "key_volumeup": "음량 높이기",
+        "key_pause": "일시 정지",
+        "key_stop": "정지",
+        "key_nextsong": "다음 곡",
+        "key_playpause": "재생 또는 일시 정지",
+        "key_previoussong": "이전 곡",
+        "key_stopcd": "CD 정지",
+        "key_playcd": "CD 재생",
+        "key_pausecd": "CD 일시 정지",
+        "key_play": "재생",
+        "btn_left": "마우스 왼쪽 버튼",
+        "btn_right": "마우스 오른쪽 버튼",
+        "btn_middle": "가운데 버튼 (휠 클릭)",
+        "btn_side": "측면 버튼 1",
+        "btn_extra": "측면 버튼 2",
+        "btn_south": "게임패드 아래 버튼",
+        "btn_east": "게임패드 오른쪽 버튼",
+        "btn_north": "게임패드 위 버튼",
+        "btn_west": "게임패드 왼쪽 버튼",
+        "btn_tl": "왼쪽 어깨 버튼",
+        "btn_tr": "오른쪽 어깨 버튼",
+        "btn_select": "선택 버튼",
+        "btn_start": "시작 버튼",
+        "btn_mode": "모드 버튼",
+        "btn_thumbl": "왼쪽 스틱 누르기",
+        "btn_thumbr": "오른쪽 스틱 누르기",
+        "btn_dpad_up": "방향 패드 위",
+        "btn_dpad_down": "방향 패드 아래",
+        "btn_dpad_left": "방향 패드 왼쪽",
+        "btn_dpad_right": "방향 패드 오른쪽",
+        "abs_x": "X축",
+        "abs_y": "Y축",
+        "abs_z": "Z축",
+        "abs_rx": "X축 회전",
+        "abs_ry": "Y축 회전",
+        "abs_rz": "Z축 회전",
+        "abs_hat0x": "방향 스위치 가로",
+        "abs_hat0y": "방향 스위치 세로",
+        "rel_wheel": "마우스 휠 스크롤",
+        "rel_motion": "마우스·트랙볼 이동량 (ΔX, ΔY)"
+      }
+    },
+    "hid_action": {
+      "options": {
+        "short_press": "짧게 누르기",
+        "long_press": "길게 누르기",
+        "double_press": "두 번 누르기"
+      }
+    },
+    "input_profile": {
+      "options": {
+        "keyboard": "키보드 또는 리모컨",
+        "mouse": "마우스 또는 트랙볼",
+        "gamepad": "게임패드"
       }
     }
   }

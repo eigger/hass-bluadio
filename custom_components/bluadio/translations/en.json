@@ -144,7 +144,10 @@
       "message": "Removal is not confirmed. Restore the proxy and check the device's connection diagnostics. If removal was rejected, stop active use and try again. A linked player stays until you remove it after cleanup."
     },
     "hid_select_controls": {
-      "message": "First select approved controls in device settings and check HID support and permissions on the proxy."
+      "message": "No controls allowed. Check Input exclusions and additions or Approved HID controls in device settings."
+    },
+    "hid_unsupported": {
+      "message": "The device or proxy does not report HID support. Check proxy HID support and input permissions, then reconnect."
     },
     "hid_disable_pending": {
       "message": "Input disable is pending. Restore the proxy connection and try again."
@@ -201,13 +204,6 @@
           },
           "submit": "Continue"
         },
-        "wait": {
-          "title": "Registration in progress",
-          "description": "Submit to check registration. Closing this window does not cancel it.",
-          "data": {
-            "cancel": "Cancel registration"
-          }
-        },
         "resume": {
           "title": "Check a previous registration",
           "data": {
@@ -230,7 +226,9 @@
             "avrcp_mode": "Media button mode"
           },
           "data_description": {
-            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled."
+            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
+            "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
+            "battery": "Show the battery level when the device reports it."
           }
         },
         "offline_settings": {
@@ -330,11 +328,9 @@
           }
         },
         "pin": {
-          "title": "Pairing PIN",
-          "description": "Type **{pin}** on the device, then submit to check progress. Bluadio does not save this PIN.",
-          "data": {
-            "cancel": "Cancel registration"
-          }
+          "title": "Pairing code",
+          "description": "Type **{pin}** on the Bluetooth device, then continue. Close to request cancellation.",
+          "submit": "Continue"
         },
         "reconfigure": {
           "title": "Configure audio device",
@@ -368,7 +364,8 @@
       },
       "progress": {
         "learn": "Press one button. Close this dialog to cancel.",
-        "pair": "Registering the audio output. Close this window to cancel."
+        "pair": "Registering the audio output. Close this window to cancel.",
+        "register": "Pairing in progress. Close to request cancellation. Completed registrations are kept."
       },
       "abort": {
         "added": "Device added.",
@@ -400,6 +397,7 @@
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only."
       },
       "error": {
+        "select_controls": "Select at least one control to enable HID input.",
         "nothing_found": "No matching devices found. Check pairing mode and scan again.",
         "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
         "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
@@ -437,13 +435,6 @@
           },
           "submit": "Continue"
         },
-        "wait": {
-          "title": "Registration in progress",
-          "description": "Submit to check registration. Closing this window does not cancel it.",
-          "data": {
-            "cancel": "Cancel registration"
-          }
-        },
         "resume": {
           "title": "Check a previous registration",
           "data": {
@@ -466,7 +457,9 @@
             "avrcp_mode": "Media button mode"
           },
           "data_description": {
-            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled."
+            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
+            "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
+            "battery": "Show the battery level when the device reports it."
           }
         },
         "offline_settings": {
@@ -513,11 +506,19 @@
           }
         },
         "hid_controls": {
-          "title": "Approve HID controls",
-          "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them.",
+          "title": "Input exclusions and additions",
+          "description": "Review inputs for {device}. Up to 64 controls can be allowed.",
           "data": {
-            "controls": "Approved controls"
-          }
+            "excluded": "Inputs to exclude",
+            "additional": "Additional inputs to allow",
+            "pointer_interval_ms": "Movement interval"
+          },
+          "data_description": {
+            "excluded": "Leave empty to allow every input in this list.",
+            "additional": "Optional controls, including relative movement on supported mice. Screen coordinates are never sent.",
+            "pointer_interval_ms": "Add mouse or trackball movement above to send relative totals every 100–5000 ms while moving. Default 250 ms."
+          },
+          "submit": "Save"
         },
         "discover": {
           "title": "Add input device",
@@ -534,18 +535,21 @@
         },
         "approve": {
           "title": "Register {device}",
-          "description": "Confirm pairing and battery monitoring. Microphone and button permissions are off by default.",
+          "description": "Check the device name before pairing. You can set up buttons and keys next.",
           "data": {
-            "display_pin": "Show a PIN to type on the device"
+            "reconnect": "Reconnect automatically after connection loss",
+            "display_pin": "Show keyboard pairing code"
           },
-          "submit": "Register"
+          "submit": "Register",
+          "data_description": {
+            "reconnect": "Reconnect when the device wakes up or comes back in range.",
+            "display_pin": "Use only for a keyboard that requires a pairing code. Leave off for a mouse."
+          }
         },
         "pin": {
-          "title": "Pairing PIN",
-          "description": "Type **{pin}** on the device, then submit to check progress. Bluadio does not save this PIN.",
-          "data": {
-            "cancel": "Cancel registration"
-          }
+          "title": "Pairing code",
+          "description": "Type **{pin}** on the Bluetooth device, then continue. Close to request cancellation.",
+          "submit": "Continue"
         },
         "reconfigure": {
           "title": "Configure input device",
@@ -557,25 +561,35 @@
         "manage": {
           "title": "{device}",
           "menu_options": {
-            "roles": "Roles and permissions",
+            "roles": "Input settings",
             "connection": "Connection and battery",
-            "hid_controls": "Approved HID controls",
+            "hid_controls": "Input exclusions and additions",
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion"
           }
         },
         "roles": {
-          "title": "Roles and permissions",
-          "description": "Only enable trusted inputs. HID can include sensitive keystrokes. Select allowed keys before using it.",
+          "title": "Input settings",
+          "description": "Only enable trusted devices. Keyboard input may include passwords.",
           "data": {
-            "hid_input": "Allow approved buttons and keys",
-            "avrcp": "Allow media button events"
+            "hid_input": "Allow button and key input",
+            "avrcp": "Allow media button events",
+            "excluded": "Inputs to exclude (optional)",
+            "profile": "Device type"
+          },
+          "submit": "Save",
+          "data_description": {
+            "hid_input": "Turn off to keep the device registered without forwarding HID input.",
+            "excluded": "Leave empty to allow all standard controls for this type. Pointer movement stays off.",
+            "avrcp": "Send media button events for automations.",
+            "profile": "Type could not be detected. The selected type determines which controls are allowed."
           }
         }
       },
       "progress": {
-        "learn": "Press one button. Close this dialog to cancel."
+        "learn": "Press one button. Close this dialog to cancel.",
+        "register": "Pairing in progress. Close to request cancellation. Completed registrations are kept."
       },
       "abort": {
         "added": "Device added.",
@@ -607,6 +621,7 @@
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only."
       },
       "error": {
+        "select_controls": "Keep at least one input or turn off input.",
         "nothing_found": "No matching devices found. Check pairing mode and scan again.",
         "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
         "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
@@ -626,7 +641,9 @@
         "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
         "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
         "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
-        "choose": "Select a device first."
+        "choose": "Select a device first.",
+        "too_many_controls": "Allow up to 64 inputs. Exclude more inputs first.",
+        "invalid_interval": "Enter a whole number from 100 to 5000."
       }
     }
   },
@@ -639,7 +656,9 @@
   },
   "entity": {
     "assist_satellite": {
-      "assist": {"name": "Assist"}
+      "assist": {
+        "name": "Assist"
+      }
     },
     "binary_sensor": {
       "bluetooth": {
@@ -788,18 +807,26 @@
       "hid_input": {
         "name": "Allow HID input"
       },
-      "physical_volume_verified": {"name": "I verified physical volume for this device"},
-      "physical_volume_sync": {"name": "Sync physical volume"},
+      "physical_volume_verified": {
+        "name": "I verified physical volume for this device"
+      },
+      "physical_volume_sync": {
+        "name": "Sync physical volume"
+      },
       "microphone": {
         "name": "Allow microphone capture"
       }
     },
     "button": {
-      "assist_start": {"name": "Start Assist"},
+      "assist_start": {
+        "name": "Start Assist"
+      },
       "check_update": {
         "name": "Check for updates"
       },
-      "bluetooth_device_restore_output": {"name": "Restore original output"},
+      "bluetooth_device_restore_output": {
+        "name": "Restore original output"
+      },
       "bluetooth_device_connect": {
         "name": "Connect"
       },
@@ -948,6 +975,118 @@
         "auto": "Auto (recommended, saves device battery)",
         "active": "Active (uses more device battery, fastest updates)",
         "passive": "Passive (lowest device battery use, some details may be missing)"
+      }
+    },
+    "hid_control": {
+      "options": {
+        "key_esc": "Esc",
+        "key_backspace": "Backspace",
+        "key_tab": "Tab",
+        "key_q": "Q",
+        "key_w": "W",
+        "key_e": "E",
+        "key_r": "R",
+        "key_t": "T",
+        "key_y": "Y",
+        "key_u": "U",
+        "key_i": "I",
+        "key_o": "O",
+        "key_p": "P",
+        "key_enter": "Enter",
+        "key_a": "A",
+        "key_s": "S",
+        "key_d": "D",
+        "key_f": "F",
+        "key_g": "G",
+        "key_h": "H",
+        "key_j": "J",
+        "key_k": "K",
+        "key_l": "L",
+        "key_z": "Z",
+        "key_x": "X",
+        "key_c": "C",
+        "key_v": "V",
+        "key_b": "B",
+        "key_n": "N",
+        "key_m": "M",
+        "key_space": "Space",
+        "key_f1": "F1",
+        "key_f2": "F2",
+        "key_f3": "F3",
+        "key_f4": "F4",
+        "key_f5": "F5",
+        "key_f6": "F6",
+        "key_f7": "F7",
+        "key_f8": "F8",
+        "key_f9": "F9",
+        "key_f10": "F10",
+        "key_f11": "F11",
+        "key_f12": "F12",
+        "key_home": "Home",
+        "key_up": "Up arrow",
+        "key_pageup": "Page Up",
+        "key_left": "Left arrow",
+        "key_right": "Right arrow",
+        "key_end": "End",
+        "key_down": "Down arrow",
+        "key_pagedown": "Page Down",
+        "key_delete": "Delete",
+        "key_mute": "Mute",
+        "key_volumedown": "Volume down",
+        "key_volumeup": "Volume up",
+        "key_pause": "Pause",
+        "key_stop": "Stop",
+        "key_nextsong": "Next track",
+        "key_playpause": "Play or pause",
+        "key_previoussong": "Previous track",
+        "key_stopcd": "Stop CD",
+        "key_playcd": "Play CD",
+        "key_pausecd": "Pause CD",
+        "key_play": "Play",
+        "btn_left": "Left button",
+        "btn_right": "Right button",
+        "btn_middle": "Middle button (wheel click)",
+        "btn_side": "Side button 1",
+        "btn_extra": "Side button 2",
+        "btn_south": "Bottom face button",
+        "btn_east": "Right face button",
+        "btn_north": "Top face button",
+        "btn_west": "Left face button",
+        "btn_tl": "Left shoulder button",
+        "btn_tr": "Right shoulder button",
+        "btn_select": "Select",
+        "btn_start": "Start",
+        "btn_mode": "Mode",
+        "btn_thumbl": "Left stick click",
+        "btn_thumbr": "Right stick click",
+        "btn_dpad_up": "D-pad up",
+        "btn_dpad_down": "D-pad down",
+        "btn_dpad_left": "D-pad left",
+        "btn_dpad_right": "D-pad right",
+        "abs_x": "X axis",
+        "abs_y": "Y axis",
+        "abs_z": "Z axis",
+        "abs_rx": "X rotation",
+        "abs_ry": "Y rotation",
+        "abs_rz": "Z rotation",
+        "abs_hat0x": "Hat switch horizontal",
+        "abs_hat0y": "Hat switch vertical",
+        "rel_wheel": "Mouse wheel",
+        "rel_motion": "Mouse or trackball movement (ΔX, ΔY)"
+      }
+    },
+    "hid_action": {
+      "options": {
+        "short_press": "Short press",
+        "long_press": "Long press",
+        "double_press": "Double press"
+      }
+    },
+    "input_profile": {
+      "options": {
+        "keyboard": "Keyboard or remote",
+        "mouse": "Mouse or trackball",
+        "gamepad": "Gamepad"
       }
     }
   }

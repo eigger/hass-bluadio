@@ -73,8 +73,9 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
 
     monkeypatch.setattr(bridge.client, "request", request)
     switch = hass.data["switch"].get_entity(switch_id)
-    with pytest.raises(BridgeError):
+    with pytest.raises(BridgeError) as exc:
         await switch.async_turn_on()
+    assert exc.value.translation_key == "hid_select_controls"
     assert not calls
     approved = ["key_f1", "key_playpause", "rel_wheel", "abs_x", "btn_south"]
     other_id = "11111111-0000-4000-8000-000000000020"
@@ -299,6 +300,25 @@ async def test_media_source_dedup_and_gamepad_axis_validation():
         await hid.handle("bid", event)
     assert received.call_count == count
     device["hid"]["subtype"] = "mouse"
+    device["pointer_interval_ms"] = 250
+    event["data"].update(control="rel_motion", action="move", value={"dx": 4, "dy": -2})
+    device["input_allowlist"].append("rel_motion")
+    await hid.handle("bid", event)
+    assert received.call_count == count
+    sessions.data["hid_controls"]["bid/did"].append("rel_motion")
+    await hid.handle("bid", event)
+    received.assert_called_with("move", "rel_motion", {"dx": 4, "dy": -2})
+    count = received.call_count
+    for invalid in (
+        {"dx": True, "dy": 2},
+        {"dx": 1},
+        {"dx": 0, "dy": 0},
+        {"dx": 1, "dy": 0, "other": 2},
+    ):
+        event["data"]["value"] = invalid
+        await hid.handle("bid", event)
+    assert received.call_count == count
+    event["data"].update(control="abs_x", action="axis")
     event["data"]["value"] = 0.5
     await hid.handle("bid", event)
     assert received.call_count == count

@@ -635,7 +635,13 @@ async def test_registry_entries_moved_back_by_a_downgrade(hass, old):
 
 
 @pytest.mark.parametrize("kind", ["proxy", "audio", "input"])
-async def test_group_removal_keeps_registration(hass, old, kind):
+async def test_group_removal_keeps_registration(hass, old, kind, monkeypatch):
+    from unittest.mock import Mock
+
+    from homeassistant.components import persistent_notification
+
+    notify = Mock()
+    monkeypatch.setattr(persistent_notification, "async_create", notify)
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
@@ -644,6 +650,9 @@ async def test_group_removal_keeps_registration(hass, old, kind):
     hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
     await hass.async_block_till_done()
     assert entry.data == cfg
+    assert any(
+        "individually" in c.kwargs.get("title", "") for c in notify.call_args_list
+    )
     assert not old.peer.count("DELETE", "")
     assert len(entry.subentries) == 3
     assert len(hass.states.async_all("media_player")) == 1

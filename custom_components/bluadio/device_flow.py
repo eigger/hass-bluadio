@@ -9,6 +9,9 @@ import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -16,11 +19,25 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeError
 from .device_manager import DeviceStream
-from .hid import HID_CONTROLS, MEDIA_CONTROLS
+from .hid import HID_CONTROLS, MEDIA_CONTROLS, default_controls, input_profile
 from .hid_learning import learn_button
 from .picker import FLOWS, SpeakerSelector
 from .registry import AUDIO, INPUT, device_group, device_uses_speaker
 from .speaker_flow import GONE, SpeakerFlow
+
+
+def control_selector(options):
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=list(options),
+            multiple=True,
+            mode=SelectSelectorMode.DROPDOWN,
+            translation_key="hid_control",
+        )
+    )
+
+
+REGISTRATION_POLL_SECONDS = 2
 
 
 class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
@@ -35,8 +52,12 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.adapter_id = None
         self.selected = None
         self.include_device = False
+        self.auto_reconnect = False
         self.sid = None
         self.request_id = None
+        self.wait_task = None
+        self.waiting = False
+        self.dialog_closed = False
         self.candidates = {}
         self.settings_key = None
         self.settings_revision = None
@@ -44,6 +65,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.role_choices = None
         self.registered = None
         self.role_defaults = {}
+        self.role_controls = None
         self.learn_task = None
         self.learned_control = None
         self.learned_epoch = None
@@ -336,6 +358,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         )
         if user_input is None:
             fields = {}
+            if self.family == INPUT:
+                fields[vol.Optional("reconnect", default=True)] = bool
             if can_play:
                 fields[
                     vol.Required("speaker", default=c["capability"] == "a2dp_sink")
@@ -360,6 +384,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         self.include_device = (
             user_input.get("features", not can_play) and not self.output_only
+        )
+        self.auto_reconnect = (
+            self.family == INPUT and user_input.get("reconnect") is True
         )
         self.pin_mode = "display_pin" if user_input.get("display_pin") else "just_works"
         if user_input.get("speaker") and can_play:
@@ -395,7 +422,11 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     async def register_device(self):
         try:
             self.request_id = await self.runtime.device_registrations.register(
-                self.bridge_id, self.selected, self.pin_mode, group=self.family
+                self.bridge_id,
+                self.selected,
+                self.pin_mode,
+                group=self.family,
+                reconnect=self.auto_reconnect,
             )
         except BridgeError:
             reason = (
@@ -404,6 +435,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 else "registration_failed"
             )
             return self.async_abort(reason=reason)
+        if self.dialog_closed:
+            await self.cancel_waiting_registration()
+            return self.async_abort(reason="cancelled")
         return await self.async_step_wait()
 
     async def async_step_resume(self, user_input=None):
@@ -430,52 +464,79 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     async def async_step_wait(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
-        if user_input is not None:
-            try:
-                if user_input.get("cancel"):
-                    await self.runtime.device_registrations.cancel_registration(
-                        self.request_id
-                    )
-                pending = self.pending_requests().get(self.request_id)
-                result = await self.runtime.device_registrations.finish(self.request_id)
-            except BridgeError:
-                return self.async_abort(reason="registration_unknown")
-            if result.get("status") == "succeeded":
-                if pending and (device := result.get("registered_device")):
-                    self.settings_key = pending["bridge_id"] + "/" + device["device_id"]
-                    self.registered = device
-                    self.settings_revision = device.get("config_revision")
-                    if self.role_fields(device):
-                        return await self.async_step_roles()
-                return self.async_abort(reason="added")
-            if result.get("status") in ("failed", "cancelled"):
-                if result.get("error_code") == "outcome_unknown":
-                    return self.async_abort(reason="registration_unknown")
-                return await self.async_step_failed()
-        pin = ""
+        if self.wait_task is not None:
+            if not self.wait_task.done():
+                return self.async_show_progress(
+                    step_id="wait",
+                    progress_action="register",
+                    progress_task=self.wait_task,
+                )
+            self.wait_task = None
+            return self.async_show_progress_done(next_step_id="check_registration")
+        return await self.async_step_check_registration()
+
+    async def async_step_check_registration(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        self.waiting = True
         try:
-            operation = await self.runtime.device_registrations.lookup(self.request_id)
-            if operation.get("status") == "pending" and (
-                job_id := operation.get("job_id")
-            ):
-                pending = self.runtime.data["device_registrations"][self.request_id]
+            pending = self.pending_requests().get(self.request_id)
+            result = await self.runtime.device_registrations.finish(self.request_id)
+        except BridgeError:
+            self.waiting = False
+            return self.async_abort(reason="registration_unknown")
+        self.waiting = False
+        if self.dialog_closed:
+            return self.async_abort(reason="cancelled")
+        if result.get("status") == "succeeded":
+            if pending and (device := result.get("registered_device")):
+                self.settings_key = pending["bridge_id"] + "/" + device["device_id"]
+                self.registered = device
+                self.settings_revision = device.get("config_revision")
+                if self.role_fields(device):
+                    return await self.async_step_roles()
+            return self.async_abort(reason="added")
+        if result.get("status") in ("failed", "cancelled"):
+            if result.get("error_code") == "outcome_unknown":
+                return self.async_abort(reason="registration_unknown")
+            return await self.async_step_failed()
+        if result.get("status") != "pending":
+            return self.async_abort(reason="registration_unknown")
+        self.waiting = True
+        if pending and (job_id := result.get("job_id")):
+            try:
                 bridge = self.runtime.bridges[pending["bridge_id"]]
                 job = await bridge.client.request(
                     "GET", "pairings/" + quote(job_id, safe="")
                 )
-                pin_data = job.get("pin")
-                if isinstance(pin_data, dict) and isinstance(pin_data.get("code"), str):
-                    pin = pin_data["code"]
-        except (BridgeError, KeyError):
-            pass
-        return self.async_show_form(
-            step_id="pin" if pin else "wait",
-            data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
-            description_placeholders={"pin": pin},
+            except (BridgeError, KeyError):
+                job = {}
+            if self.dialog_closed:
+                return self.async_abort(reason="cancelled")
+            pin_data = job.get("pin")
+            if (
+                isinstance(pin_data, dict)
+                and isinstance(pin_data.get("code"), str)
+                and pin_data["code"]
+            ):
+                return self.async_show_form(
+                    step_id="pin",
+                    data_schema=vol.Schema({}),
+                    description_placeholders={"pin": pin_data["code"]},
+                )
+        self.wait_task = self.hass.async_create_background_task(
+            asyncio.sleep(REGISTRATION_POLL_SECONDS), "Bluadio registration check"
         )
+        return await self.async_step_wait()
 
     async def async_step_pin(self, user_input=None):
-        return await self.async_step_wait(user_input)
+        return await self.async_step_check_registration()
+
+    async def cancel_waiting_registration(self):
+        try:
+            await self.rt.device_registrations.cancel_registration(self.request_id)
+        except BridgeError:
+            pass  # Outstanding requests remain available for lookup after reopening.
 
     async def async_step_failed(self, user_input=None):
         if not self.current:
@@ -634,12 +695,54 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unavailable")
         fields = self.role_fields(device)
         defaults = {str(field): field.default() for field in fields}
+        saved = self.runtime.data.get("hid_controls", {})
+        first = (
+            self.family == INPUT
+            and "hid_input" in fields
+            and self.settings_key not in saved
+        )
+        if first:
+            controls = default_controls(device)
+            if input_profile(device) is None:
+                fields[vol.Optional("profile", default="keyboard")] = SelectSelector(
+                    SelectSelectorConfig(
+                        options=["keyboard", "mouse", "gamepad"],
+                        translation_key="input_profile",
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                )
+                choices = [item for item in HID_CONTROLS if item != "rel_motion"]
+            else:
+                choices = controls
+            fields[vol.Optional("excluded", default=list)] = control_selector(choices)
+            if (
+                self.registered is not None
+                and self.settings_key not in self.runtime.data.get("hid_enabled", {})
+            ):
+                del fields["hid_input"]
+                fields = {vol.Required("hid_input", default=True): bool, **fields}
         if user_input is None:
             self.role_defaults = defaults
+            self.role_controls = controls if first else None
             return self.async_show_form(step_id="roles", data_schema=vol.Schema(fields))
-        if defaults != self.role_defaults or set(user_input) != set(fields):
+        if (
+            defaults != self.role_defaults
+            or set(user_input) != set(fields)
+            or self.role_controls != (controls if first else None)
+        ):
             return self.async_abort(reason="settings_unavailable")
-        changed = {k: v for k, v in user_input.items() if v != self.role_defaults[k]}
+        changed = {k: user_input[k] for k in defaults if user_input[k] != defaults[k]}
+        if first and changed.get("hid_input"):
+            controls = default_controls(device, user_input.get("profile"))
+            approved = [item for item in controls if item not in user_input["excluded"]]
+            if not approved:
+                return self.async_show_form(
+                    step_id="roles",
+                    data_schema=vol.Schema(fields),
+                    errors={"excluded": "select_controls"},
+                )
+            self.role_choices = changed
+            return await self.save_roles(device, approved)
         if not changed:
             return self.async_abort(
                 reason="added" if self.registered is not None else "settings_saved"
@@ -654,7 +757,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return await self.async_step_hid_controls()
         return await self.save_roles(device)
 
-    async def save_roles(self, device, controls=None):
+    async def save_roles(self, device, controls=None, interval=None):
         choices = self.role_choices
         key = self.settings_key
         mode = None
@@ -680,6 +783,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 mode,
                 hid_controls=controls,
                 hid_enabled=choices.get("hid_input"),
+                pointer_interval_ms=interval,
                 audio_input_enabled=choices.get("audio_input"),
             )
         except BridgeError:
@@ -1005,6 +1109,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         vol.Required("actions"): SelectSelector(
                             SelectSelectorConfig(
                                 options=["short_press", "long_press", "double_press"],
+                                translation_key="hid_action",
                                 multiple=True,
                                 mode=SelectSelectorMode.DROPDOWN,
                             )
@@ -1092,6 +1197,17 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     def async_remove(self):
         """Cancel the private stream when the flow is closed."""
         super().async_remove()
+        self.dialog_closed = not self.hass.is_stopping
+        if self.wait_task and not self.wait_task.done():
+            self.wait_task.cancel()
+        if (
+            self.waiting
+            and self.rt
+            and not self.rt.closed
+            and not self.hass.is_stopping
+        ):
+            self.waiting = False
+            self.hass.async_create_task(self.cancel_waiting_registration())
         if self.learn_task and not self.learn_task.done():
             self.learn_task.cancel()
         self.learned_control = None
@@ -1164,6 +1280,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                                         "long_press",
                                         "double_press",
                                     ],
+                                    translation_key="hid_action",
                                     multiple=True,
                                     mode=SelectSelectorMode.DROPDOWN,
                                 )
@@ -1362,9 +1479,92 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         device = self.registered or self.current_device()
         if not isinstance(device, dict) or type(self.settings_revision) is not int:
             return self.async_abort(reason="hid_unavailable")
-        if user_input is not None:
-            if self.role_choices is not None:
-                return await self.save_roles(device, user_input.get("controls", []))
+        saved = self.runtime.data.get("hid_controls", {})
+        errors = {}
+        interval = None
+        if self.family == INPUT:
+            profile = default_controls(device)
+            if input_profile(device) is None and (
+                prior := saved.get(self.settings_key)
+            ):
+                profile = max(
+                    (
+                        default_controls(device, kind)
+                        for kind in ("keyboard", "mouse", "gamepad")
+                    ),
+                    key=lambda group: len(set(group).intersection(prior)),
+                )
+            previous = saved.get(self.settings_key, profile)
+            old_interval = device.get("pointer_interval_ms")
+            supported = type(old_interval) is int and 100 <= old_interval <= 5000
+            motion_available = supported and (
+                "rel_wheel" in profile or "rel_motion" in previous
+            )
+            extra = [
+                item
+                for item in HID_CONTROLS
+                if item not in profile and item != "rel_motion"
+            ]
+            if motion_available:
+                extra.insert(0, "rel_motion")
+            fields = {
+                vol.Optional(
+                    "excluded",
+                    default=[item for item in profile if item not in previous],
+                ): control_selector(profile),
+                vol.Optional(
+                    "additional", default=[item for item in extra if item in previous]
+                ): control_selector(extra),
+            }
+            if motion_available:
+                fields[vol.Optional("pointer_interval_ms", default=old_interval)] = (
+                    NumberSelector(
+                        NumberSelectorConfig(
+                            min=100,
+                            max=5000,
+                            step=1,
+                            unit_of_measurement="ms",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    )
+                )
+            if user_input is None:
+                self.control_profile = profile
+            elif self.control_profile != profile:
+                return self.async_abort(reason="settings_unavailable")
+            else:
+                controls = [
+                    item
+                    for item in profile
+                    if item not in user_input.get("excluded", [])
+                ] + user_input.get("additional", [])
+                if "pointer_interval_ms" in user_input:
+                    raw_interval = user_input["pointer_interval_ms"]
+                    if (
+                        not 100 <= raw_interval <= 5000
+                        or not float(raw_interval).is_integer()
+                    ):
+                        errors["pointer_interval_ms"] = "invalid_interval"
+                    else:
+                        interval = int(raw_interval)
+                if len(controls) > 64:
+                    errors["additional"] = "too_many_controls"
+        else:
+            fields = {
+                vol.Optional(
+                    "controls",
+                    default=list(saved.get(self.settings_key, [])),
+                ): control_selector(k for k in HID_CONTROLS if k != "rel_motion")
+            }
+            controls = (user_input or {}).get("controls", [])
+        if user_input is not None and not errors:
+            if self.role_choices is not None and not controls:
+                errors["excluded" if self.family == INPUT else "controls"] = (
+                    "select_controls"
+                )
+            elif self.role_choices is not None:
+                return await self.save_roles(device, controls, interval)
+        if user_input is not None and not errors:
             features = device.get("enabled_features")
             if not isinstance(features, list):
                 return self.async_abort(reason="hid_unavailable")
@@ -1374,31 +1574,17 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     self.settings_revision,
                     "battery" in features,
                     device.get("reconnect_policy") == "auto",
-                    hid_controls=user_input.get("controls", []),
+                    hid_controls=controls,
+                    pointer_interval_ms=interval,
                 )
             except BridgeError:
                 return self.async_abort(reason="settings_unknown")
             return self.async_abort(reason="settings_saved")
-        selector = SelectSelector(
-            SelectSelectorConfig(
-                options=list(HID_CONTROLS),
-                multiple=True,
-                mode=SelectSelectorMode.DROPDOWN,
-            )
-        )
         return self.async_show_form(
             step_id="hid_controls",
+            errors=errors,
             description_placeholders={"device": self.hid_label},
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        "controls",
-                        default=self.runtime.data.get("hid_controls", {}).get(
-                            self.settings_key, []
-                        ),
-                    ): selector
-                }
-            ),
+            data_schema=vol.Schema(fields),
         )
 
 

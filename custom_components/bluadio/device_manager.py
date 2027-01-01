@@ -7,7 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
-from .hid import HID_CONTROLS, MEDIA_CONTROLS
+from .hid import HID_CONTROLS, MEDIA_CONTROLS, default_controls
 from .registry import AUDIO, INPUT
 from .volume import valid_volume
 
@@ -248,7 +248,13 @@ class DeviceRegistrations:
         self.lock = asyncio.Lock()
 
     async def register(
-        self, bridge_id, candidate, pairing_mode="just_works", *, group=None
+        self,
+        bridge_id,
+        candidate,
+        pairing_mode="just_works",
+        *,
+        group=None,
+        reconnect=False,
     ):
         from uuid import uuid4
 
@@ -292,7 +298,9 @@ class DeviceRegistrations:
                 **{k: candidate[k] for k in required},
                 "request_id": request_id,
                 "enabled_features": ["battery"],
-                "reconnect_policy": "off",
+                "reconnect_policy": "auto"
+                if group == INPUT and reconnect is True
+                else "off",
                 "pairing_mode": pairing_mode,
             }
             if group == AUDIO:
@@ -782,6 +790,7 @@ class DeviceRegistrations:
         same_headset_switching=None,
         hid_controls=None,
         hid_gesture_controls=None,
+        pointer_interval_ms=None,
         learned_button=None,
         learned_epoch=None,
         expected_hid_controls=None,
@@ -905,6 +914,13 @@ class DeviceRegistrations:
                 and type(same_headset_switching) is not bool
             ):
                 raise BridgeError("Choose whether to allow headset profile switching.")
+            if (
+                hid_enabled is True
+                and hid_controls is None
+                and record.get("group") == INPUT
+                and key not in self.sessions.data.get("hid_controls", {})
+            ):
+                hid_controls = default_controls(current)
             if hid_controls is not None and (
                 not isinstance(hid_controls, list)
                 or len(hid_controls) > 64
@@ -915,6 +931,14 @@ class DeviceRegistrations:
                 or len(set(hid_controls)) != len(hid_controls)
             ):
                 raise BridgeError("Choose up to 64 supported HID controls.")
+            if pointer_interval_ms is not None and (
+                type(pointer_interval_ms) is not int
+                or not 100 <= pointer_interval_ms <= 5000
+                or type(current.get("pointer_interval_ms")) is not int
+            ):
+                raise BridgeError(
+                    "Update the proxy and choose a movement interval from 100 to 5000 ms."
+                )
             if hid_gesture_controls is not None and (
                 not isinstance(hid_gesture_controls, list)
                 or len(hid_gesture_controls) > 64
@@ -943,10 +967,11 @@ class DeviceRegistrations:
                     "Device features are unavailable. Refresh proxy state."
                 )
             if hid_enabled is True and (
-                not approved_controls
-                or "hid_input" not in caps
+                "hid_input" not in caps
                 or "hid_input" not in bridge.data.get("capabilities", [])
             ):
+                raise BridgeError.translated("hid_unsupported")
+            if hid_enabled is True and not approved_controls:
                 raise BridgeError.translated("hid_select_controls")
             if audio_input_enabled is True and (
                 record.get("group") == INPUT
@@ -1057,6 +1082,8 @@ class DeviceRegistrations:
                 body["same_headset_switching"] = same_headset_switching
             if hid_controls is not None or hid_enabled is True:
                 body["input_allowlist"] = list(approved_controls)
+            if pointer_interval_ms is not None:
+                body["pointer_interval_ms"] = pointer_interval_ms
             if hid_gesture_controls is not None:
                 body["gesture_controls"] = list(hid_gesture_controls)
             pending[key] = operation
@@ -1106,6 +1133,15 @@ class DeviceRegistrations:
             if (
                 result.get("device_id") != record["device_id"]
                 or result.get("config_revision") != expected_revision + 1
+                or (
+                    pointer_interval_ms is not None
+                    and result.get("pointer_interval_ms") != pointer_interval_ms
+                )
+                or (
+                    "rel_motion" in approved_controls
+                    and "input_allowlist" in body
+                    and result.get("input_allowlist") != approved_controls
+                )
                 or (
                     audio_input_enabled is not None
                     and (
@@ -1406,6 +1442,19 @@ class DeviceRegistrations:
                 raise
             self.sessions.device_changed()
             return True
+
+    async def check_connection_action(self, key):
+        """Only look up a pending connect or disconnect, never replay it."""
+        async with self.lock:
+            operation = self.sessions.data.get("device_actions", {}).get(key, {})
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key)
+            if not record or operation.get("action") not in ("connect", "disconnect"):
+                return
+            bridge = self.sessions.bridges.get(record["bridge_id"])
+            if not bridge or not DeviceStream(bridge, lambda: None).supported():
+                return
+            if await self._settle_action(bridge, key):
+                self.sessions.device_changed()
 
     async def _settle_action(self, bridge, key):
         """Resolve earlier explicit device actions before cleanup."""

@@ -1,6 +1,7 @@
 """Approved HID events without input capture or replay."""
 
 import math
+import re
 
 from homeassistant.helpers.recorder import DATA_INSTANCE
 
@@ -110,7 +111,45 @@ HID_CONTROLS = (
     "abs_hat0x",
     "abs_hat0y",
     "rel_wheel",
+    "rel_motion",
 )
+
+
+def input_profile(device):
+    """Use names only for editable suggestions when disabled HID has no subtype."""
+    hid = device.get("hid")
+    subtype = hid.get("subtype") if isinstance(hid, dict) else None
+    if subtype is None:
+        name = device.get("device_name") or device.get("name")
+        if isinstance(name, str):
+            if re.search(r"\b(?:mouse|trackball)\b|마우스|트랙볼", name, re.IGNORECASE):
+                subtype = "mouse"
+            elif re.search(r"\bgamepad\b|게임패드", name, re.IGNORECASE):
+                subtype = "gamepad"
+            elif re.search(
+                r"\b(keyboard|keypad|remote)\b|키보드|키패드|리모컨",
+                name,
+                re.IGNORECASE,
+            ):
+                subtype = "keyboard"
+    return subtype
+
+
+def default_controls(device, profile=None):
+    """The three profiles fit the API's per-device limit of 64 controls."""
+    subtype = profile or input_profile(device)
+    mouse = ("btn_left", "btn_right", "btn_middle", "btn_side", "btn_extra")
+    if subtype == "mouse":
+        return [*mouse, "rel_wheel"]
+    if subtype == "gamepad":
+        return [
+            item
+            for item in HID_CONTROLS
+            if item.startswith(("btn_", "abs_")) and item not in mouse
+        ]
+    return [item for item in HID_CONTROLS if item.startswith("key_")]
+
+
 MEDIA_CONTROLS = frozenset(
     {
         "key_playpause",
@@ -131,6 +170,7 @@ HID_ACTIONS = (
     "scroll_up",
     "scroll_down",
     "axis",
+    "move",
     "short_press",
     "long_press",
     "double_press",
@@ -222,7 +262,23 @@ class HidInputManager:
             and "avrcp" in device["enabled_features"]
         ):
             return
-        if control == "rel_wheel":
+        if control == "rel_motion":
+            interval = device.get("pointer_interval_ms")
+            if (
+                status.get("subtype") != "mouse"
+                or type(interval) is not int
+                or not 100 <= interval <= 5000
+                or action != "move"
+                or not isinstance(value, dict)
+                or set(value) != {"dx", "dy"}
+                or any(
+                    type(v) is not int or not -(2**53) < v < 2**53
+                    for v in value.values()
+                )
+                or not any(value.values())
+            ):
+                return
+        elif control == "rel_wheel":
             if (action, value) not in (("scroll_up", 1), ("scroll_down", -1)) or type(
                 value
             ) is not int:

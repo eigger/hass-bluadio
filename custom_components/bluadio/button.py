@@ -223,7 +223,10 @@ class DeviceAction(ButtonEntity):
         )
 
     async def async_press(self):
-        await self.sessions.device_registrations.action(self.key, self.action)
+        try:
+            await self.sessions.device_registrations.action(self.key, self.action)
+        finally:
+            self.sessions.device_changed()
 
     async def async_added_to_hass(self):
         self.sessions.device_callbacks.append(self.async_write_ha_state)

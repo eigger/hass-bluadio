@@ -701,8 +701,6 @@ async def test_audio_features_first_then_output_share_device(
     fid, form = await approve(hass, entry, peer)
     assert form["step_id"] == "approve"
     form = await flow.async_configure(fid, {"speaker": False, "features": True})
-    assert form["step_id"] == "wait"
-    form = await flow.async_configure(fid, {})
     assert form["step_id"] == "roles"
     assert (await flow.async_configure(fid, {"audio_input": False}))[
         "reason"

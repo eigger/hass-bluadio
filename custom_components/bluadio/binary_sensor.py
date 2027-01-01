@@ -318,12 +318,20 @@ class DeviceConnection(BinarySensorEntity):
         device = self.device_state() or {}
         hid = device.get("hid") if isinstance(device.get("hid"), dict) else {}
         return {
+            "reconnect_policy": device.get("reconnect_policy")
+            if device.get("reconnect_policy") in ("auto", "off")
+            else None,
+            "reconnect_state": device.get("reconnect_state")
+            if device.get("reconnect_state")
+            in ("idle", "scheduled", "deferred_busy", "paused_flapping")
+            else None,
             "hid_state": hid.get("state")
             if hid.get("state")
             in ("connected", "disabled", "unavailable", "permission_denied")
             else None,
             "hid_permission": hid.get("permission_state")
-            if hid.get("permission_state") in ("ok", "permission_denied")
+            if hid.get("state") != "disabled"
+            and hid.get("permission_state") in ("ok", "permission_denied")
             else None,
             "hid_detail_events_blocked": not detail_events_allowed(self.hass),
             "media_button_mode": self.sessions.data.get("avrcp_modes", {}).get(

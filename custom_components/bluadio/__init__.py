@@ -129,7 +129,8 @@ async def updated(hass, entry):
             return
         # HA clears all member registries synchronously on group deletion.
         # Rebuild only the affected platforms, keeping live sessions intact.
-        if not group(entry, PROXY):
+        proxy_missing = not group(entry, PROXY)
+        if proxy_missing:
             setup_proxies(rt)
             rt.add_updates()
             for bid in rt.bridges:
@@ -138,6 +139,22 @@ async def updated(hass, entry):
         missing = not group(entry, AUDIO)
         inputs_missing = not group(entry, INPUT)
         reconcile(rt)
+        if (missing or inputs_missing or proxy_missing) and all(
+            group(entry, k) for k in (PROXY, AUDIO, INPUT)
+        ):
+            ko = hass.config.language == "ko"
+            persistent_notification.async_create(
+                hass,
+                (
+                    "그룹을 복원했습니다. 등록된 기기는 그대로 유지됩니다.\n\n기기를 제거하려면 Bluadio에서 해당 기기를 열고 오른쪽 위 **⋮ → 삭제**를 선택하세요."
+                    if ko
+                    else "The group was restored. Registered devices are unchanged.\n\nOpen the device in Bluadio and choose **⋮ → Delete** in the upper right."
+                ),
+                title="Bluadio · 기기는 개별 삭제해 주세요"
+                if ko
+                else "Bluadio · Remove devices individually",
+                notification_id=f"{DOMAIN}_group_{entry.entry_id}",
+            )
         if missing:
             for sid in entry.data["speakers"]:
                 rt.add(sid)

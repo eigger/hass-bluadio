@@ -46,7 +46,7 @@ To add more proxies, use their discovery cards or **Add proxy** on the Bluadio i
 Devices are grouped under **Proxies**, **Audio devices** and **Input devices**.
 
 - **Audio devices** — Select **Add audio device** for speakers, headsets, microphones and wired outputs (USB DAC, AUX or HDMI). Put Bluetooth devices in pairing mode, select a device from the live scan list, and confirm **Use as speaker**, **Add Bluetooth features**, or both. Wired outputs and audio-only proxies register immediately after confirmation. If a wired output is missing, check **Audio → Sinks** in `wpctl status` on the proxy.
-- **Input devices** — Select **Add input device** for standalone keyboards, remotes, gamepads and media-control devices. Put the device in pairing mode, approve pairing (with optional PIN display), and enable only the features you need.
+- **Input devices** — Select **Add input device** for mice, trackballs, keyboards, remotes, gamepads and media controls. After pairing, review exclusions before saving. Keyboard input may include passwords. Relative movement is off by default.
 
 If a previous registration is still pending, reopen the matching flow and choose **Check a previous registration**. Configure roles, HID approvals, learned buttons and Assist from the gear icon (**Configure**) on **Audio devices** or **Input devices**. To remove a device, open its device page and select **Delete**.
 
@@ -75,7 +75,7 @@ For Assist on the same headset, explicitly allow headset profile switching in As
 
 After you verify the device volume behavior yourself, enable **I verified physical volume for this device**. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
 
-Update to service 0.14.0 before using integration 0.13.0. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
+For optional mouse and trackball movement, update to service 0.15.0 and integration 0.14.0. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
 
 <!-- hass-standards:support:start -->
 ## Support
