@@ -5,12 +5,14 @@ from homeassistant.components.event import EventDeviceClass, EventEntity
 from .avrcp import COMMANDS
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
+from .hid import HID_ACTIONS, HID_EVENT, detail_events_allowed
 from .registry import device_subentry
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
     added = set()
+    added_hid = set()
 
     def discover():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
@@ -36,6 +38,21 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     [MediaButtons(sessions, key)],
                     config_subentry_id=device_subentry(sessions, record),
                 )
+            if (
+                key not in added_hid
+                and isinstance(device, dict)
+                and "hid_input" in stream.bridge.data.get("capabilities", [])
+                and isinstance(device.get("capabilities"), list)
+                and "hid_input" in device["capabilities"]
+                and isinstance(device.get("enabled_features"), list)
+                and "hid_input" in device["enabled_features"]
+                and sessions.data.get("hid_enabled", {}).get(key) is True
+            ):
+                added_hid.add(key)
+                async_add_entities(
+                    [HidEvents(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
 
     def reset():
         from homeassistant.helpers import entity_registry as er
@@ -45,6 +62,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added
             if registry.async_get_entity_id("event", DOMAIN, key + "-avrcp")
+        )
+        added_hid.intersection_update(
+            key
+            for key in added_hid
+            if registry.async_get_entity_id("event", DOMAIN, key + "-hid")
         )
 
     sessions.device_callbacks.append(discover)
@@ -96,4 +118,81 @@ class MediaButtons(EventEntity):
     def _remove_listener(self):
         if self.sessions.avrcp.listeners.get(self.key) == self.emit:
             self.sessions.avrcp.listeners.pop(self.key, None)
+        self.sessions.device_callbacks.remove(self.async_write_ha_state)
+
+
+class HidEvents(EventEntity):
+    """Live, approved actions; input details are never recorded or restored."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "hid_events"
+    _attr_should_poll = False
+    _unrecorded_attributes = frozenset({"event_type", "control", "value"})
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-hid"
+        self._attr_event_types = list(HID_ACTIONS)
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def available(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        if (
+            not record
+            or self.key in self.sessions.hid.revoking
+            or self.key in self.sessions.data.get("device_disable", {})
+            or self.key in self.sessions.data.get("device_removals", {})
+            or self.sessions.data.get("hid_enabled", {}).get(self.key) is not True
+        ):
+            return False
+        stream = self.sessions.device_streams.get(record["bridge_id"])
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available and stream.supported()
+            else None
+        )
+        status = device.get("hid") if isinstance(device, dict) else None
+        return bool(
+            isinstance(status, dict)
+            and status.get("state") == "connected"
+            and device.get("connected") is True
+            and "hid_input" in stream.bridge.data.get("capabilities", [])
+            and isinstance(device.get("capabilities"), list)
+            and "hid_input" in device["capabilities"]
+            and isinstance(device.get("enabled_features"), list)
+            and "hid_input" in device["enabled_features"]
+        )
+
+    @property
+    def extra_restore_state_data(self):
+        # EventEntity otherwise persists the last input's control and value.
+        return None
+
+    async def async_get_last_event_data(self):
+        return None
+
+    def emit(self, action, control, value):
+        self._trigger_event(action)
+        self.async_write_ha_state()
+        if detail_events_allowed(self.hass):
+            self.hass.bus.async_fire(
+                HID_EVENT,
+                {
+                    "entity_id": self.entity_id,
+                    "action": action,
+                    "control": control,
+                    "value": value,
+                },
+            )
+
+    async def async_added_to_hass(self):
+        self.sessions.hid.listeners[self.key] = self.emit
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(self._remove_listener)
+
+    def _remove_listener(self):
+        if self.sessions.hid.listeners.get(self.key) == self.emit:
+            self.sessions.hid.listeners.pop(self.key, None)
         self.sessions.device_callbacks.remove(self.async_write_ha_state)

@@ -17,6 +17,7 @@ from .ble_manager import BleProxyManager
 from .const import DOMAIN, PLATFORMS
 from .coordinator import Bridge
 from .device_manager import DeviceRegistrations, DeviceStream
+from .hid import HidInputManager
 from .registry import (
     DEVICE,
     PROXY,
@@ -69,9 +70,13 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.device_registrations = DeviceRegistrations(entry.runtime_data)
     entry.runtime_data.device_stream_tasks = {}
     entry.runtime_data.avrcp = AvrcpManager(entry.runtime_data)
+    entry.runtime_data.hid = HidInputManager(entry.runtime_data)
     entry.runtime_data.device_streams = {
         bid: DeviceStream(
-            bridge, entry.runtime_data.device_changed, entry.runtime_data.avrcp.handle
+            bridge,
+            entry.runtime_data.device_changed,
+            entry.runtime_data.avrcp.handle,
+            entry.runtime_data.hid.handle,
         )
         for bid, bridge in bridges.items()
     }

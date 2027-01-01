@@ -4,9 +4,15 @@ from urllib.parse import quote
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .api import BridgeError
 from .device_manager import DeviceStream
+from .hid import HID_CONTROLS
 
 
 class DeviceFlow(config_entries.ConfigSubentryFlow):
@@ -22,6 +28,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         self.remove_label = None
         self.settings_key = None
         self.settings_revision = None
+        self.hid_label = None
         self.rt = None
 
     @property
@@ -57,7 +64,14 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         if not self.current:
             return self.async_abort(reason="not_loaded")
         pending = self.runtime.data.get("device_registrations", {})
-        actions = {"add": "Add", "settings": "Settings", "remove": "Remove"}
+        actions = {
+            "add": "Add",
+            "settings": "Settings",
+            "hid_controls": "Approved HID controls",
+            "remove": "Remove",
+        }
+        if self.hass.config.language == "ko":
+            actions["hid_controls"] = "HID 입력 승인"
         if pending:
             actions["resume"] = "Check previous registration"
         if user_input is None:
@@ -72,6 +86,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_remove()
         if action == "settings":
             return await self.async_step_choose_settings()
+        if action == "hid_controls":
+            return await self.async_step_hid_device()
         if action != "add":
             return self.async_abort(reason="not_loaded")
         return await self.async_step_proxy()
@@ -434,3 +450,96 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         except BridgeError:
             return self.async_abort(reason="settings_unknown")
         return self.async_abort(reason="disable_queued")
+
+    async def async_step_hid_device(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        options = {}
+        for key, record in self.runtime.data.get("bluetooth_devices", {}).items():
+            stream = self.runtime.device_streams.get(record["bridge_id"])
+            device = (
+                stream.devices.get(record["device_id"])
+                if stream and stream.available and stream.supported()
+                else None
+            )
+            if (
+                isinstance(device, dict)
+                and isinstance(device.get("capabilities"), list)
+                and "hid_input" in device["capabilities"]
+                and "hid_input" in stream.bridge.data.get("capabilities", [])
+            ):
+                options[key] = (
+                    (record.get("name") or "Bluetooth device")
+                    + " · "
+                    + self.runtime.proxy_choice(record["bridge_id"])
+                    + " · "
+                    + record["device_id"][:8]
+                )
+        if not options:
+            return self.async_abort(reason="hid_unavailable")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="hid_device",
+                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
+            )
+        if user_input.get("device") not in options:
+            return self.async_abort(reason="hid_unavailable")
+        self.settings_key = user_input["device"]
+        self.hid_label = options[self.settings_key]
+        record = self.runtime.data["bluetooth_devices"][self.settings_key]
+        device = self.runtime.device_streams[record["bridge_id"]].devices[
+            record["device_id"]
+        ]
+        self.settings_revision = device.get("config_revision")
+        return await self.async_step_hid_controls()
+
+    async def async_step_hid_controls(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        record = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        stream = (
+            self.runtime.device_streams.get(record["bridge_id"]) if record else None
+        )
+        device = (
+            stream.devices.get(record["device_id"])
+            if stream and stream.available and stream.supported()
+            else None
+        )
+        if not isinstance(device, dict) or type(self.settings_revision) is not int:
+            return self.async_abort(reason="hid_unavailable")
+        if user_input is not None:
+            features = device.get("enabled_features")
+            if not isinstance(features, list):
+                return self.async_abort(reason="hid_unavailable")
+            try:
+                await self.runtime.device_registrations.configure(
+                    self.settings_key,
+                    self.settings_revision,
+                    "battery" in features,
+                    device.get("reconnect_policy") == "auto",
+                    hid_controls=user_input.get("controls", []),
+                )
+            except BridgeError:
+                return self.async_abort(reason="settings_unknown")
+            return self.async_abort(reason="settings_saved")
+        selector = SelectSelector(
+            SelectSelectorConfig(
+                options=list(HID_CONTROLS),
+                multiple=True,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+        return self.async_show_form(
+            step_id="hid_controls",
+            description_placeholders={"device": self.hid_label},
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        "controls",
+                        default=self.runtime.data.get("hid_controls", {}).get(
+                            self.settings_key, []
+                        ),
+                    ): selector
+                }
+            ),
+        )

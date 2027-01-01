@@ -8,6 +8,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
+from .hid import detail_events_allowed
 from .registry import PROXY, SPEAKER, device_subentry, group, speaker_device
 from .volume import physical_volume_state
 
@@ -244,7 +245,16 @@ class DeviceConnection(BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         device = self.device_state() or {}
+        hid = device.get("hid") if isinstance(device.get("hid"), dict) else {}
         return {
+            "hid_state": hid.get("state")
+            if hid.get("state")
+            in ("connected", "disabled", "unavailable", "permission_denied")
+            else None,
+            "hid_permission": hid.get("permission_state")
+            if hid.get("permission_state") in ("ok", "permission_denied")
+            else None,
+            "hid_detail_events_blocked": not detail_events_allowed(self.hass),
             "media_button_mode": self.sessions.data.get("avrcp_modes", {}).get(
                 self.key, "off"
             ),

@@ -147,6 +147,8 @@ class Sessions:
                     ("sensor", "-physical-volume"),
                     ("binary_sensor", "-physical-mute"),
                     ("event", "-avrcp"),
+                    ("event", "-hid"),
+                    ("switch", "-hid"),
                     ("button", "-device-connect"),
                     ("button", "-device-disconnect"),
                 ):

@@ -121,3 +121,18 @@ The battery sensor appears only when the proxy and the device report battery sup
 Media buttons default to **Off**. For a supported and approved device, choose **Events only** to use the Media buttons event entity in automations, or **Playback control and events** to also control the existing playback queue. Use events only if your automation already performs the same playback action, to avoid duplicates. Commands are withheld when the source, active speaker or playback lease cannot be verified. The connection diagnostic reports the attribution and reason. If the proxy is offline, queue media-button disable in device settings; local event delivery stops immediately and the proxy setting is cleared when it returns.
 
 When media buttons are enabled and a supported device reports physical volume, Bluadio shows separate diagnostic physical-volume and mute entities. They reflect the device report, which can differ from the Home Assistant player volume. A disconnected or unconfirmed reading is unavailable. Physical volume synchronization and writes remain disabled until the path is validated on real hardware, even if the proxy advertises write support.
+
+### HID input (experimental)
+
+For a supported HID device, open **Add Bluetooth device → Approved HID controls**, choose only the keys, buttons, wheel or gamepad axes you want to permit (up to 64), then turn on that device’s **Allow HID input** switch. It is off by default. Turning it off stops local delivery immediately; if the proxy is offline, cleanup waits for reconnection. The service version used for this implementation does not expose numeric-keypad codes such as `key_kp1`.
+
+The **Approved input** event entity reports the action only. To receive the approved control and value, listen for the `bluadio_hid_input` event filtered by that entity ID. Bluadio sends these details only if Recorder is absent or excludes this event type. With Recorder enabled, add the following to its existing configuration and restart Home Assistant; otherwise details are withheld. The connection diagnostic’s `hid_detail_events_blocked` attribute indicates this condition. Other event listeners and automations can still receive or store the data; approve keyboard controls only when you trust them. Bluadio does not log input contents, and the entity does not restore the last control or value.
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - bluadio_hid_input
+```
+
+If input is unavailable, check the device connection and the proxy’s per-device HID permissions; do not grant broad access to all input devices. Media keys assigned to AVRCP are suppressed from HID to prevent duplicate delivery.

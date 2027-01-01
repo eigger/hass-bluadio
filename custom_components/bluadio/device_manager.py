@@ -7,6 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
+from .hid import HID_CONTROLS
 from .volume import valid_volume
 
 
@@ -27,10 +28,11 @@ def display_device_name(device):
 class DeviceStream:
     """Track state only; input events are never replayed or turned into commands."""
 
-    def __init__(self, bridge, changed, input_handler=None):
+    def __init__(self, bridge, changed, input_handler=None, hid_handler=None):
         self.bridge = bridge
         self.changed = changed
         self.input_handler = input_handler
+        self.hid_handler = hid_handler
         self.devices = {}
         self.available = False
         self.stream_id = None
@@ -101,6 +103,10 @@ class DeviceStream:
                 return False
             self.devices[event["device_id"]] = data
             self.changed()
+            return True
+        if event.get("type") == "hid.input":
+            if self.hid_handler is not None:
+                await self.hid_handler(self.bridge.bridge_id, event)
             return True
         if event.get("type") == "avrcp.command":
             if self.input_handler is not None:
@@ -466,6 +472,10 @@ class DeviceRegistrations:
             del queued[key]
             modes = self.sessions.data.get("avrcp_modes", {})
             previous_mode = modes.pop(key, None)
+            hid_flags = self.sessions.data.get("hid_enabled", {})
+            hid_controls = self.sessions.data.get("hid_controls", {})
+            previous_hid = hid_flags.pop(key, None)
+            previous_controls = hid_controls.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
@@ -473,6 +483,10 @@ class DeviceRegistrations:
                 queued[key] = operation
                 if previous_mode is not None:
                     modes[key] = previous_mode
+                if previous_hid is not None:
+                    hid_flags[key] = previous_hid
+                if previous_controls is not None:
+                    hid_controls[key] = previous_controls
                 raise
             self.sessions.device_changed()
             return True
@@ -620,7 +634,15 @@ class DeviceRegistrations:
                 raise
 
     async def configure(
-        self, key, expected_revision, battery, reconnect, avrcp_mode=None
+        self,
+        key,
+        expected_revision,
+        battery,
+        reconnect,
+        avrcp_mode=None,
+        *,
+        hid_enabled=None,
+        hid_controls=None,
     ):
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
@@ -670,6 +692,24 @@ class DeviceRegistrations:
             caps = current.get("capabilities")
             if avrcp_mode is not None and avrcp_mode not in ("off", "event", "control"):
                 raise BridgeError("Choose a supported media button mode.")
+            if hid_enabled is not None and type(hid_enabled) is not bool:
+                raise BridgeError("Choose whether to enable HID input.")
+            if hid_controls is not None and (
+                not isinstance(hid_controls, list)
+                or len(hid_controls) > 64
+                or any(
+                    not isinstance(item, str) or item not in HID_CONTROLS
+                    for item in hid_controls
+                )
+                or len(set(hid_controls)) != len(hid_controls)
+            ):
+                raise BridgeError("Choose up to 64 supported HID controls.")
+            local_controls = self.sessions.data.setdefault("hid_controls", {})
+            approved_controls = (
+                hid_controls
+                if hid_controls is not None
+                else local_controls.get(key, [])
+            )
             if (
                 not isinstance(enabled, list)
                 or not isinstance(caps, list)
@@ -678,6 +718,12 @@ class DeviceRegistrations:
                 raise BridgeError(
                     "Device features are unavailable. Refresh proxy state."
                 )
+            if hid_enabled is True and (
+                not approved_controls
+                or "hid_input" not in caps
+                or "hid_input" not in bridge.data.get("capabilities", [])
+            ):
+                raise BridgeError.translated("hid_select_controls")
             if avrcp_mode not in (None, "off") and (
                 "avrcp" not in caps
                 or "avrcp" not in bridge.data.get("capabilities", [])
@@ -705,6 +751,50 @@ class DeviceRegistrations:
                     else:
                         modes[key] = previous_mode
                     raise
+            if hid_enabled is not None:
+                features = [feature for feature in features if feature != "hid_input"]
+                if hid_enabled:
+                    features.append("hid_input")
+            # Revoke locally before the network operation; new approvals are
+            # published only after the proxy confirms the exact update.
+            hid_flags = self.sessions.data.setdefault("hid_enabled", {})
+            previous_controls = local_controls.get(key)
+            previous_flag = hid_flags.get(key)
+            if hid_controls is not None or hid_enabled is not None:
+                if hid_controls is not None:
+                    local_controls[key] = [
+                        item
+                        for item in (previous_controls or [])
+                        if item in hid_controls
+                    ]
+                if hid_enabled is not None:
+                    hid_flags[key] = False
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    if previous_controls is None:
+                        local_controls.pop(key, None)
+                    else:
+                        local_controls[key] = previous_controls
+                    if previous_flag is None:
+                        hid_flags.pop(key, None)
+                    else:
+                        hid_flags[key] = previous_flag
+                    manager = getattr(self.sessions, "hid", None)
+                    if manager and (
+                        hid_enabled is False
+                        or (
+                            hid_controls is not None
+                            and any(
+                                item not in hid_controls
+                                for item in (previous_controls or [])
+                            )
+                        )
+                    ):
+                        # Saving a revocation failed; suppress locally until the
+                        # user successfully requests HID disable.
+                        manager.revoking.add(key)
+                    raise
             request_id = str(uuid4())
             operation = {"request_id": request_id, "action": "config"}
             body = {
@@ -713,6 +803,8 @@ class DeviceRegistrations:
                 "enabled_features": features,
                 "reconnect_policy": "auto" if reconnect else "off",
             }
+            if hid_controls is not None or hid_enabled is True:
+                body["input_allowlist"] = list(approved_controls)
             pending[key] = operation
             try:
                 await self.sessions.save()
@@ -738,18 +830,33 @@ class DeviceRegistrations:
             del pending[key]
             if avrcp_mode is not None:
                 self.sessions.data.setdefault("avrcp_modes", {})[key] = avrcp_mode
+            if hid_controls is not None:
+                local_controls[key] = list(hid_controls)
+            if hid_enabled is not None:
+                hid_manager = getattr(self.sessions, "hid", None)
+                hid_flags[key] = bool(
+                    hid_enabled and not (hid_manager and key in hid_manager.revoking)
+                )
             try:
                 await self.sessions.save()
             except BaseException:
                 pending[key] = operation
                 if avrcp_mode is not None:
                     self.sessions.data["avrcp_modes"][key] = "off"
+                if hid_controls is not None:
+                    local_controls[key] = [
+                        item
+                        for item in (previous_controls or [])
+                        if item in hid_controls
+                    ]
+                if hid_enabled is not None:
+                    hid_flags[key] = False
                 raise
             self.sessions.device_changed()
 
-    async def queue_disable(self, key, battery, reconnect, avrcp=False):
-        """Save only explicit disable requests while a proxy is offline."""
-        if not battery and not reconnect and not avrcp:
+    async def queue_disable(self, key, battery, reconnect, avrcp=False, hid=False):
+        """Persist explicit revocation before waiting for proxy cleanup."""
+        if not battery and not reconnect and not avrcp and not hid:
             raise BridgeError("Choose a feature to disable.")
         async with self.lock:
             if getattr(self.sessions, "closed", False):
@@ -757,31 +864,53 @@ class DeviceRegistrations:
             if key not in self.sessions.data.get("bluetooth_devices", {}):
                 raise BridgeError("Device is no longer registered.")
             queue = self.sessions.data.setdefault("device_disable", {})
-            if key in queue and not queue[key].get("rejected"):
+            old = dict(queue[key]) if key in queue else None
+            if old and hid and not battery and not reconnect and not avrcp:
+                current = dict(old)
+                if old.get("rejected") and old.get("submitted") is False:
+                    # This request was verified absent on the proxy. A new
+                    # explicit disable may safely retry every pending revocation.
+                    current.pop("rejected", None)
+                    current.pop("request_id", None)
+                    current.pop("next_hid", None)
+                    current["hid"] = True
+                else:
+                    current["next_hid" if old.get("submitted") else "hid"] = True
+                queue[key] = current
+            elif old and not old.get("rejected"):
                 raise BridgeError("A disable request is already pending.")
-            previous = queue.get(key)
-            queue[key] = {
-                "battery": battery,
-                "reconnect": reconnect,
-                "avrcp": avrcp,
-                "submitted": False,
-            }
+            else:
+                queue[key] = {
+                    "battery": battery,
+                    "reconnect": reconnect,
+                    "avrcp": avrcp,
+                    "hid": hid,
+                    "submitted": False,
+                }
             modes = self.sessions.data.setdefault("avrcp_modes", {})
-            previous_mode = modes.get(key)
+            flags = self.sessions.data.setdefault("hid_enabled", {})
+            old_mode, old_flag = modes.get(key), flags.get(key)
             if avrcp:
                 modes[key] = "off"
+            if hid:
+                flags[key] = False
             try:
                 await self.sessions.save()
             except BaseException:
                 if avrcp:
-                    if previous_mode is None:
+                    if old_mode is None:
                         modes.pop(key, None)
                     else:
-                        modes[key] = previous_mode
-                if previous is None:
+                        modes[key] = old_mode
+                if hid:
+                    if old_flag is None:
+                        flags.pop(key, None)
+                    else:
+                        flags[key] = old_flag
+                if old is None:
                     del queue[key]
                 else:
-                    queue[key] = previous
+                    queue[key] = old
                 raise
             self.sessions.device_changed()
 
@@ -825,6 +954,8 @@ class DeviceRegistrations:
                     features = [f for f in features if f != "battery"]
                 if operation.get("avrcp"):
                     features = [f for f in features if f != "avrcp"]
+                if operation.get("hid"):
+                    features = [f for f in features if f != "hid_input"]
                 reconnect = (
                     "off" if operation["reconnect"] else current.get("reconnect_policy")
                 )
@@ -871,7 +1002,16 @@ class DeviceRegistrations:
                     or result.get("config_revision") != body["config_revision"]
                 ):
                     return False
-            del queue[key]
+            if operation.get("next_hid"):
+                queue[key] = {
+                    "battery": False,
+                    "reconnect": False,
+                    "avrcp": False,
+                    "hid": True,
+                    "submitted": False,
+                }
+            else:
+                del queue[key]
             try:
                 await self.sessions.save()
             except BaseException:
