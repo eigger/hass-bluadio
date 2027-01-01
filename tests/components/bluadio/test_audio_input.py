@@ -437,3 +437,60 @@ async def test_same_headset_capture_requires_idle_and_explicit_approval():
     body = client.request.await_args_list[0].args[2]
     assert body["same_headset"] is True and body["pause_confirmed"] is True
     assert not sessions.data["audio_input_pending"]
+
+
+@pytest.mark.asyncio
+async def test_active_headset_capture_uses_only_current_lease_proof():
+    manager, client, stream = rig()
+    key = "proxy/device"
+    sessions = manager.sessions
+    owner = {
+        "lease_id": "lease",
+        "generation": 2,
+        "command_seq": 4,
+        "bridge_id": "proxy",
+    }
+    sessions.owners = {"input-key": owner}
+    sessions.uncertain = set()
+    sessions.entry.data["speakers"]["out"] = {
+        "device_key": "input-key",
+        "fixed": "proxy",
+    }
+    sessions.data["bluetooth_devices"][key]["speaker_id"] = "out"
+    sessions.data["audio_assist"] = {key: {"output_id": "out", "same_headset": True}}
+    stream.bridge.data["capabilities"].extend(
+        ["output_recovery", "finite_headset_resume"]
+    )
+    stream.devices["device"].update(
+        same_headset_switching=True, profile_transition="idle", output_ready=True
+    )
+    proof = {"lease_id": "lease", "generation": 2, "command_seq": 4}
+    assert manager.valid(key, "out", "epoch", proof)
+    owner["command_seq"] = 5
+    assert not manager.valid(key, "out", "epoch", proof)
+    with pytest.raises(BridgeError):
+        await manager.capture(key, "out", AsyncMock(), proof=proof)
+    client.request.assert_not_awaited()
+    owner["command_seq"] = 4
+
+    def request(method, path, body=None):
+        if method == "POST":
+            return {
+                "session_id": "session",
+                "stream_token": "private",
+                "device_id": "device",
+                "adapter_id": "adapter",
+                "status": "waiting",
+                "connection_epoch": "epoch",
+                "sample_rate": 16000,
+                "channels": 1,
+                "format": "pcm_s16le",
+                "frame_ms": 20,
+                "frame_bytes": 640,
+            }
+        return {"session_id": "session", "status": "stopped"}
+
+    client.request.side_effect = request
+    client.session.ws_connect = Mock(return_value=Socket())
+    await manager.capture(key, "out", AsyncMock(), proof=proof)
+    assert client.request.await_args_list[0].args[2]["playback_lease"] == proof

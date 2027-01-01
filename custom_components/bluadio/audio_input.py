@@ -22,7 +22,7 @@ class AudioInputManager:
         self.revoking = set()
         self.lock = asyncio.Lock()
 
-    def valid(self, key, output_id, epoch=None):
+    def valid(self, key, output_id, epoch=None, proof=None):
         sessions = self.sessions
         record = sessions.data.get("bluetooth_devices", {}).get(key)
         output = sessions.entry.data.get("speakers", {}).get(output_id)
@@ -51,6 +51,19 @@ class AudioInputManager:
             or sessions.data.get("audio_input_enabled", {}).get(key) is not True
         ):
             return None
+        if proof is not None:
+            owner = sessions.owners.get(record["device_key"])
+            if (
+                not same
+                or not owner
+                or record["device_key"] in sessions.uncertain
+                or owner.get("bridge_id") != record["bridge_id"]
+                or any(
+                    owner.get(field) != proof.get(field)
+                    for field in ("lease_id", "generation", "command_seq")
+                )
+            ):
+                return None
         stream = sessions.device_streams.get(record["bridge_id"])
         device = stream.devices.get(record["device_id"]) if stream else None
         if (
@@ -83,10 +96,10 @@ class AudioInputManager:
             return None
         return record, stream, device["connection_epoch"]
 
-    async def capture(self, key, output_id, on_frame):
+    async def capture(self, key, output_id, on_frame, *, proof=None):
         """Deliver one session of 640-byte PCM frames to a caller, never replaying."""
         async with self.lock:
-            valid = self.valid(key, output_id)
+            valid = self.valid(key, output_id, proof=proof)
             pending = self.sessions.data.setdefault("audio_input_pending", {})
             if not valid or key in pending or key in self.tasks:
                 raise BridgeError(
@@ -102,7 +115,12 @@ class AudioInputManager:
             if same:
                 device = stream.devices[record["device_id"]]
                 if (
-                    record["device_key"] in self.sessions.owners
+                    (proof is None and record["device_key"] in self.sessions.owners)
+                    or (
+                        proof is not None
+                        and "finite_headset_resume"
+                        not in stream.bridge.data.get("capabilities", [])
+                    )
                     or device.get("profile_transition") != "idle"
                     or device.get("output_ready") is not True
                 ):
@@ -122,10 +140,10 @@ class AudioInputManager:
                 pending.pop(key, None)
                 raise
             self.tasks[key] = asyncio.current_task()
-            self.targets[key] = (output_id, epoch)
+            self.targets[key] = (output_id, epoch, proof)
         session_id = None
         try:
-            if not self.valid(key, output_id, epoch):
+            if not self.valid(key, output_id, epoch, proof):
                 # This operation was never sent.
                 async with self.lock:
                     pending.pop(key, None)
@@ -141,6 +159,9 @@ class AudioInputManager:
                         "max_duration_s": 30,
                         "same_headset": same,
                         **({"pause_confirmed": True} if same else {}),
+                        **(
+                            {"playback_lease": dict(proof)} if proof is not None else {}
+                        ),
                     },
                 )
             except BridgeError as err:
@@ -187,12 +208,12 @@ class AudioInputManager:
                 or result.get("format") != "pcm_s16le"
                 or result.get("frame_ms") != 20
                 or result.get("frame_bytes") != 640
-                or not self.valid(key, output_id, epoch)
+                or not self.valid(key, output_id, epoch, proof)
             ):
                 raise BridgeError("Microphone session could not be verified.")
             operation["session_id"] = session_id
             await self.sessions.save()
-            if not self.valid(key, output_id, epoch):
+            if not self.valid(key, output_id, epoch, proof):
                 raise BridgeError("Microphone approval changed. Try again.")
             client = stream.bridge.client
             headers = {**client.headers, "X-Bluadio-Stream-Token": token}
@@ -208,7 +229,7 @@ class AudioInputManager:
                 ) as socket:
                     self.sockets[key] = socket
                     async for message in socket:
-                        if not self.valid(key, output_id, epoch):
+                        if not self.valid(key, output_id, epoch, proof):
                             raise BridgeError("Microphone connection changed.")
                         if message.type != aiohttp.WSMsgType.BINARY:
                             raise BridgeError(

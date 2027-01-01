@@ -596,6 +596,38 @@ class Player(MediaPlayerEntity):
                 pass  # Keep the satellite busy until completion can be confirmed.
             await asyncio.sleep(1)
 
+    def _finite_headset_approved(self, bridge_id, route):
+        bridge = self.sessions.bridges.get(bridge_id)
+        audio = getattr(self.sessions, "audio_input", None)
+        if not (
+            bridge
+            and audio
+            and "finite_headset_resume" in bridge.data.get("capabilities", [])
+        ):
+            return False
+        for key, config in self.sessions.data.get("audio_assist", {}).items():
+            record = self.sessions.data.get("bluetooth_devices", {}).get(key, {})
+            if (
+                isinstance(config, dict)
+                and config.get("same_headset") is True
+                and config.get("output_id") == self.unique_id
+                and config.get("output_key") == self.key
+                and config.get("bridge_id") == bridge_id
+                and config.get("route_id") == route.get("route_id")
+                and record.get("speaker_id") == self.unique_id
+                and record.get("adapter_id") == route.get("adapter_id")
+                and record.get("device_key") == self.key
+                and audio.valid(key, self.unique_id)
+            ):
+                stream = self.sessions.device_streams.get(bridge_id)
+                device = stream.devices.get(record.get("device_id")) if stream else None
+                return bool(
+                    device
+                    and device.get("profile_transition") == "idle"
+                    and device.get("output_ready") is True
+                )
+        return False
+
     async def _start(self, queue, index, *, single=False, completed=None, guard=None):
         intent = self.playlist.intent
         if completed:
@@ -639,6 +671,8 @@ class Player(MediaPlayerEntity):
                 "volume": self._attr_volume_level,
                 "muted": self.is_volume_muted,
             }
+            if self._finite_headset_approved(bid, state):
+                args["finite_headset"] = True
             preference = self.speaker.get("output_preference", "auto")
             if (
                 state.get("output_preferences") == 1
