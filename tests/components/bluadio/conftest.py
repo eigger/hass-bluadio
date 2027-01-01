@@ -9,6 +9,8 @@
 # <!-- hass-standards:domain-fixtures:end -->
 
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,22 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bluadio.api import Client
 from custom_components.bluadio.registry import find_device
+
+
+def pytest_configure(config):
+    """Use one checkout for service modules and fixtures, even in a reused venv."""
+    if root := os.getenv("BLUADIO_TEST_SERVICE"):
+        source = (Path(root) / "src").resolve()
+        expected = source / "bluadio" / "__init__.py"
+        if not expected.is_file():
+            raise pytest.UsageError(
+                "BLUADIO_TEST_SERVICE must point to a service checkout"
+            )
+        sys.path.insert(0, str(source))
+        import bluadio
+
+        if Path(bluadio.__file__).resolve() != expected:
+            raise pytest.UsageError("A different bluadio package was already imported")
 
 
 @pytest.fixture

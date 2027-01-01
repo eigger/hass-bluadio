@@ -1,0 +1,39 @@
+name: Bluadio cross tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        requirements: [requirements_test.txt, requirements_test_min.txt]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: integration
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: eigger/bluadio
+          ref: main
+          path: service
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - name: Verify service and integration together
+        run: |
+          git -C service rev-parse HEAD
+          git -C integration rev-parse HEAD
+          python -m pip install -r integration/${{ matrix.requirements }} ./service
+          export BLUADIO_TEST_SERVICE="$PWD/service"
+          export PYTHONPATH="$PWD/integration:$PWD/service/src"
+          cd integration
+          python -m pytest -q tests/components/bluadio/*_live.py

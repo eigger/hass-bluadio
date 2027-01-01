@@ -41,3 +41,14 @@ BLUADIO_H5는 발견 정보, 동시 승인 두 건, 임대보다 긴 페어링, 
 Include the user impact, test evidence, service commit and rollback procedure. Use a separate PR for standards upgrades. Keep the v1 fixture pinned to a reviewed service commit. Report security issues privately.
 
 사용자 영향, 검증 결과, 서비스 커밋, 복구 방법을 기재합니다. 표준 갱신은 별도 PR로 제출합니다. API 예시는 검토한 서비스 커밋에 고정하고 보안 문제는 비공개로 신고합니다.
+
+## Cross-project tests
+
+Use a fresh HA test environment with either requirements_test.txt or requirements_test_min.txt. With both checkouts side by side, run the following from hass-bluadio. The tests use simulated hardware. The workflows in both repositories record the two revisions and exercise the other project's main branch.
+
+```sh
+python -m pip install ../bluadio
+BLUADIO_TEST_SERVICE="$(cd ../bluadio && pwd)" python -m pytest -q tests/components/bluadio/*_live.py
+```
+
+Set the same variable for the complete suite to include the six integration tests. Verify the loaded service comes from the requested source tree before comparing results.

@@ -61,7 +61,7 @@ To stop playback, run `media_player.media_stop` on the player under **Developer 
 ## Optional Bluetooth proxy (experimental)
 
 > [!WARNING]
-> **Do not use the Bluetooth proxy over Wi-Fi.** On a Raspberry Pi connected by Wi-Fi and using its built-in Bluetooth, playing audio while scanning blocked the Pi's network connections and stopped playback after about 40 seconds. The cause is still being investigated. Use Ethernet instead: the same Raspberry Pi then played for over three minutes while scanning without an interruption. Longer use is not yet verified. If playback stops, turn it off under **Configure** and start playback again.
+> **Do not use the Bluetooth proxy over Wi-Fi.** On a Raspberry Pi connected by Wi-Fi and using its built-in Bluetooth, playing audio while scanning blocked the Pi's network connections and stopped playback after about 40 seconds. The cause is still being investigated. Use Ethernet instead: the same Raspberry Pi then played for over three minutes while scanning without an interruption. A user also reported substantial improvement after switching to Ethernet. Long sessions remain unverified. If playback stops, turn it off under **Configure** and start playback again.
 
 Under **Settings → Devices & services → Bluadio → Configure**, you can optionally enable **Use Bluetooth proxy** per proxy (defaults to **off** for new and existing installs). Choose per-adapter roles (audio only, BLE only, both, or unused), automatic, active or passive scanning, and optional GATT access without registering addresses (1–8 slots per adapter, default 1). Turning the option off immediately removes remote scanners and stops service-owned BLE work without interrupting playback.
 
@@ -72,6 +72,8 @@ Under **Settings → Devices & services → Bluadio → Configure**, you can opt
 For Assist on the same headset, explicitly allow headset profile switching in Assist settings. With a compatible proxy, a fully received, seekable track of at most 8 MiB can be paused and restored after the response; a track that was already paused stays paused. Other tracks require playback to be stopped first. If suspension fails, the player may remain paused: resume it yourself or stop playback and start Assist again. If output recovery fails, reconnect the original headset and use **Restore original output** when available; start playback yourself afterward. Check an unconfirmed recovery request on the proxy before retrying.
 
 After you verify the device volume behavior yourself, enable **I verified physical volume for this device**. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
+
+Update to service 0.14.0 before using integration 0.12.0. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
 
 <!-- hass-standards:support:start -->
 ## Support

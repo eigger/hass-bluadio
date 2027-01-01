@@ -120,7 +120,8 @@ def test_same_headset_requires_explicit_approval_and_matching_route():
 
 
 @pytest.mark.asyncio
-async def test_physical_write_waits_for_confirmed_report(monkeypatch):
+@pytest.mark.parametrize("removed", [False, True])
+async def test_physical_write_waits_for_confirmed_report(monkeypatch, removed):
     from custom_components.bluadio.media_player import Player
 
     record = {"bridge_id": "bridge", "device_id": "device", "device_key": "key"}
@@ -156,6 +157,13 @@ async def test_physical_write_waits_for_confirmed_report(monkeypatch):
     player.sessions = sessions
     player.key = "key"
     saved = {"lease_id": "lease", "epoch": "epoch", "status": "active"}
+    if removed:
+        sessions.seek_result.side_effect = lambda *_: stream.devices.clear()
+        with pytest.raises(BridgeError):
+            await player._set_physical_volume("bridge/device", saved, 0.75)
+        client.request.assert_not_awaited()
+        assert saved["status"] == "pending"
+        return
     await player._set_physical_volume("bridge/device", saved, 0.75)
     assert sessions.command.await_args.args[2] == {
         "volume": 0.75,
@@ -171,3 +179,18 @@ async def test_physical_write_waits_for_confirmed_report(monkeypatch):
     with pytest.raises(BridgeError):
         await player._set_physical_volume("bridge/device", saved, 0.9)
     assert sessions.command.await_count == 2
+
+
+def test_delayed_readback_preserves_physical_mute_and_rejects_changed_axis():
+    from custom_components.bluadio.volume import apply_volume_readback
+
+    before = {"connection_epoch": "epoch", "volume_axis": "device", "volume": 0.5}
+    report = {**before, "volume": 0.1, "muted": True, "available": True}
+    stream = SimpleNamespace(devices={"did": {"avrcp_volume": report}})
+    record = {"device_id": "did"}
+    apply_volume_readback(stream, record, before, {**before, "volume": 0.8})
+    assert stream.devices["did"]["avrcp_volume"] is report
+    report["volume_axis"] = "mpv"
+    with pytest.raises(BridgeError):
+        apply_volume_readback(stream, record, before, before)
+    assert stream.devices["did"]["avrcp_volume"] is report

@@ -1,6 +1,7 @@
 """The proxy adapter is listed on Home Assistant's own Bluetooth page."""
 
 from copy import deepcopy
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -24,6 +25,11 @@ def bluetooth(monkeypatch, request):
     """Home Assistant's real Bluetooth integration, without the system's D-Bus."""
     monkeypatch.setattr(
         "bluetooth_adapters.systems.linux.LinuxAdapters.history", {}, raising=True
+    )
+    monkeypatch.setattr(
+        "bleak_retry_connector.bleak_manager.get_global_bluez_manager",
+        AsyncMock(return_value=None),
+        raising=False,
     )
     request.getfixturevalue("enable_bluetooth")
 
