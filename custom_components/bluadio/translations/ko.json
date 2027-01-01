@@ -368,6 +368,9 @@
       },
       "bluetooth_device_connection": {
         "name": "Bluetooth 연결"
+      },
+      "physical_mute": {
+        "name": "물리 장치 음소거"
       }
     },
     "select": {
@@ -483,6 +486,9 @@
           "unsupported": "미지원",
           "error": "오류"
         }
+      },
+      "physical_volume": {
+        "name": "물리 장치 음량"
       }
     },
     "switch": {

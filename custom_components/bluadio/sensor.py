@@ -17,6 +17,7 @@ from .registry import (
     proxy_label,
     speaker_device,
 )
+from .volume import physical_volume_state, valid_volume
 
 ERRORS = (
     "adapter_unavailable",
@@ -72,6 +73,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         add_proxy(bid)
 
     added_devices = set()
+    added_volumes = set()
 
     def discover_batteries():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
@@ -92,6 +94,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     [DeviceBattery(sessions, key)],
                     config_subentry_id=device_subentry(sessions, record),
                 )
+            if (
+                key not in added_volumes
+                and physical_volume_state(sessions, key) is not None
+            ):
+                added_volumes.add(key)
+                async_add_entities(
+                    [PhysicalVolume(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
 
     def reset_batteries():
         from homeassistant.helpers import entity_registry as er
@@ -101,6 +112,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added_devices
             if registry.async_get_entity_id("sensor", DOMAIN, key + "-battery")
+        )
+        added_volumes.intersection_update(
+            key
+            for key in added_volumes
+            if registry.async_get_entity_id("sensor", DOMAIN, key + "-physical-volume")
         )
 
     sessions.device_callbacks.append(discover_batteries)
@@ -179,6 +195,41 @@ class DeviceBattery(SensorEntity):
             return None
         value = battery.get("percentage")
         return value if type(value) is int and 0 <= value <= 100 else None
+
+    @property
+    def available(self):
+        return self.native_value is not None
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
+
+
+class PhysicalVolume(SensorEntity):
+    """Physical device volume only; never adjust the media player or device."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "physical_volume"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        from .binary_sensor import DeviceConnection
+
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-physical-volume"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def native_value(self):
+        report = physical_volume_state(self.sessions, self.key)
+        value = report.get("volume") if report else None
+        return round(value * 100, 1) if valid_volume(value) else None
 
     @property
     def available(self):

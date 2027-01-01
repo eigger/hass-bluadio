@@ -192,6 +192,30 @@ async def test_real_service_device_registration_and_removal(tmp_path, socket_ena
                 if event["type"] == "avrcp.command":
                     break
             observed.assert_called_once_with("pause")
+            before_calls = list(radio.calls)
+            for signal, raw, muted in ((8, 64, False), (9, None, True)):
+                radio.observer(
+                    {
+                        "type": "avrcp_volume_changed",
+                        "adapter_id": module.ADAPTER_ID,
+                        "address": module.DEV_ADDR,
+                        "raw_volume": raw,
+                        "muted": muted,
+                        "available": True,
+                        "signal_seq": signal,
+                    }
+                )
+                volume_event = await asyncio.wait_for(anext(events), 2)
+                assert volume_event["type"] == "avrcp.volume_changed"
+                assert await sessions.device_streams[enrollment["bridge_id"]].process(
+                    volume_event
+                )
+                report = sessions.device_streams[enrollment["bridge_id"]].devices[
+                    record["device_id"]
+                ]["avrcp_volume"]
+                assert report["volume"] == round(64 / 127, 4)
+                assert report["muted"] is muted
+            assert radio.calls == before_calls
             await events.aclose()
             current = await client.request("GET", "devices/" + record["device_id"])
             await manager.configure(key, current["config_revision"], True, False, "off")
