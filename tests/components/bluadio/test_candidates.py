@@ -600,6 +600,9 @@ async def test_registration_changed_under_the_list(hass, rig, change):  # noqa: 
         register({"room": other})
         await hass.async_block_till_done()
     fid, _ = await show(hass, entry)
+    # The scan task may be done with its final publish callback still queued.
+    # Subscribe only after that callback, before changing the registration.
+    await hass.async_block_till_done()
     states = []
     dialog(hass, fid).subscribers.add(states.append)
     dialog(hass, fid).publish()

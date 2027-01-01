@@ -179,6 +179,7 @@ class BluadioSatellite(AssistSatelliteEntity):
             track, track_id = player.playlist.play, player.playlist.receipt
             if (
                 self.sessions.owners.get(player.key) is not owner
+                or (self.ptt_run and not self.ptt_held)
                 or not bridge.last_update_success
                 or player.playlist.intent != intent
                 or owner.get("purpose") != "playback"
@@ -266,9 +267,16 @@ class BluadioSatellite(AssistSatelliteEntity):
                         )
                     except BridgeError:
                         result = None
-                    if not result or result.get("status") not in (
-                        "failed",
-                        "cancelled",
+                    if (
+                        (
+                            not result
+                            or result.get("status") not in ("failed", "cancelled")
+                        )
+                        and self.sessions.owners.get(player.key) is owner
+                        and owner.get("lease_id") == transition["lease_id"]
+                        and owner.get("generation") == transition["generation"]
+                        and owner.get("command_seq") == seq
+                        and player.playlist.intent == transition["intent"]
                     ):
                         with suppress(Exception):
                             await self.sessions.release(player.key)

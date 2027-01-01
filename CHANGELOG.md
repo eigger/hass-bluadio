@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0 · 2027-01-01
+
+- Update Bluadio to 0.14.0 first, then update this integration through HACS and restart Home Assistant. Existing pairings and BLE address restrictions are preserved.
+- Register approved Bluetooth devices and use battery reporting, AVRCP controls, HID events, button learning and optional physical volume control. Start at low volume.
+- Configure an approved microphone and Assist pipeline. Same-headset switching is opt-in. Only fully received seekable tracks up to 8 MiB can resume after confirmed output recovery and a successful response.
+- Download diagnostics to check service capabilities, state request latency and BLE activity. Ethernet improved playback in a user report. Physical headset switching, volume behavior and prolonged BLE coexistence remain unverified.
+- If playback stalls, turn off the BLE proxy. If headset recovery fails, reconnect the original output and check its status before retrying. Back up Home Assistant before updating. To revert, reinstall 0.11.0 through HACS and restore the backup if necessary.
+
+서비스를 0.14.0으로 먼저 업데이트하고 HACS에서 통합을 업데이트한 뒤 HA를 재시작하세요. 장치 등록, 배터리, 미디어 버튼, HID 버튼 학습, 물리 음량, 마이크와 Assist를 지원합니다. 같은 헤드셋 전환은 별도 허용이 필요합니다. 재생 중인 곡은 완전히 수신된 8 MiB 이하의 탐색 가능한 음원만 복구 대상입니다. LAN 전환 후 개선이 관찰됐으며 장시간 BLE 병행과 실제 헤드셋·음량 동작은 미검증입니다. 끊기면 BLE 프록시를 끄고 원래 출력을 확인하세요. 업데이트 전 HA를 백업하고 필요한 경우 HACS에서 0.11.0을 다시 설치한 뒤 백업을 복원하세요.
+
+
 ## 0.11.0 · 2026-12-31
 
 - Update both Bluadio v0.12.0 and hass-bluadio 0.11.0 for the new BLE settings. Automatic scanning listens passively when supported and briefly switches to active scanning on Home Assistant requests. Otherwise it uses active scanning.

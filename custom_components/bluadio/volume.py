@@ -81,3 +81,25 @@ def sync_target(sessions, key):
     if not state or state.get("playback") not in ("playing", "paused"):
         return None
     return record, player, owner, report
+
+
+def apply_volume_readback(stream, record, before, observed):
+    """Never overwrite an intervening physical button event with a delayed GET."""
+    from .api import BridgeError
+
+    did = record["device_id"]
+    current = stream.devices.get(did)
+    if current is None:
+        raise BridgeError("Output disconnected. Reconnect the original speaker.")
+    latest = current.get("avrcp_volume")
+    if latest is not before:
+        if (
+            not isinstance(latest, dict)
+            or latest.get("connection_epoch") != observed["connection_epoch"]
+            or latest.get("volume_axis") != observed["volume_axis"]
+            or latest.get("available") is not True
+            or not valid_volume(latest.get("volume"))
+        ):
+            raise BridgeError("Volume changed. Stop playback before trying again.")
+        return
+    stream.devices[did] = {**current, "avrcp_volume": observed}

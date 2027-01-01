@@ -482,23 +482,29 @@ class PhysicalVolumeSync(SwitchEntity):
             await self.sessions.seek_result(
                 self.sessions.client(owner), owner["lease_id"], owner["command_id"]
             )
+            stream = self.sessions.device_streams.get(record["bridge_id"])
+            if not valid() or not stream or record["device_id"] not in stream.devices:
+                raise BridgeError("Output changed. Stop playback before trying again.")
+            before = stream.devices[record["device_id"]].get("avrcp_volume")
             device = await self.sessions.client(owner).request(
                 "GET", "devices/" + quote(record["device_id"], safe="")
             )
             observed = device.get("avrcp_volume", {})
             if (
                 not valid()
+                or self.sessions.device_streams.get(record["bridge_id"]) is not stream
                 or device.get("device_key") != record["device_key"]
                 or device.get("connection_epoch") != epoch
+                or not isinstance(observed, dict)
                 or observed.get("connection_epoch") != epoch
                 or observed.get("volume_axis") != ("device" if enable else "mpv")
             ):
                 raise BridgeError(
                     "Volume change is unconfirmed. Stop playback before trying again."
                 )
-            stream = self.sessions.device_streams[record["bridge_id"]]
-            current = stream.devices[record["device_id"]]
-            stream.devices[record["device_id"]] = {**current, "avrcp_volume": observed}
+            from .volume import apply_volume_readback
+
+            apply_volume_readback(stream, record, before, observed)
             if enable:
                 operation["status"] = "active"
             else:

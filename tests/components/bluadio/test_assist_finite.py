@@ -280,3 +280,31 @@ async def test_unready_source_or_stop_during_preflight_never_pauses():
     with pytest.raises(HomeAssistantError):
         await sat._prepare_active(config, "epoch")
     assert not sent
+
+
+@pytest.mark.asyncio
+async def test_ptt_released_during_refresh_does_not_pause():
+    sat, session, config, _, _, sent = rig()
+    sat.ptt_run = sat.ptt_held = True
+    session.bridges["bridge"].async_refresh.side_effect = lambda: setattr(
+        sat, "ptt_held", False
+    )
+    with pytest.raises(HomeAssistantError):
+        await sat._prepare_active(config, "epoch")
+    assert not sent
+
+
+@pytest.mark.asyncio
+async def test_unknown_suspension_does_not_release_replacement_owner():
+    sat, session, config, owner, _, sent = rig()
+    session.seek_result.side_effect = [None, TimeoutError()]
+
+    async def lookup(_request):
+        session.owners["key"] = {**owner, "generation": 4}
+        return {"status": "pending"}
+
+    session.client(owner).lookup.side_effect = lookup
+    with pytest.raises(TimeoutError):
+        await sat._prepare_active(config, "epoch")
+    assert [cmd for cmd, _ in sent] == ["pause", "finite_suspend"]
+    session.release.assert_not_awaited()

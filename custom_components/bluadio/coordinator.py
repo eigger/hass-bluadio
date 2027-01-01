@@ -75,6 +75,7 @@ class Bridge(DataUpdateCoordinator):
         self.enrolled_scopes = entry.data.get("scopes", {}).get(bridge_id, [])
         self.can_update = "update" in self.enrolled_scopes
         self.observed_at = 0.0
+        self.state_latency_ms = None
         self.client = client
         self.bridge_id = bridge_id
         self.update_stale = False
@@ -94,6 +95,7 @@ class Bridge(DataUpdateCoordinator):
                     raise
                 if not (state := await self.relocate(config)):
                     raise
+            self.state_latency_ms = round((self.hass.loop.time() - started) * 1000)
             self.observed_at = started
             # Services since 0.3.1 let every registered controller update them.
             self.can_update = "update" in (state.get("scopes") or self.enrolled_scopes)
