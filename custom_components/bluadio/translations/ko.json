@@ -343,6 +343,32 @@
             "device": "장치"
           }
         },
+        "choose_button": {
+          "title": "학습한 버튼 선택",
+          "data": {"button": "버튼"}
+        },
+        "edit_button": {
+          "title": "학습한 버튼 편집",
+          "description": "{device} 설정을 변경하거나 삭제를 선택하세요.",
+          "data": {"name": "버튼 이름", "actions": "허용할 동작", "delete": "삭제"}
+        },
+        "delete_button": {
+          "title": "학습한 버튼 삭제",
+          "description": "{device}와 학습 트리거 권한을 삭제할까요? 프록시 연결이 필요합니다.",
+          "data": {"confirm": "삭제 확인"}
+        },
+        "learn_start": {
+          "title": "버튼 학습",
+          "description": "{device}에서 학습을 시작한 다음 버튼 하나를 누르세요. 창을 닫으면 취소합니다."
+        },
+        "learn_confirm": {
+          "title": "학습한 버튼 승인",
+          "description": "{device}에서 {control}을 감지했습니다. 이름과 허용할 동작을 선택하세요. 제출하기 전에는 저장하지 않습니다.",
+          "data": {
+            "name": "버튼 이름",
+            "actions": "허용할 동작"
+          }
+        },
         "hid_controls": {
           "title": "HID 입력 승인",
           "description": "{device}에서 선택한 입력만 전달합니다. 키보드 입력은 민감할 수 있으므로 필요한 항목만 선택하세요. 별도로 HID 입력 스위치를 켜야 합니다.",
@@ -350,6 +376,9 @@
             "controls": "허용할 입력"
           }
         }
+      },
+      "progress": {
+        "learn": "버튼 하나를 누르세요. 창을 닫으면 취소합니다."
       },
       "abort": {
         "not_loaded": "Bluadio가 로드되지 않았습니다. 잠시 후 다시 시도하세요.",
@@ -369,8 +398,17 @@
         "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
-        "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요."
+        "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
+        "learn_failed": "버튼 학습을 완료하지 못했습니다. 장치 연결과 HID 입력 스위치를 확인하고 다시 시도하세요.",
+        "no_buttons": "학습한 버튼이 없습니다."
       }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "short_press": "{subtype} 짧게 누름",
+      "long_press": "{subtype} 길게 누름",
+      "double_press": "{subtype} 두 번 누름"
     }
   },
   "entity": {

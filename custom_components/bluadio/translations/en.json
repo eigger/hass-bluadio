@@ -343,6 +343,32 @@
             "device": "Device"
           }
         },
+        "choose_button": {
+          "title": "Choose a learned button",
+          "data": {"button": "Button"}
+        },
+        "edit_button": {
+          "title": "Edit learned button",
+          "description": "Update {device}, or choose Delete to remove it.",
+          "data": {"name": "Updated button name", "actions": "Actions to keep", "delete": "Delete this button"}
+        },
+        "delete_button": {
+          "title": "Delete learned button",
+          "description": "Remove {device} and its learned trigger permission? The proxy must be online.",
+          "data": {"confirm": "Confirm deletion"}
+        },
+        "learn_start": {
+          "title": "Learn a button",
+          "description": "Start learning on {device}, then press one button. Close this dialog to cancel."
+        },
+        "learn_confirm": {
+          "title": "Approve the learned button",
+          "description": "Detected {control} on {device}. Name it and choose the actions to approve. Nothing is saved until you submit.",
+          "data": {
+            "name": "Name this button",
+            "actions": "Actions to approve"
+          }
+        },
         "hid_controls": {
           "title": "Approve HID controls",
           "description": "Only selected controls from {device} are delivered. Keyboard input can be sensitive, so select only what you need. Turn on the HID input switch separately.",
@@ -350,6 +376,9 @@
             "controls": "Approved controls"
           }
         }
+      },
+      "progress": {
+        "learn": "Press one button. Close this dialog to cancel."
       },
       "abort": {
         "not_loaded": "Bluadio is not loaded. Try again shortly.",
@@ -369,8 +398,17 @@
         "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
         "settings_saved": "Device settings saved.",
         "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
-        "hid_unavailable": "No HID device is available. Check the proxy and device connection."
+        "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
+        "learn_failed": "Button learning did not finish. Check the device connection and HID input switch, then try again.",
+        "no_buttons": "No learned buttons are available."
       }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "short_press": "{subtype} pressed",
+      "long_press": "{subtype} pressed and held",
+      "double_press": "{subtype} pressed twice"
     }
   },
   "entity": {

@@ -143,6 +143,7 @@ class HidInputManager:
     def __init__(self, sessions):
         self.sessions = sessions
         self.listeners = {}
+        self.trigger_listeners = {}
         self.revoking = set()
 
     async def handle(self, bridge_id, event):
@@ -240,3 +241,7 @@ class HidInputManager:
             return
         if callback := self.listeners.get(key):
             callback(action, control, value)
+        gestures = device.get("gesture_controls")
+        if isinstance(gestures, list) and control in gestures:
+            for callback in tuple(self.trigger_listeners.get(key, ())):
+                callback(action, control)

@@ -363,6 +363,8 @@ class DeviceRegistrations:
         """Record explicit removal; the Bluetooth bond is never unpaired here."""
         from uuid import uuid4
 
+        if task := getattr(self.sessions, "hid_learning_tasks", {}).get(key):
+            task.cancel()
         async with self.lock:
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
@@ -474,8 +476,10 @@ class DeviceRegistrations:
             previous_mode = modes.pop(key, None)
             hid_flags = self.sessions.data.get("hid_enabled", {})
             hid_controls = self.sessions.data.get("hid_controls", {})
+            hid_buttons = self.sessions.data.get("hid_buttons", {})
             previous_hid = hid_flags.pop(key, None)
             previous_controls = hid_controls.pop(key, None)
+            previous_buttons = hid_buttons.pop(key, None)
             try:
                 await self.sessions.save()
             except BaseException:
@@ -487,6 +491,8 @@ class DeviceRegistrations:
                     hid_flags[key] = previous_hid
                 if previous_controls is not None:
                     hid_controls[key] = previous_controls
+                if previous_buttons is not None:
+                    hid_buttons[key] = previous_buttons
                 raise
             self.sessions.device_changed()
             return True
@@ -643,6 +649,8 @@ class DeviceRegistrations:
         *,
         hid_enabled=None,
         hid_controls=None,
+        hid_gesture_controls=None,
+        learned_button=None,
     ):
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
@@ -704,6 +712,19 @@ class DeviceRegistrations:
                 or len(set(hid_controls)) != len(hid_controls)
             ):
                 raise BridgeError("Choose up to 64 supported HID controls.")
+            if hid_gesture_controls is not None and (
+                not isinstance(hid_gesture_controls, list)
+                or len(hid_gesture_controls) > 64
+                or any(
+                    not isinstance(item, str)
+                    or item not in HID_CONTROLS
+                    or not item.startswith(("key_", "btn_"))
+                    or item not in (hid_controls or [])
+                    for item in hid_gesture_controls
+                )
+                or len(set(hid_gesture_controls)) != len(hid_gesture_controls)
+            ):
+                raise BridgeError("Choose supported approved buttons.")
             local_controls = self.sessions.data.setdefault("hid_controls", {})
             approved_controls = (
                 hid_controls
@@ -805,6 +826,8 @@ class DeviceRegistrations:
             }
             if hid_controls is not None or hid_enabled is True:
                 body["input_allowlist"] = list(approved_controls)
+            if hid_gesture_controls is not None:
+                body["gesture_controls"] = list(hid_gesture_controls)
             pending[key] = operation
             try:
                 await self.sessions.save()
@@ -825,6 +848,13 @@ class DeviceRegistrations:
             if (
                 result.get("device_id") != record["device_id"]
                 or result.get("config_revision") != expected_revision + 1
+                or (
+                    hid_gesture_controls is not None
+                    and (
+                        result.get("gesture_controls") != hid_gesture_controls
+                        or result.get("input_allowlist") != approved_controls
+                    )
+                )
             ):
                 raise BridgeError("Settings outcome unknown. Check proxy state.")
             del pending[key]
@@ -837,6 +867,10 @@ class DeviceRegistrations:
                 hid_flags[key] = bool(
                     hid_enabled and not (hid_manager and key in hid_manager.revoking)
                 )
+            buttons = self.sessions.data.setdefault("hid_buttons", {})
+            previous_buttons = buttons.get(key)
+            if learned_button is not None:
+                buttons[key] = [*(previous_buttons or []), learned_button]
             try:
                 await self.sessions.save()
             except BaseException:
@@ -851,6 +885,11 @@ class DeviceRegistrations:
                     ]
                 if hid_enabled is not None:
                     hid_flags[key] = False
+                if learned_button is not None:
+                    if previous_buttons is None:
+                        buttons.pop(key, None)
+                    else:
+                        buttons[key] = previous_buttons
                 raise
             self.sessions.device_changed()
 
@@ -858,6 +897,8 @@ class DeviceRegistrations:
         """Persist explicit revocation before waiting for proxy cleanup."""
         if not battery and not reconnect and not avrcp and not hid:
             raise BridgeError("Choose a feature to disable.")
+        if hid and (task := getattr(self.sessions, "hid_learning_tasks", {}).get(key)):
+            task.cancel()
         async with self.lock:
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
