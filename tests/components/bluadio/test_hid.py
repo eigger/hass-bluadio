@@ -86,15 +86,23 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
     stream.devices[other_id] = {**device, "device_id": other_id}
     flow = hass.config_entries.subentries
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "audio"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "audio"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "hid_controls"})
     options = next(iter(form["data_schema"].schema.values())).container
     assert options[key] != options[other_key]
     assert (
         device["device_id"][:8] in options[key] and other_id[:8] in options[other_key]
     )
     form = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(form["flow_id"], {"next_step_id": "hid_controls"})
     assert form["description_placeholders"]["device"] == options[key]
     assert form["step_id"] == "hid_controls" and "controls" in str(form["data_schema"])
     done = await flow.async_configure(

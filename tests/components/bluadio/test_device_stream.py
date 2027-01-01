@@ -410,6 +410,12 @@ async def test_known_rejections_are_cleared_only_after_not_found_lookup(contract
     )
     manager = DeviceRegistrations(sessions)
     candidate = contract["http"]["GET /v1/scans/{scan_id}"]["response"]["candidates"][0]
+    # An existing registration is rejected locally. Use a distinct candidate
+    # to exercise the proxy's explicit busy response.
+    with pytest.raises(BridgeError):
+        await manager.register("proxy", candidate)
+    client.request.assert_not_awaited()
+    candidate = dict(candidate, device_key="ef" * 32)
     with pytest.raises(BridgeError):
         await manager.register("proxy", candidate)
     assert not sessions.data["device_registrations"]

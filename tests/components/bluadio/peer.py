@@ -122,7 +122,7 @@ class Peer:
 async def add(hass, entry):
     """Open "Add speaker". One screen lists what a scan finds as it runs."""
     result = await hass.config_entries.subentries.async_init(
-        (entry.entry_id, "speaker"), context={"source": "user"}
+        (entry.entry_id, "audio"), context={"source": "user"}
     )
     return result.get("flow_id"), result
 
@@ -167,15 +167,13 @@ async def finish(hass, fid, result):
 
 async def edit(hass, entry, sid, **values):
     """Reconfigure a speaker. Unset fields keep the form's defaults."""
-    (subentry,) = [
-        s for s in entry.subentries.values() if s.unique_id == "group:speaker"
-    ]
+    (subentry,) = [s for s in entry.subentries.values() if s.unique_id == "group:audio"]
     flow = hass.config_entries.subentries
     form = await flow.async_init(
-        (entry.entry_id, "speaker"),
+        (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
-    form = await flow.async_configure(form["flow_id"], {"speaker": sid})
+    form = await flow.async_configure(form["flow_id"], {"device": sid})
     return await flow.async_configure(form["flow_id"], values)
 
 

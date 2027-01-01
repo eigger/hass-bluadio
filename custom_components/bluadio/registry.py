@@ -17,8 +17,10 @@ from .api import BridgeError
 from .const import DOMAIN
 
 SPEAKER = "speaker"
+LEGACY_DEVICE = "bluetooth_device"
 PROXY = "proxy"
-DEVICE = "bluetooth_device"
+AUDIO = "audio"
+INPUT = "input"
 
 # Everything on a speaker's device page, as platform and unique ID suffix.
 MEMBERS = (
@@ -28,6 +30,28 @@ MEMBERS = (
     ("select", "-output-preference"),
     ("binary_sensor", "-bluetooth"),
     ("sensor", "-error"),
+    ("sensor", "-output-audio"),
+    ("sensor", "-output-comparison"),
+    ("sensor", "-delay_reporting"),
+    ("sensor", "-bluetooth_delay"),
+)
+DEVICE_MEMBERS = (
+    ("binary_sensor", "-device-connection"),
+    ("binary_sensor", "-physical-mute"),
+    ("binary_sensor", "-microphone-capturing"),
+    ("sensor", "-battery"),
+    ("sensor", "-physical-volume"),
+    ("event", "-avrcp"),
+    ("event", "-hid"),
+    ("switch", "-hid"),
+    ("switch", "-microphone"),
+    ("switch", "-physical-volume-verified"),
+    ("switch", "-physical-volume-sync"),
+    ("button", "-device-connect"),
+    ("button", "-device-disconnect"),
+    ("button", "-device-restore-output"),
+    ("button", "-assist-start"),
+    ("assist_satellite", "-assist"),
 )
 PROXY_MEMBERS = (
     ("update", ""),
@@ -69,8 +93,8 @@ def ensure_group(runtime, kind):
         korean = runtime.hass.config.language == "ko"
         title = {
             PROXY: "프록시" if korean else "Proxies",
-            SPEAKER: "스피커" if korean else "Speakers",
-            DEVICE: "Bluetooth 장치" if korean else "Bluetooth devices",
+            AUDIO: "오디오 장치" if korean else "Audio devices",
+            INPUT: "입력 장치" if korean else "Input devices",
         }[kind]
         sub = ConfigSubentry(
             data=MappingProxyType({}),
@@ -91,10 +115,40 @@ def device_uses_speaker(runtime, record):
     )
 
 
+def device_group(runtime, record):
+    """Keep a headset and its controls with its player, even when offline."""
+    if device_uses_speaker(runtime, record):
+        return AUDIO
+    if record.get("group") in (AUDIO, INPUT):
+        return record["group"]
+    key = f"{record['bridge_id']}/{record['device_id']}"
+    if (
+        key in runtime.data.get("audio_assist", {})
+        or runtime.data.get("audio_input_enabled", {}).get(key)
+        or record.get("speaker_id")
+    ):
+        return AUDIO
+    return INPUT
+
+
 def device_subentry(runtime, record):
-    """Put a verified speaker's entities in its existing subentry."""
-    return ensure_group(
-        runtime, SPEAKER if device_uses_speaker(runtime, record) else DEVICE
+    """Group by device family, independently of enabled roles."""
+    return ensure_group(runtime, device_group(runtime, record))
+
+
+def link_device(runtime, key, record):
+    """Migrate a Bluetooth device's entities and device entry to its new group."""
+    target = device_subentry(runtime, record)
+    ident = (
+        record["speaker_id"]
+        if device_uses_speaker(runtime, record)
+        else "bluetooth:" + key
+    )
+    move_members(
+        runtime,
+        ident,
+        target,
+        [(domain, key + suffix) for domain, suffix in DEVICE_MEMBERS],
     )
 
 
@@ -180,13 +234,25 @@ def link(runtime, sid):
     entry = runtime.entry
     speaker = entry.data["speakers"][sid]
     old = legacy(entry, sid)
-    target = ensure_group(runtime, SPEAKER)
-    move_members(
-        runtime,
-        sid,
-        target,
-        [(domain, sid + suffix) for domain, suffix in MEMBERS],
-    )
+    target = ensure_group(runtime, AUDIO)
+    if not find_device(runtime, sid):
+        for key, rec in runtime.data.get("bluetooth_devices", {}).items():
+            if rec.get("speaker_id") == sid and device_uses_speaker(runtime, rec):
+                device = find_device(runtime, "bluetooth:" + key)
+                if device and device.identifiers == {(DOMAIN, "bluetooth:" + key)}:
+                    dr.async_get(runtime.hass).async_update_device(
+                        device.id, new_identifiers={(DOMAIN, sid)}
+                    )
+                    break
+    members = [(domain, sid + suffix) for domain, suffix in MEMBERS]
+    data = getattr(runtime, "data", None)
+    if isinstance(data, dict):
+        for key, rec in data.get("bluetooth_devices", {}).items():
+            if rec.get("speaker_id") == sid and device_uses_speaker(runtime, rec):
+                members.extend(
+                    (domain, key + suffix) for domain, suffix in DEVICE_MEMBERS
+                )
+    move_members(runtime, sid, target, members)
     show_proxy(runtime, sid)
     if old or "subentry_id" in speaker:
         updated = dict(speaker)
@@ -302,10 +368,20 @@ def reconcile(runtime):
     if runtime.closed:
         return
     entry = runtime.entry
-    ensure_group(runtime, SPEAKER)
+    ensure_group(runtime, AUDIO)
+    ensure_group(runtime, INPUT)
     for sid, speaker in list(entry.data["speakers"].items()):
         if not speaker.get("deleting"):
             link(runtime, sid)
+    data = getattr(runtime, "data", None)
+    if isinstance(data, dict):
+        for key, record in list(data.get("bluetooth_devices", {}).items()):
+            link_device(runtime, key, record)
+    for old_kind in (SPEAKER, LEGACY_DEVICE):
+        if old_sub := group(entry, old_kind):
+            runtime.hass.config_entries.async_remove_subentry(
+                entry, old_sub.subentry_id
+            )
 
 
 def keep_connected(speaker, bid):

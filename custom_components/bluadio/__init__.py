@@ -20,12 +20,12 @@ from .coordinator import Bridge
 from .device_manager import DeviceRegistrations, DeviceStream
 from .hid import HidInputManager
 from .registry import (
-    DEVICE,
+    AUDIO,
+    INPUT,
     PROXY,
     SPEAKER,
     delete_speaker,
     device_uses_speaker,
-    ensure_group,
     group,
     reconcile,
     remove_proxy,
@@ -135,7 +135,8 @@ async def updated(hass, entry):
             for bid in rt.bridges:
                 for add in rt.adders[PROXY]:
                     add(bid)
-        missing = not group(entry, SPEAKER)
+        missing = not group(entry, AUDIO)
+        inputs_missing = not group(entry, INPUT)
         reconcile(rt)
         if missing:
             for sid in entry.data["speakers"]:
@@ -143,13 +144,7 @@ async def updated(hass, entry):
                 rt.add_switch(sid)
                 for add in rt.adders[SPEAKER]:
                     add(sid)
-        device_group_missing = any(
-            not device_uses_speaker(rt, record)
-            for record in rt.data.get("bluetooth_devices", {}).values()
-        ) and not group(entry, DEVICE)
-        if device_group_missing:
-            ensure_group(rt, DEVICE)
-        if missing or device_group_missing:
+        if missing or inputs_missing:
             # Entity platforms finish processing subentry removals on the next turn.
             await asyncio.sleep(0)
             if rt.closed or entry.runtime_data is not rt:
@@ -164,24 +159,67 @@ async def updated(hass, entry):
 
 
 async def async_remove_config_entry_device(hass, entry, device):
-    """Delete a proxy or a speaker from its device page."""
+    """Remove only the registrations represented by the selected HA device."""
+    if entry.state is not ConfigEntryState.LOADED:
+        raise BridgeError.translated("not_loaded")
+    rt = entry.runtime_data
     for domain, ident in device.identifiers:
         if domain != DOMAIN:
             continue
         if ident in entry.data["bridges"]:
-            if entry.state is not ConfigEntryState.LOADED:
-                raise BridgeError.translated("not_loaded")
-            await remove_proxy(entry.runtime_data, ident)
-        elif ident.startswith("bluetooth:") and ident.removeprefix(
-            "bluetooth:"
-        ) in entry.runtime_data.data.get("bluetooth_devices", {}):
-            raise BridgeError.translated("device_remove_flow")
-        elif ident in entry.data["speakers"]:
-            if entry.state is not ConfigEntryState.LOADED:
-                raise BridgeError.translated("not_loaded")
-            delete_speaker(entry.runtime_data, ident)
-            schedule_sync(entry.runtime_data)
-    return True
+            await remove_proxy(rt, ident)
+            return True
+        records = rt.data.get("bluetooth_devices", {})
+        if ident.startswith("bluetooth:"):
+            key = ident.removeprefix("bluetooth:")
+            if key in records:
+                await remove_device_registration(rt, key)
+            return True
+        if ident in entry.data["speakers"]:
+            speaker = entry.data["speakers"][ident]
+            if any(
+                op.get("body", {}).get("device_key") == speaker["device_key"]
+                for op in rt.data.get("device_registrations", {}).values()
+            ):
+                raise BridgeError.translated("speaker_devices")
+            linked = [
+                key
+                for key, rec in records.items()
+                if rec.get("speaker_id") == ident and device_uses_speaker(rt, rec)
+            ]
+            if any(
+                rec.get("speaker_id") == ident and key not in linked
+                for key, rec in records.items()
+            ):
+                raise BridgeError.translated("speaker_devices")
+            for key in linked:
+                await remove_device_registration(rt, key)
+            if (
+                rt.closed
+                or entry.runtime_data is not rt
+                or entry.data["speakers"].get(ident) != speaker
+            ):
+                raise BridgeError.translated("device_remove_flow")
+            delete_speaker(rt, ident)
+            schedule_sync(rt)
+            return True
+    return False
+
+
+async def remove_device_registration(rt, key):
+    """Keep HA's device until deletion is confirmed, including after a timeout."""
+    if key in rt.device_removal_tasks:
+        raise BridgeError.translated("device_remove_flow")
+    rt.device_removal_tasks.add(key)
+    try:
+        await rt.device_registrations.queue_remove(key)
+        await rt.process_device_removal(key)
+    except BridgeError:
+        raise BridgeError.translated("device_remove_flow") from None
+    finally:
+        rt.device_removal_tasks.discard(key)
+    if key in rt.data.get("bluetooth_devices", {}):
+        raise BridgeError.translated("device_remove_flow")
 
 
 async def setup_assist_platform(hass, entry):

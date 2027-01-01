@@ -28,9 +28,8 @@ from .ble_manager import (
 )
 from .const import DOMAIN
 from .coordinator import check_address, remember
-from .device_flow import DeviceFlow
-from .registry import PROXY, SPEAKER, default_name, proxy_choice
-from .speaker_flow import SpeakerFlow
+from .device_flow import AudioFlow, InputFlow
+from .registry import AUDIO, INPUT, PROXY, default_name, proxy_choice
 
 
 def choice(options, key):
@@ -228,7 +227,7 @@ class Flow(Enrollment, config_entries.ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry):
-        return {PROXY: ProxyFlow, SPEAKER: SpeakerFlow, "bluetooth_device": DeviceFlow}
+        return {PROXY: ProxyFlow, AUDIO: AudioFlow, INPUT: InputFlow}
 
     @staticmethod
     @callback

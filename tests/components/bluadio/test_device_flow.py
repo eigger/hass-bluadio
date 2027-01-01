@@ -56,20 +56,17 @@ async def test_approval_and_identity_mapping(hass, old, contract, monkeypatch):
     monkeypatch.setattr(bridge.client, "request", request)
     monkeypatch.setattr(bridge.client, "lookup", lookup)
     flow = hass.config_entries.subentries
-    form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
-    )
+    form = await flow.async_init((entry.entry_id, "audio"), context={"source": "user"})
     assert form["step_id"] == "user"
-    form = await flow.async_configure(form["flow_id"], {"action": "add"})
-    assert form["step_id"] == "proxy" and calls == []
-    form = await flow.async_configure(form["flow_id"], {"bridge": old.bid})
-    assert form["step_id"] == "adapter" and calls == []
-    form = await flow.async_configure(form["flow_id"], {"adapter": "adapter-demo"})
-    assert form["step_id"] == "scan"
+    from .peer import choices, scanned
+
+    fid = form["flow_id"]
+    await scanned(hass, fid)
+    pick = next(iter(choices(hass, fid)))
+    form = await flow.async_configure(fid, {"candidate": pick})
+    assert form["step_id"] == "approve"
     assert not any(path == "devices" for _, path in calls)
-    form = await flow.async_configure(
-        form["flow_id"], {"candidate": scan["candidates"][0]["candidate_id"]}
-    )
+    form = await flow.async_configure(fid, {})
     assert form["step_id"] == "wait"
     result = await flow.async_configure(form["flow_id"], {})
     assert result["reason"] == "added"
@@ -86,9 +83,7 @@ async def test_approval_and_identity_mapping(hass, old, contract, monkeypatch):
     assert dr.async_get(hass).async_get(old.device.id).name_by_user == "My room"
     from custom_components.bluadio.registry import group
 
-    hass.config_entries.async_remove_subentry(
-        entry, group(entry, "speaker").subentry_id
-    )
+    hass.config_entries.async_remove_subentry(entry, group(entry, "audio").subentry_id)
     await hass.async_block_till_done()
     entity_id = entities.async_get_entity_id(
         "binary_sensor", "bluadio", key + "-device-connection"
@@ -126,10 +121,187 @@ async def test_device_group_recovery_keeps_registration(hass, old, contract):
     entities = er.async_get(hass)
     uid = key + "-device-connection"
     assert entities.async_get_entity_id("binary_sensor", "bluadio", uid)
-    subentry = group(entry, "bluetooth_device")
+    subentry = group(entry, "input")
     assert subentry
     hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
     await hass.async_block_till_done()
     assert rt.data["bluetooth_devices"][key] == record
-    assert group(entry, "bluetooth_device")
+    assert group(entry, "input")
     assert entities.async_get_entity_id("binary_sensor", "bluadio", uid)
+
+
+async def test_input_scan_pin_configuration_and_device_removal(
+    hass, old, contract, monkeypatch, remove
+):
+    """Use the HA flow and device delete endpoint, never a group delete action."""
+    from custom_components.bluadio.registry import group
+
+    from .peer import choices, scanned
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data.update(
+        capabilities=["bluetooth_devices", "hid_input", "audio_input"],
+        scopes=["control"],
+        adapters=[{"adapter_id": "adapter-demo", "available": True}],
+    )
+    assert set(entry.supported_subentry_types) == {"proxy", "audio", "input"}
+    scan = deepcopy(contract["http"]["GET /v1/scans/{scan_id}"]["response"])
+    c = dict(
+        scan["candidates"][0],
+        device_key="ef" * 32,
+        capability="bluetooth_device",
+        detected_capabilities=["hid_input"],
+        paired=False,
+    )
+    scan["candidates"] = [c, dict(c, device_key="cd" * 32, capability="a2dp_sink")]
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        device_key=c["device_key"],
+        speaker_id=None,
+        capabilities=["hid_input", "audio_input"],
+        enabled_features=["battery"],
+    )
+    key = old.bid + "/" + device["device_id"]
+    sent = []
+    pending = True
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "POST" and path == "scans":
+            assert body == {"scope": "devices", "adapter_id": "adapter-demo"}
+            return {"scan_id": scan["scan_id"]}
+        if path.startswith("scans/"):
+            return scan
+        if method == "POST" and path == "devices":
+            sent.append(body)
+            return {"request_id": body["request_id"], "job_id": "job"}
+        if path == "pairings/job":
+            return {"pin": {"code": "123456"}}
+        if path == "devices/" + device["device_id"]:
+            if method == "DELETE":
+                assert kwargs["params"]["unpair"] == "false"
+                sent.append("delete")
+            return device
+        raise AssertionError((method, path))
+
+    async def lookup(rid):
+        if pending:
+            return {"kind": "device_registration", "status": "pending", "job_id": "job"}
+        return {
+            "kind": "device_registration",
+            "status": "succeeded",
+            "device_id": device["device_id"],
+        }
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    monkeypatch.setattr(bridge.client, "lookup", lookup)
+    flow = hass.config_entries.subentries
+    form = await flow.async_init((entry.entry_id, "input"), context={"source": "user"})
+    fid = form["flow_id"]
+    await scanned(hass, fid)
+    (pick,) = choices(hass, fid)
+    assert pick.endswith(c["device_key"])
+    form = await flow.async_configure(fid, {"candidate": pick})
+    assert form["step_id"] == "approve" and not sent
+    assert "speaker" not in form["data_schema"].schema
+    form = await flow.async_configure(fid, {"display_pin": True})
+    assert (
+        form["step_id"] == "pin" and form["description_placeholders"]["pin"] == "123456"
+    )
+    assert sent[0]["pairing_mode"] == "display_pin" and "speaker_id" not in sent[0]
+    assert "123456" not in str(rt.data["device_registrations"])
+    flow.async_abort(fid)
+    form = await flow.async_init((entry.entry_id, "input"), context={"source": "user"})
+    fid = form["flow_id"]
+    assert form["step_id"] == "pending"
+    await flow.async_configure(fid, {"next_step_id": "resume"})
+    await flow.async_configure(fid, {"request_id": sent[0]["request_id"]})
+    pending = False
+    form = await flow.async_configure(fid, {})
+    assert form["step_id"] == "roles"
+    assert set(form["data_schema"].schema) == {"hid_input"}
+    assert (await flow.async_configure(fid, {"hid_input": False}))["reason"] == "added"
+    assert len(sent) == 1
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+    await hass.async_block_till_done()
+    entities = er.async_get(hass)
+    assert not entities.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    assert rt.data["bluetooth_devices"][key]["group"] == "input"
+    for kind in ("audio", "input"):
+        sub = group(entry, kind)
+        form = await flow.async_init(
+            (entry.entry_id, kind),
+            context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+        )
+        options = next(iter(form["data_schema"].schema.values())).container
+        assert (key in options) == (kind == "input")
+        assert (SID in options) == (kind == "audio")
+        flow.async_abort(form["flow_id"])
+    assert (await remove(hass, entry, "bluetooth:" + key))["success"]
+    assert sent[1:] == ["delete"]
+    assert key not in rt.data["bluetooth_devices"]
+    assert SID in entry.data["speakers"] and len(entry.subentries) == 3
+
+
+async def test_pending_registration_blocks_shared_delete_before_cleanup(
+    hass, old, remove
+):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    key = old.bid + "/shared"
+    rt.data["bluetooth_devices"] = {
+        key: {
+            "bridge_id": old.bid,
+            "device_id": "shared",
+            "speaker_id": SID,
+            "device_key": old.record["device_key"],
+        }
+    }
+    rt.data["device_registrations"] = {
+        "pending": {"body": {"device_key": old.record["device_key"]}}
+    }
+    rt.data["hid_controls"] = {key: ["key_f1"]}
+    assert not (await remove(hass, entry, SID))["success"]
+    assert not rt.data.get("device_removals")
+    assert rt.data["hid_controls"][key] == ["key_f1"]
+    assert not entry.data["speakers"][SID].get("deleting")
+
+
+def test_input_flow_translation_keys_present():
+    """Every step/abort key inherited by InputFlow exists in input translations."""
+    import ast
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
+    tree = ast.parse((root / "device_flow.py").read_text(encoding="utf-8"))
+    audio_only_steps = {"output", "assist_settings"}
+    steps, aborts = set(), set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"async_show_form", "async_abort"}
+        ):
+            target = steps if node.func.attr == "async_show_form" else aborts
+            label = "step_id" if node.func.attr == "async_show_form" else "reason"
+            for kw in node.keywords:
+                if (
+                    kw.arg == label
+                    and isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                ):
+                    target.add(kw.value.value)
+    for filename in ("strings.json", "translations/en.json", "translations/ko.json"):
+        section = json.loads((root / filename).read_text(encoding="utf-8"))[
+            "config_subentries"
+        ]["input"]
+        assert (steps - audio_only_steps) <= set(section["step"]), filename
+        assert aborts <= set(section["abort"]), filename

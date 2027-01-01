@@ -30,7 +30,7 @@ async def test_keep_connected_switch_on_speaker_and_sync(hass, old, monkeypatch)
     record = entities.async_get(switch.entity_id)
     assert record.unique_id == SID + "-keep-connected"
     assert record.entity_category is EntityCategory.CONFIG
-    assert record.config_subentry_id == group(entry, "speaker").subentry_id
+    assert record.config_subentry_id == group(entry, "audio").subentry_id
     assert dr.async_get(hass).async_get(record.device_id).identifiers == {
         ("bluadio", SID)
     }

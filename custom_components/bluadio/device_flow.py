@@ -1,6 +1,7 @@
 """Explicit scan and approval for registering a Bluetooth device."""
 
 import asyncio
+from functools import partial
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -17,23 +18,32 @@ from .api import BridgeError
 from .device_manager import DeviceStream
 from .hid import HID_CONTROLS, MEDIA_CONTROLS
 from .hid_learning import learn_button
+from .picker import FLOWS, SpeakerSelector
+from .registry import AUDIO, INPUT, device_group, device_uses_speaker
+from .speaker_flow import GONE, SpeakerFlow
 
 
-class DeviceFlow(config_entries.ConfigSubentryFlow):
-    """No registration is submitted until the user selects a candidate."""
+class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
+    """Shared device flow for audio endpoints, including headset controls."""
+
+    family: str = AUDIO
 
     def __init__(self):
+        super().__init__()
+        self.device_scan = False
         self.bridge_id = None
         self.adapter_id = None
-        self.scan_id = None
+        self.selected = None
+        self.include_device = False
+        self.sid = None
         self.request_id = None
         self.candidates = {}
-        self.remove_key = None
-        self.remove_label = None
         self.settings_key = None
         self.settings_revision = None
         self.hid_label = None
-        self.learning = False
+        self.role_choices = None
+        self.registered = None
+        self.role_defaults = {}
         self.learn_task = None
         self.learned_control = None
         self.learned_epoch = None
@@ -54,94 +64,352 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             and not self.rt.closed
         )
 
-    def available_bridges(self):
+    def pending_requests(self):
         return {
-            bid: self.runtime.proxy_choice(bid)
-            for bid, bridge in self.runtime.bridges.items()
-            if DeviceStream(bridge, lambda: None).supported()
+            rid: op
+            for rid, op in self.runtime.data.get("device_registrations", {}).items()
+            if op.get("group", INPUT) == self.family
         }
+
+    async def async_step_pending(self, user_input=None):
+        return self.async_show_menu(
+            step_id="pending", menu_options=["resume", "discover"]
+        )
 
     async def async_step_user(self, user_input=None):
-        entry = self._get_entry()
-        if (
-            entry.state is not config_entries.ConfigEntryState.LOADED
-            or self.runtime.closed
-        ):
+        if not self.loaded or self.runtime.closed or (self.rt and not self.current):
             return self.async_abort(reason="not_loaded")
+        if not self.rt and self.pending_requests():
+            self.rt = self.runtime
+            return await self.async_step_pending()
         if self.rt is None:
-            self.rt = entry.runtime_data
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        pending = self.runtime.data.get("device_registrations", {})
-        actions = {
-            "add": "Add",
-            "settings": "Settings",
-            "hid_controls": "Approved HID controls",
-            "learn_button": "Learn a button",
-            "manage_buttons": "Edit learned buttons",
-            "assist": "Configure Assist",
-            "remove": "Remove",
-        }
-        if self.hass.config.language == "ko":
-            actions["hid_controls"] = "HID 입력 승인"
-            actions["learn_button"] = "버튼 학습"
-            actions["manage_buttons"] = "학습한 버튼 편집"
-            actions["assist"] = "Assist 설정"
-        if pending:
-            actions["resume"] = "Check previous registration"
-        if self.runtime.data.get("hid_button_cleanup"):
-            actions["button_cleanup"] = (
-                "버튼 삭제 마무리"
-                if self.hass.config.language == "ko"
-                else "Finish button deletion"
-            )
-        if user_input is None:
-            return self.async_show_form(
-                step_id="user",
-                data_schema=vol.Schema({vol.Required("action"): vol.In(actions)}),
-            )
-        action = user_input.get("action")
-        if action == "resume":
-            return await self.async_step_resume()
-        if action == "remove":
-            return await self.async_step_remove()
-        if action == "settings":
-            return await self.async_step_choose_settings()
-        if action == "hid_controls":
-            return await self.async_step_hid_device()
-        if action == "learn_button":
-            self.learning = True
-            return await self.async_step_hid_device()
-        if action == "manage_buttons":
-            return await self.async_step_choose_button()
-        if action == "button_cleanup":
-            return await self.async_step_button_cleanup()
-        if action == "assist":
-            return await self.async_step_assist_device()
-        if action != "add":
-            return self.async_abort(reason="not_loaded")
-        return await self.async_step_proxy()
+            return await self.async_step_discover()
+        return await self._scan_step_user(user_input)
 
-    async def async_step_proxy(self, user_input=None):
+    async def _scan_step_user(self, user_input=None):
+        """Submitting a choice is the approval. Nothing connects before that."""
+        if not self.loaded or (self.rt and not self.current):
+            return self.async_abort(reason="not_loaded")
+        if not self.rt:
+            rt = self.runtime
+            for key in list(rt.data["pending"]):
+                if not rt.locks[key].locked():
+                    await rt.settle(key)
+            if rt.closed:
+                return self.async_abort(reason="not_loaded")
+            self.rt = rt
+            self.hass.data.setdefault(FLOWS, {})[self.flow_id] = self
+            self.unsubscribe = [
+                b.async_add_listener(partial(self.updated, b))
+                for b in rt.bridges.values()
+            ]
+            self.offer()
+            self.start_scan()
+        if user_input is None:
+            return self.form()
+        if not (pick := user_input.get("candidate")):
+            return self.form("choose")
+        if pick not in self.options():
+            return self.form("expired")
+        bid, c = self.scan_candidates()[pick]
+        self.approved = self.prior  # Stopping publishes, which renews prior.
+        self.stop_search()
+        # Deleting a scan expires its finds. Keep the chosen proxy's.
+        self.cancel_scans(keep=self.rt.bridges[bid])
+        self.picked = pick
+        return await self.choose_candidate(bid, c)
+
+    def form(self, reason=None):
+        return self.async_show_form(
+            step_id="user",
+            # Home Assistant selects the first item of a required list by itself.
+            data_schema=vol.Schema(
+                {vol.Optional("candidate"): SpeakerSelector({"flow_id": self.flow_id})}
+            ),
+            errors={"base": reason} if reason else {},
+            description_placeholders={"code": self.pair_code or ""},
+        )
+
+    async def _start_speaker_pair(self, bid, c):
+        self.pair_task = self.entry.async_create_background_task(
+            self.hass, self.run_pair(bid, c, c["name"]), "Bluadio pairing"
+        )
+        return await self.async_step_pairing()
+
+    async def async_step_pairing(self, user_input=None):
+        if not self.pair_task.done():
+            return self.async_show_progress(
+                step_id="pairing", progress_action="pair", progress_task=self.pair_task
+            )
+        return self.async_show_progress_done(next_step_id="finish_pair")
+
+    async def async_step_output(self, user_input=None):
+        if not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        speaker = self.speakers.get(self.sid)
+        if not speaker or speaker.get("deleting"):
+            return self.async_abort(reason="gone")
+        reason = None
+        if user_input is None:
+            self.original = speaker
+        else:
+            async with self.runtime.locks[speaker["device_key"]]:
+                reason, synced = await self.edit(user_input)
+            if not reason:
+                return self.async_abort(
+                    reason="reconfigure_successful" if synced else "deferred"
+                )
+            speaker = self.original = self.speakers.get(self.sid)
+            if not speaker:
+                return self.async_abort(reason="gone")
+        fields = {
+            vol.Required("name", default=speaker["name"]): str,
+        }
+        if len(speaker["routes"]) > 1:
+            names = {bid: self.runtime.proxy_choice(bid) for bid in speaker["routes"]}
+            auto = {"auto": self.text("Automatic", "자동"), **names}
+            none = {"auto": self.text("No preference", "선호 없음"), **names}
+            fields |= {
+                vol.Required("proxy", default=speaker.get("fixed") or "auto"): vol.In(
+                    auto
+                ),
+                vol.Required(
+                    "preferred", default=speaker.get("preferred") or "auto"
+                ): vol.In(none),
+                vol.Optional("remove_route"): vol.In(names),
+            }
+        return self.async_show_form(
+            step_id="output",
+            data_schema=vol.Schema(fields),
+            errors={"base": reason} if reason else {},
+        )
+
+    async def async_step_discover(self, user_input=None):
+        if not self.loaded or self.runtime.closed or (self.rt and not self.current):
+            return self.async_abort(reason="not_loaded")
+        # Select a radio only when more than one path is available. Legacy
+        # audio-only proxies still use their original multi-proxy live list.
+        bridges = {
+            bid: b for bid, b in self.runtime.bridges.items() if b.last_update_success
+        }
+        capable = {
+            bid
+            for bid, b in bridges.items()
+            if DeviceStream(b, lambda: None).supported()
+        }
+        if self.family == INPUT and not capable:
+            return self.async_abort(reason="unsupported")
+        if capable or user_input:
+            paths = {}
+            for bid, bridge in bridges.items():
+                for adapter in bridge.data.get("adapters", []):
+                    radio = bid in capable and adapter.get("transport") != "local"
+                    if self.family == INPUT and not radio:
+                        continue
+                    aid = adapter["adapter_id"]
+                    label = adapter.get("name") or aid
+                    paths[bid + "/" + aid] = (
+                        bid,
+                        aid,
+                        f"{self.runtime.proxy_choice(bid)} · {label}",
+                        radio,
+                    )
+            if len(paths) > 1 and user_input is None:
+                self.rt = self.runtime
+                return self.async_show_form(
+                    step_id="discover",
+                    data_schema=vol.Schema(
+                        {
+                            vol.Required("adapter"): vol.In(
+                                {k: v[2] for k, v in paths.items()}
+                            )
+                        }
+                    ),
+                )
+            if not paths:
+                return self.async_abort(reason="no_adapter")
+            choice = user_input.get("adapter") if user_input else next(iter(paths))
+            if choice not in paths:
+                return self.async_abort(reason="no_adapter")
+            self.bridge_id, self.adapter_id, _, self.device_scan = paths[choice]
+        self.rt = None
+        return await self._scan_step_user()
+
+    def scan_body(self, bridge):
+        if not self.adapter_id:
+            return {}
+        body = {"adapter_id": self.adapter_id}
+        if self.device_scan:
+            body["scope"] = "devices"
+        return body
+
+    def scan_candidates(self):
+        if self.bridge_id is None:
+            return super().scan_candidates()
+        bridge = self.runtime.bridges[self.bridge_id]
+        if not bridge.last_update_success or self.bridge_id in self.runtime.removing:
+            return {}
+        if self.scan_body(bridge).get("scope") == "devices":
+            return {
+                k: pair for k, pair in self.candidates.items() if self.accepts(pair[1])
+            }
+        return {
+            k: (bid, c)
+            for k, (bid, c) in super().scan_candidates().items()
+            if bid == self.bridge_id and c["adapter_id"] == self.adapter_id
+        }
+
+    def accepts(self, c):
+        key = c["device_key"]
+        for reg_key, rec in self.runtime.data.get("bluetooth_devices", {}).items():
+            if rec["device_key"] == key and rec["bridge_id"] == self.bridge_id:
+                return bool(
+                    self.family == AUDIO
+                    and rec.get("group") == AUDIO
+                    and rec.get("speaker_id")
+                    and not device_uses_speaker(self.runtime, rec)
+                    and rec.get("adapter_id") == c["adapter_id"]
+                    and reg_key not in self.runtime.data.get("device_removals", {})
+                    and (
+                        c.get("capability") == "a2dp_sink"
+                        or "audio_output" in c.get("detected_capabilities", [])
+                    )
+                )
+        caps = set(c.get("detected_capabilities", []))
+        output = c.get("capability") == "a2dp_sink" or any(
+            s["device_key"] == key for s in self.speakers.values()
+        )
+        if output or caps.intersection(("audio_output", "audio_input")):
+            return self.family == AUDIO
+        if caps.intersection(("hid_input", "avrcp")):
+            return self.family == INPUT
+        return True  # Some profiles appear only after pairing.
+
+    async def seen(self, bridge, candidates):
+        if self.scan_body(bridge).get("scope") != "devices":
+            return await super().seen(bridge, candidates)
+        self.candidates = {
+            f"{bridge.bridge_id}/{self.adapter_id}/{c['device_key']}": (
+                bridge.bridge_id,
+                dict(
+                    c,
+                    device_scan=True,
+                    name=c.get("name") or "Bluetooth",
+                    address_suffix=c.get("address_suffix") or "?",
+                ),
+            )
+            for c in candidates
+            if c.get("adapter_id") == self.adapter_id
+            and c.get("capability") in ("a2dp_sink", "bluetooth_device", "unknown")
+            and isinstance(c.get("detected_capabilities", []), list)
+            and all(isinstance(cap, str) for cap in c.get("detected_capabilities", []))
+            and all(c.get(k) for k in ("device_key", "candidate_id", "scan_id"))
+        }
+        self.fresh.update(self.candidates)
+        self.publish()
+
+    async def choose_candidate(self, bid, c):
+        if not c.get("device_scan"):
+            return await self._start_speaker_pair(bid, c)
+        self.output_only = any(
+            rec["device_key"] == c["device_key"] and rec["bridge_id"] == bid
+            for rec in self.runtime.data.get("bluetooth_devices", {}).values()
+        )
+        self.selected = c
+        self.bridge_id = bid
+        return await self.async_step_approve()
+
+    async def async_step_approve(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
-        bridges = self.available_bridges()
-        if not bridges:
-            return self.async_abort(reason="unsupported")
+        if not self.accepts(self.selected):
+            return self.async_abort(reason="candidate_expired")
+        c = self.selected
+        bid = self.bridge_id
+        caps = c.get("detected_capabilities", [])
+        speaker = self.speakers.get(self.approved.get(c["device_key"]), {})
+        has_output = bid in speaker.get("routes", {})
+        can_play = (
+            self.family == AUDIO
+            and not has_output
+            and (c["capability"] == "a2dp_sink" or "audio_output" in caps or not caps)
+        )
         if user_input is None:
+            fields = {}
+            if can_play:
+                fields[
+                    vol.Required("speaker", default=c["capability"] == "a2dp_sink")
+                ] = bool
+            if can_play and not self.output_only:
+                fields[
+                    vol.Required("features", default=c["capability"] != "a2dp_sink")
+                ] = bool
+            if (
+                not c.get("paired")
+                and not has_output
+                and not self.output_only
+                and c["capability"] != "a2dp_sink"
+            ):
+                fields[vol.Optional("display_pin", default=False)] = bool
             return self.async_show_form(
-                step_id="proxy",
-                data_schema=vol.Schema({vol.Required("bridge"): vol.In(bridges)}),
+                step_id="approve",
+                data_schema=vol.Schema(fields),
+                description_placeholders={
+                    "device": f"{c['name']} ({c['address_suffix']})"
+                },
             )
-        if user_input.get("bridge") not in bridges:
-            return self.async_abort(reason="unsupported")
-        self.bridge_id = user_input["bridge"]
-        return await self.async_step_adapter()
+        self.include_device = (
+            user_input.get("features", not can_play) and not self.output_only
+        )
+        self.pin_mode = "display_pin" if user_input.get("display_pin") else "just_works"
+        if user_input.get("speaker") and can_play:
+            if user_input.get("display_pin"):
+                return self.async_abort(reason="speaker_pin")
+            return await self._start_speaker_pair(bid, c)
+        if not self.include_device:
+            return self.async_abort(reason="cancelled")
+        return await self.register_device()
+
+    async def async_step_finish_pair(self, user_input=None):
+        if (
+            self.selected is not None
+            and not self.pair_task.cancelled()
+            and self.current
+            and self.pair_task.result() is None
+            and self.include_device
+        ):
+            return await self.register_device()
+        if self.pair_task.cancelled() or not self.loaded:
+            return self.async_abort(reason="not_loaded")
+        reason = self.pair_task.result()
+        # The runtime registers the device with the shared group. That way a
+        # pairing confirmed after this dialog has closed is not lost.
+        if reason in (None, "confirming"):
+            return self.async_abort(reason=reason or "added")
+        if reason in GONE:  # Only a new scan can list it again.
+            self.found.discard(self.picked)
+            self.fresh.discard(self.picked)
+            self.reason = None  # The pairing error says what happened.
+        return self.form(reason)
+
+    async def register_device(self):
+        try:
+            self.request_id = await self.runtime.device_registrations.register(
+                self.bridge_id, self.selected, self.pin_mode, group=self.family
+            )
+        except BridgeError:
+            reason = (
+                "registration_unknown"
+                if self.pending_requests()
+                else "registration_failed"
+            )
+            return self.async_abort(reason=reason)
+        return await self.async_step_wait()
 
     async def async_step_resume(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
-        pending = self.runtime.data.get("device_registrations", {})
+        pending = self.pending_requests()
         options = {
             rid: self.runtime.proxy_choice(op["bridge_id"])
             for rid, op in pending.items()
@@ -159,87 +427,6 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         self.request_id = user_input["request_id"]
         return await self.async_step_wait()
 
-    async def async_step_adapter(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        bridge = self.runtime.bridges[self.bridge_id]
-        if not DeviceStream(bridge, lambda: None).supported():
-            return self.async_abort(reason="unsupported")
-        adapters = {
-            a["adapter_id"]: a.get("name") or a["adapter_id"]
-            for a in bridge.data.get("adapters", [])
-            if a.get("available") and a.get("transport") != "local"
-        }
-        if not adapters:
-            return self.async_abort(reason="no_adapter")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="adapter",
-                data_schema=vol.Schema({vol.Required("adapter"): vol.In(adapters)}),
-            )
-        if user_input.get("adapter") not in adapters:
-            return self.async_abort(reason="no_adapter")
-        self.adapter_id = user_input["adapter"]
-        try:
-            response = await bridge.client.request(
-                "POST", "scans", {"scope": "devices", "adapter_id": self.adapter_id}
-            )
-            self.scan_id = response["scan_id"]
-        except (BridgeError, KeyError):
-            return self.async_abort(reason="scan_failed")
-        return await self.async_step_scan()
-
-    async def async_step_scan(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        bridge = self.runtime.bridges[self.bridge_id]
-        try:
-            scan = await bridge.client.request(
-                "GET", "scans/" + quote(self.scan_id, safe="")
-            )
-            if scan.get("scan_id") != self.scan_id or not isinstance(
-                scan.get("candidates"), list
-            ):
-                raise BridgeError("Invalid scan.")
-            self.candidates = {
-                c["candidate_id"]: c
-                for c in scan["candidates"]
-                if isinstance(c, dict)
-                and c.get("candidate_id")
-                and c.get("adapter_id") == self.adapter_id
-                and c.get("scan_id") == self.scan_id
-            }
-        except BridgeError:
-            return self.async_abort(reason="scan_failed")
-        if user_input and (cid := user_input.get("candidate")):
-            if cid not in self.candidates:
-                return self.async_abort(reason="candidate_expired")
-            try:
-                self.request_id = await self.runtime.device_registrations.register(
-                    self.bridge_id,
-                    self.candidates[cid],
-                    user_input.get("pairing_mode", "just_works"),
-                )
-            except BridgeError:
-                return self.async_abort(reason="registration_unknown")
-            return await self.async_step_wait()
-        choices = {
-            cid: f"{c.get('name') or 'Bluetooth'} ({c.get('address_suffix') or '?'})"
-            for cid, c in self.candidates.items()
-        }
-        return self.async_show_form(
-            step_id="scan",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional("candidate"): vol.In(choices),
-                    vol.Required("pairing_mode", default="just_works"): vol.In(
-                        {"just_works": "Just works", "display_pin": "Display PIN"}
-                    ),
-                }
-            ),
-            description_placeholders={"status": str(scan.get("status", "unknown"))},
-        )
-
     async def async_step_wait(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
@@ -249,10 +436,17 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     await self.runtime.device_registrations.cancel_registration(
                         self.request_id
                     )
+                pending = self.pending_requests().get(self.request_id)
                 result = await self.runtime.device_registrations.finish(self.request_id)
             except BridgeError:
                 return self.async_abort(reason="registration_unknown")
             if result.get("status") == "succeeded":
+                if pending and (device := result.get("registered_device")):
+                    self.settings_key = pending["bridge_id"] + "/" + device["device_id"]
+                    self.registered = device
+                    self.settings_revision = device.get("config_revision")
+                    if self.role_fields(device):
+                        return await self.async_step_roles()
                 return self.async_abort(reason="added")
             if result.get("status") in ("failed", "cancelled"):
                 if result.get("error_code") == "outcome_unknown":
@@ -275,55 +469,13 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         except (BridgeError, KeyError):
             pass
         return self.async_show_form(
-            step_id="wait",
+            step_id="pin" if pin else "wait",
             data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
             description_placeholders={"pin": pin},
         )
 
-    async def async_step_remove(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        records = self.runtime.data.get("bluetooth_devices", {})
-        if not records:
-            return self.async_abort(reason="no_devices")
-        options = {
-            key: (rec.get("name") or "Bluetooth device")
-            + " · "
-            + self.runtime.proxy_choice(rec["bridge_id"])
-            + " · "
-            + rec["device_id"][:8]
-            for key, rec in records.items()
-            if rec["bridge_id"] in self.runtime.bridges
-        }
-        if not options:
-            return self.async_abort(reason="pending_unavailable")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="remove",
-                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
-            )
-        self.remove_key = user_input["device"]
-        if self.remove_key not in options:
-            return self.async_abort(reason="no_devices")
-        self.remove_label = options[self.remove_key]
-        return await self.async_step_confirm_remove()
-
-    async def async_step_confirm_remove(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="confirm_remove",
-                data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
-                description_placeholders={"device": self.remove_label},
-            )
-        if user_input.get("confirm") is not True:
-            return self.async_abort(reason="cancelled")
-        try:
-            await self.runtime.device_registrations.queue_remove(self.remove_key)
-        except BridgeError:
-            return self.async_abort(reason="removal_failed")
-        return self.async_abort(reason="removal_queued")
+    async def async_step_pin(self, user_input=None):
+        return await self.async_step_wait(user_input)
 
     async def async_step_failed(self, user_input=None):
         if not self.current:
@@ -343,39 +495,203 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="registration_unknown")
         return self.async_abort(reason="registration_failed")
 
-    async def async_step_choose_settings(self, user_input=None):
+    async def async_step_reconfigure(self, user_input=None):
+        if not self.loaded or self.runtime.closed or (self.rt and not self.current):
+            return self.async_abort(reason="not_loaded")
+        try:
+            if self._get_reconfigure_subentry().subentry_type != self.family:
+                return self.async_abort(reason="gone")
+        except config_entries.UnknownSubEntry:
+            return self.async_abort(reason="gone")
+        self.rt = self.runtime
+        choices = {}
+        linked = set()
+        for key, rec in self.runtime.data.get("bluetooth_devices", {}).items():
+            if (
+                rec["bridge_id"] not in self.runtime.bridges
+                or device_group(self.runtime, rec) != self.family
+            ):
+                continue
+            name = rec.get("name") or "Bluetooth"
+            if device_uses_speaker(self.runtime, rec):
+                linked.add(rec["speaker_id"])
+                name = self.speakers[rec["speaker_id"]]["name"]
+            choices[key] = (
+                f"{name} · {self.runtime.proxy_choice(rec['bridge_id'])} · {rec['device_id'][:8]}"
+            )
+        for sid, speaker in self.speakers.items():
+            if (
+                self.family == AUDIO
+                and sid not in linked
+                and not speaker.get("deleting")
+            ):
+                duplicate = (
+                    sum(
+                        item["name"] == speaker["name"]
+                        for item in self.speakers.values()
+                    )
+                    > 1
+                )
+                choices[sid] = speaker["name"] + (f" · {sid[:8]}" if duplicate else "")
+        if not choices:
+            return self.async_abort(reason="no_devices")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reconfigure",
+                data_schema=vol.Schema({vol.Required("device"): vol.In(choices)}),
+            )
+        key = user_input["device"]
+        if key not in choices:
+            return self.async_abort(reason="gone")
+        if key in self.speakers:
+            self.sid = key
+            return await self.async_step_output()
+        self.settings_key = key
+        self.hid_label = choices[key]
+        return await self.async_step_manage()
+
+    async def async_step_manage(self, user_input=None):
+        key = self.settings_key
+        if not self.current or key not in self.runtime.data.get(
+            "bluetooth_devices", {}
+        ):
+            return self.async_abort(reason="gone")
+        rec = self.runtime.data["bluetooth_devices"][key]
+        options = []
+        if device_uses_speaker(self.runtime, rec):
+            self.sid = rec["speaker_id"]
+            options.append("output")
+        device = self.current_device()
+        if device:
+            self.settings_revision = device.get("config_revision")
+            if self.role_fields(device):
+                options.append("roles")
+            caps = self.capabilities(device)
+            if "hid_input" in caps:
+                options.extend(["hid_controls", "learn_start"])
+            if self.family == AUDIO and "audio_input" in caps:
+                options.append("assist_settings")
+        if self.runtime.data.get("hid_buttons", {}).get(key):
+            options.append("choose_button")
+        if key in self.runtime.data.get("hid_button_cleanup", {}):
+            options.append("button_cleanup")
+        options.append("connection")
+        return self.async_show_menu(
+            step_id="manage",
+            menu_options=options,
+            description_placeholders={"device": self.hid_label},
+        )
+
+    def current_device(self):
+        rec = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        stream = self.runtime.device_streams.get(rec["bridge_id"]) if rec else None
+        if stream and stream.available and stream.supported():
+            return stream.devices.get(rec["device_id"])
+        return None
+
+    def capabilities(self, device):
+        rec = self.runtime.data["bluetooth_devices"][self.settings_key]
+        bridge = self.runtime.bridges[rec["bridge_id"]]
+        return set(device.get("capabilities", [])).intersection(
+            bridge.data.get("capabilities", [])
+        )
+
+    def role_fields(self, device):
+        fields = {}
+        caps = self.capabilities(device)
+        for role, store in (
+            ("audio_input", "audio_input_enabled"),
+            ("hid_input", "hid_enabled"),
+        ):
+            if role in caps and (role != "audio_input" or self.family == AUDIO):
+                fields[
+                    vol.Required(
+                        role,
+                        default=self.runtime.data.get(store, {}).get(
+                            self.settings_key, False
+                        ),
+                    )
+                ] = bool
+        if "avrcp" in caps and device.get("media_input_source") == "avrcp":
+            fields[
+                vol.Required(
+                    "avrcp",
+                    default=self.runtime.data.get("avrcp_modes", {}).get(
+                        self.settings_key, "off"
+                    )
+                    != "off",
+                )
+            ] = bool
+        return fields
+
+    async def async_step_roles(self, user_input=None):
+        if not self.current or self.settings_key not in self.runtime.data.get(
+            "bluetooth_devices", {}
+        ):
+            return self.async_abort(reason="gone")
+        device = self.registered or self.current_device()
+        if not device or device.get("config_revision") != self.settings_revision:
+            return self.async_abort(reason="settings_unavailable")
+        fields = self.role_fields(device)
+        defaults = {str(field): field.default() for field in fields}
+        if user_input is None:
+            self.role_defaults = defaults
+            return self.async_show_form(step_id="roles", data_schema=vol.Schema(fields))
+        if defaults != self.role_defaults or set(user_input) != set(fields):
+            return self.async_abort(reason="settings_unavailable")
+        changed = {k: v for k, v in user_input.items() if v != self.role_defaults[k]}
+        if not changed:
+            return self.async_abort(
+                reason="added" if self.registered is not None else "settings_saved"
+            )
+        self.role_choices = changed
+        if changed.get("hid_input") and not self.runtime.data.get(
+            "hid_controls", {}
+        ).get(self.settings_key):
+            self.hid_label = (
+                device.get("display_name") or device.get("name") or "Bluetooth"
+            )
+            return await self.async_step_hid_controls()
+        return await self.save_roles(device)
+
+    async def save_roles(self, device, controls=None):
+        choices = self.role_choices
+        key = self.settings_key
+        mode = None
+        if "avrcp" in choices:
+            mode = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
+            mode = (
+                ("control" if mode == "control" else "event")
+                if choices["avrcp"]
+                else "off"
+            )
+        try:
+            if choices.get("audio_input") is False:
+                await self.runtime.audio_input.stop(key)
+            if choices.get("hid_input") is False and (
+                task := getattr(self.runtime, "hid_learning_tasks", {}).get(key)
+            ):
+                task.cancel()
+            await self.runtime.device_registrations.configure(
+                key,
+                self.settings_revision,
+                "battery" in device["enabled_features"],
+                device.get("reconnect_policy") == "auto",
+                mode,
+                hid_controls=controls,
+                hid_enabled=choices.get("hid_input"),
+                audio_input_enabled=choices.get("audio_input"),
+            )
+        except BridgeError:
+            return self.async_abort(reason="settings_unknown")
+        return self.async_abort(reason="settings_saved")
+
+    async def async_step_connection(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
         records = self.runtime.data.get("bluetooth_devices", {})
-        options = {}
-        for key, rec in records.items():
-            stream = self.runtime.device_streams.get(rec["bridge_id"])
-            device = (
-                stream.devices.get(rec["device_id"])
-                if stream and stream.available
-                else None
-            )
-            if rec["bridge_id"] in self.runtime.bridges:
-                name = (
-                    (device.get("display_name") or device.get("name") or "Bluetooth")
-                    if device
-                    else (rec.get("name") or "Bluetooth device")
-                    + " · offline · "
-                    + rec["device_id"][:8]
-                )
-                options[key] = (
-                    name + " · " + self.runtime.proxy_choice(rec["bridge_id"])
-                )
-        if not options:
-            return self.async_abort(reason="settings_unavailable")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="choose_settings",
-                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
-            )
-        if user_input.get("device") not in options:
-            return self.async_abort(reason="settings_unavailable")
-        self.settings_key = user_input["device"]
+        if self.settings_key not in records:
+            return self.async_abort(reason="gone")
         rec = records[self.settings_key]
         if (
             self.runtime.data.get("device_disable", {})
@@ -481,38 +797,6 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unknown")
         return self.async_abort(reason="disable_queued")
 
-    async def async_step_assist_device(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        options = {}
-        for key, record in self.runtime.data.get("bluetooth_devices", {}).items():
-            stream = self.runtime.device_streams.get(record["bridge_id"])
-            device = (
-                stream.devices.get(record["device_id"])
-                if stream and stream.available and stream.supported()
-                else None
-            )
-            if (
-                isinstance(device, dict)
-                and isinstance(device.get("capabilities"), list)
-                and "audio_input" in device["capabilities"]
-            ):
-                options[key] = (
-                    f"{record.get('name') or 'Bluetooth device'} · {self.runtime.proxy_choice(record['bridge_id'])} · {record['device_id'][:8]}"
-                )
-        if not options:
-            return self.async_abort(reason="assist_unavailable")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="assist_device",
-                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
-            )
-        if user_input.get("device") not in options:
-            return self.async_abort(reason="assist_unavailable")
-        self.settings_key = user_input["device"]
-        self.hid_label = options[self.settings_key]
-        return await self.async_step_assist_settings()
-
     async def async_step_assist_settings(self, user_input=None):
         from . import setup_assist_platform
 
@@ -552,7 +836,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         gestures = (
             device.get("gesture_controls", []) if isinstance(device, dict) else []
         )
-        ptt_options = {"": "None"}
+        ptt_options = {"": self.text("None", "없음")}
         if isinstance(controls, list) and isinstance(gestures, list):
             ptt_options.update(
                 {
@@ -633,50 +917,6 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 raise
         self.runtime.device_changed()
         return self.async_abort(reason="settings_saved")
-
-    async def async_step_hid_device(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        options = {}
-        for key, record in self.runtime.data.get("bluetooth_devices", {}).items():
-            stream = self.runtime.device_streams.get(record["bridge_id"])
-            device = (
-                stream.devices.get(record["device_id"])
-                if stream and stream.available and stream.supported()
-                else None
-            )
-            if (
-                isinstance(device, dict)
-                and isinstance(device.get("capabilities"), list)
-                and "hid_input" in device["capabilities"]
-                and "hid_input" in stream.bridge.data.get("capabilities", [])
-            ):
-                options[key] = (
-                    (record.get("name") or "Bluetooth device")
-                    + " · "
-                    + self.runtime.proxy_choice(record["bridge_id"])
-                    + " · "
-                    + record["device_id"][:8]
-                )
-        if not options:
-            return self.async_abort(reason="hid_unavailable")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="hid_device",
-                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
-            )
-        if user_input.get("device") not in options:
-            return self.async_abort(reason="hid_unavailable")
-        self.settings_key = user_input["device"]
-        self.hid_label = options[self.settings_key]
-        record = self.runtime.data["bluetooth_devices"][self.settings_key]
-        device = self.runtime.device_streams[record["bridge_id"]].devices[
-            record["device_id"]
-        ]
-        self.settings_revision = device.get("config_revision")
-        if self.learning:
-            return await self.async_step_learn_start()
-        return await self.async_step_hid_controls()
 
     async def async_step_learn_start(self, user_input=None):
         if not self.current:
@@ -851,6 +1091,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
 
     def async_remove(self):
         """Cancel the private stream when the flow is closed."""
+        super().async_remove()
         if self.learn_task and not self.learn_task.done():
             self.learn_task.cancel()
         self.learned_control = None
@@ -862,7 +1103,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         options = {}
         for key, buttons in self.runtime.data.get("hid_buttons", {}).items():
             record = self.runtime.data.get("bluetooth_devices", {}).get(key)
-            if not record or not isinstance(buttons, list):
+            if key != self.settings_key or not record or not isinstance(buttons, list):
                 continue
             for button in buttons:
                 options[button["id"]] = (
@@ -1048,23 +1289,11 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         if not self.current:
             return self.async_abort(reason="not_loaded")
         pending = self.runtime.data.get("hid_button_cleanup", {})
-        options = {}
-        for key in pending:
-            record = self.runtime.data.get("bluetooth_devices", {}).get(key)
-            if record:
-                options[key] = (
-                    f"{record.get('name') or 'Bluetooth device'} · {record['device_id'][:8]}"
-                )
-        if not options:
+        key = self.settings_key
+        if key not in pending or key not in self.runtime.data.get(
+            "bluetooth_devices", {}
+        ):
             return self.async_abort(reason="no_buttons")
-        if user_input is None:
-            return self.async_show_form(
-                step_id="button_cleanup",
-                data_schema=vol.Schema({vol.Required("device"): vol.In(options)}),
-            )
-        key = user_input.get("device")
-        if key not in options:
-            return self.async_abort(reason="button_cleanup_pending")
         intent = pending[key]
         control = intent.get("control") if isinstance(intent, dict) else intent
         preserve_gesture = (
@@ -1130,18 +1359,12 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
     async def async_step_hid_controls(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
-        record = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
-        stream = (
-            self.runtime.device_streams.get(record["bridge_id"]) if record else None
-        )
-        device = (
-            stream.devices.get(record["device_id"])
-            if stream and stream.available and stream.supported()
-            else None
-        )
+        device = self.registered or self.current_device()
         if not isinstance(device, dict) or type(self.settings_revision) is not int:
             return self.async_abort(reason="hid_unavailable")
         if user_input is not None:
+            if self.role_choices is not None:
+                return await self.save_roles(device, user_input.get("controls", []))
             features = device.get("enabled_features")
             if not isinstance(features, list):
                 return self.async_abort(reason="hid_unavailable")
@@ -1177,3 +1400,9 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 }
             ),
         )
+
+
+class InputFlow(AudioFlow):
+    """Standalone HID and media controls."""
+
+    family = INPUT

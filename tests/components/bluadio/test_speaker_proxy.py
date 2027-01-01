@@ -88,7 +88,7 @@ async def test_new_speaker_is_linked(hass, rig):
     assert bluetooth(hass, sid) and not selects(hass, "-proxy")
 
 
-@pytest.mark.parametrize("kind", ["proxy", "speaker"])
+@pytest.mark.parametrize("kind", ["proxy", "audio"])
 async def test_group_removal_restores_link_and_entities(hass, old, two, kind):
     entry = old.entry
     await edit(hass, entry, SID, proxy=old.bid)

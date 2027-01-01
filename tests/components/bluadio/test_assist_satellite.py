@@ -267,6 +267,7 @@ async def test_configure_pipeline_separate_pinned_output_and_ptt(
     )
     key = f"{old.bid}/{device['device_id']}"
     sessions.data.setdefault("bluetooth_devices", {})[key] = {
+        "group": "audio",
         "bridge_id": old.bid,
         "device_id": device["device_id"],
         "device_key": device["device_key"],
@@ -293,10 +294,20 @@ async def test_configure_pipeline_separate_pinned_output_and_ptt(
     )
     flow = hass.config_entries.subentries
     form = await flow.async_init(
-        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+        (entry.entry_id, "audio"),
+        context={
+            "source": "reconfigure",
+            "subentry_id": next(
+                s.subentry_id
+                for s in entry.subentries.values()
+                if s.subentry_type == "audio"
+            ),
+        },
     )
-    form = await flow.async_configure(form["flow_id"], {"action": "assist"})
     form = await flow.async_configure(form["flow_id"], {"device": key})
+    form = await flow.async_configure(
+        form["flow_id"], {"next_step_id": "assist_settings"}
+    )
     assert form["step_id"] == "assist_settings"
     done = await flow.async_configure(
         form["flow_id"], {"output": sid, "pipeline": "pipeline", "ptt": "key_f1"}

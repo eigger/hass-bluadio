@@ -10,6 +10,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
 from .registry import (
+    AUDIO,
     PROXY,
     SPEAKER,
     device_subentry,
@@ -39,7 +40,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def add_speaker(sid):
         speaker = entry.data["speakers"].get(sid)
-        if speaker and not speaker.get("deleting") and (sub := group(entry, SPEAKER)):
+        if speaker and not speaker.get("deleting") and (sub := group(entry, AUDIO)):
             kind = speaker.get("output_type")
             entities = [
                 LastError(sessions, sid),

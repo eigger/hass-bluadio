@@ -1,18 +1,18 @@
-// The live speaker list of Bluadio's "Add speaker" dialog. ha-selector creates
+// The live speaker list of Bluadio's "Add Bluetooth device" dialog. ha-selector creates
 // this element for the selector type "bluadio_speaker". No dependencies.
 (() => {
   const TAG = "ha-selector-bluadio_speaker";
   if (customElements.get(TAG)) return;
 
   const TEXT = {
-    en: { scanning: "Scanning for speakers…", stopped: "Scan stopped.", done: "Scan finished.", stop: "Stop", again: "Scan again", left: (n) => `${n} s left`,
-      empty: "Speakers appear here as they are found.",
-      reloaded: "Bluadio was reloaded. Close this window and open Add speaker again." },
-    ko: { scanning: "스피커를 검색하고 있습니다…", stopped: "검색을 중지했습니다.", done: "검색을 마쳤습니다.", stop: "중지", again: "다시 검색", left: (n) => `${n}초 남음`,
-      empty: "발견한 스피커가 여기에 나옵니다.",
-      reloaded: "Bluadio를 다시 불러왔습니다. 이 창을 닫고 스피커 추가를 다시 여세요." },
+    en: { scanning: "Scanning for devices…", stopped: "Scan stopped.", done: "Scan finished.", stop: "Stop", again: "Scan again", left: (n) => `${n} s left`,
+      empty: "Devices appear here as they are found.",
+      reloaded: "Bluadio was reloaded. Close this window and start the scan again." },
+    ko: { scanning: "장치를 검색하고 있습니다…", stopped: "검색을 중지했습니다.", done: "검색을 마쳤습니다.", stop: "중지", again: "다시 검색", left: (n) => `${n}초 남음`,
+      empty: "발견한 장치가 여기에 나옵니다.",
+      reloaded: "Bluadio를 다시 불러왔습니다. 이 창을 닫고 검색을 다시 시작하세요." },
   };
-  const ERRORS = "component.bluadio.config_subentries.speaker.error.";
+  const ERRORS = "component.bluadio.config_subentries.audio.error.";
   const STYLE = `
     :host { display: block; color: var(--primary-text-color); }
     fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

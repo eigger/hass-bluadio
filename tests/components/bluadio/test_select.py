@@ -22,7 +22,7 @@ async def test_choosing_a_proxy(hass, old, two):
     record = er.async_get(hass).async_get(state.entity_id)
     assert record.unique_id == SID + "-proxy"
     assert record.entity_category is EntityCategory.CONFIG
-    assert record.config_subentry_id == group(entry, "speaker").subentry_id
+    assert record.config_subentry_id == group(entry, "audio").subentry_id
     first, second = (entry.runtime_data.proxy_name(b) for b in (old.bid, "second"))
     assert state.attributes["options"] == ["auto", first, second]
     assert state.state == "auto" and via(hass, entry) is None

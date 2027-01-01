@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.0 · 2027-01-01
+
+- Reorganize subentry groups into **Proxies**, **Audio devices** (speakers, headsets, microphones and wired outputs) and **Input devices** (standalone HID and media-control devices). Existing `0.12.x` `Speakers` and `Bluetooth devices` groups migrate automatically while preserving device IDs, user-assigned names, `entity_id` and `unique_id` values. Legacy standalone microphone/Assist devices stay under **Audio devices**.
+- Unify **Add audio device** and **Add input device** on the live scan picker with explicit adapter selection when multiple paths are available, approval (`Use as speaker`, `Add Bluetooth features`, optional PIN display), pending registration resume, and per-role activation after registration. Audio-only proxies keep the multi-proxy live scan list.
+- Move device management (output settings, roles, HID controls, button learning, editing/cleanup, Assist setup and connection settings) into the gear icon (**Configure**) of **Audio devices** and **Input devices**. Remove the separate flow-based delete menu and use Home Assistant’s device **Delete** action instead. Deleting an audio output removes linked Bluetooth registrations first after confirming cleanup; input-only devices exclude microphone, Assist and output-recovery entities.
+- Ensure device removal cleans up every Bluetooth entity suffix (including microphone, capture, Assist, restore-output and physical-volume switches).
+- Preserve all `0.12.1` manual update recovery, Repairs reporting and physical-volume readback safeguards. Back up Home Assistant before updating; to revert, reinstall `0.12.1` through HACS and restore the backup if needed.
+
+하위 항목을 **프록시**, **오디오 장치**(스피커·헤드셋·마이크·유선 출력), **입력 장치**(독립 HID·미디어 제어 장치) 세 그룹으로 재편했습니다. 기존 `0.12.x`의 **스피커**·**Bluetooth 장치** 그룹은 기기 ID, 사용자 지정 이름, `entity_id`, `unique_id`를 유지한 채 자동 이전됩니다. 기존 단독 마이크·Assist 장치는 **오디오 장치** 그룹에 남습니다.
+
+- **오디오 장치 추가**와 **입력 장치 추가**를 실시간 검색 목록으로 통합하고, 경로가 둘 이상일 때 어댑터 선택, 명시적 승인(**스피커로 사용**, **Bluetooth 기능 추가**, 선택적 PIN 표시), 진행 중 등록 확인, 등록 직후 역할 활성화 단계를 추가했습니다. 오디오 전용 구버전 프록시는 기존 다중 프록시 검색을 유지합니다.
+- 출력 설정, 역할, HID 입력 승인, 버튼 학습·편집·정리, Assist 설정, 연결 설정을 **오디오 장치**·**입력 장치** 그룹의 톱니바퀴(**구성**) 메뉴로 모았습니다. 별도의 제거 흐름 메뉴를 없애고 HA 기기 페이지의 **삭제**로 일원화했습니다. 출력 기기를 삭제할 때는 연결된 Bluetooth 등록을 먼저 확인 삭제하며, 입력 장치에는 마이크·Assist·원래 출력 복구 엔티티를 만들지 않습니다.
+- 장치 삭제 시 마이크, 수음 상태, Assist, 출력 복구, 물리 음량 스위치를 포함한 모든 Bluetooth 엔티티를 정리하도록 보완했습니다.
+- `0.12.1`의 수동 업데이트 복구, 수리(Repairs) 오류 표시, 물리 음량 읽기 보호를 유지합니다. 업데이트 전 HA를 백업하고 되돌리려면 HACS에서 `0.12.1`을 다시 설치한 뒤 필요 시 백업을 복원하세요.
+
 ## 0.12.1 · 2027-01-01
 
 - Restore the Home Assistant install button after a confirmed proxy download failure and a successful release check. Checking never starts an installation. The integration verifies the selected version again before installing. If the version changes, review it and choose Install again.

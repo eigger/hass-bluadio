@@ -138,10 +138,10 @@
       "message": "Remove this proxy’s Bluetooth devices and resolve pending registrations first."
     },
     "speaker_devices": {
-      "message": "Remove this speaker’s Bluetooth device registration first. The speaker and pairing are preserved."
+      "message": "Resolve pending registrations and check the linked devices before removing this output."
     },
     "device_remove_flow": {
-      "message": "Confirm removal in the Bluetooth device management flow."
+      "message": "Removal is not confirmed. Restore the proxy and check the device's connection diagnostics. If removal was rejected, stop active use and try again. A linked player stays until you remove it after cleanup."
     },
     "hid_select_controls": {
       "message": "First select approved controls in device settings and check HID support and permissions on the proxy."
@@ -151,77 +151,6 @@
     }
   },
   "config_subentries": {
-    "speaker": {
-      "entry_type": "Audio outputs",
-      "initiate_flow": {
-        "user": "Add speaker",
-        "reconfigure": "Change speaker settings"
-      },
-      "step": {
-        "user": {
-          "title": "Add speaker",
-          "description": "Select a USB DAC, AUX or HDMI output on the proxy and choose **Create**. For Bluetooth, disconnect the speaker from other devices and put it in **pairing mode**. Choose **Create** to pair and check the connection. If no list appears, reload the page or restart the app.",
-          "data": {
-            "candidate": "Speaker"
-          },
-          "submit": "Create"
-        },
-        "settings": {
-          "title": "Speaker settings",
-          "data": {
-            "name": "Name",
-            "proxy": "Play through",
-            "preferred": "Preferred proxy when automatic",
-            "remove_route": "Remove the connection through this proxy"
-          },
-          "data_description": {
-            "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
-            "remove_route": "The speaker stays connected through its other proxies."
-          }
-        },
-        "reconfigure": {
-          "title": "Choose speaker",
-          "description": "Remove individual speakers on their device pages. Deleting this group removes all speaker entries from HA.",
-          "data": {
-            "speaker": "Speaker"
-          }
-        }
-      },
-      "progress": {
-        "pair": "Registering the audio output. Close this window to cancel."
-      },
-      "error": {
-        "nothing_found": "No new speaker found. Check that it is in pairing mode, near the proxy and disconnected from other devices, then try again. Speakers that are already added are not listed.",
-        "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
-        "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
-        "scan_failed": "The scan did not finish. Try again. If it keeps failing, restart the Bluadio service on the proxy.",
-        "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
-        "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device.",
-        "expired": "That speaker is no longer visible. Put it in pairing mode and scan again.",
-        "failed": "That did not work. Check that the speaker is in pairing mode and the proxy responds, then try again.",
-        "busy": "This speaker is in use. Stop it with the media_player.media_stop action, then try again.",
-        "cleaning": "This speaker was deleted, but a proxy has not confirmed the removal yet. Bring all proxies online and try again shortly.",
-        "changed": "The speaker changed in the meantime. Check the values and submit again.",
-        "name": "Enter a name.",
-        "pinned": "Pick another proxy to play through before removing this one.",
-        "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
-        "connect_failed": "The speaker could not connect to audio, so it was not added. Turn it on, disconnect it from your phone and TV, put it in pairing mode if needed, and scan again.",
-        "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
-        "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
-        "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
-        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
-        "choose": "Choose a speaker first."
-      },
-      "abort": {
-        "added": "Speaker added.",
-        "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
-        "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
-        "gone": "This speaker is no longer registered. You can delete it here.",
-        "not_loaded": "Bluadio is loading. Try again shortly.",
-        "reconfigure_successful": "Settings saved.",
-        "empty": "Select Add speaker first."
-      }
-    },
     "proxy": {
       "entry_type": "Proxy management",
       "initiate_flow": {
@@ -257,36 +186,24 @@
         "reconfigure_successful": "Proxy registered again."
       }
     },
-    "bluetooth_device": {
-      "entry_type": "Bluetooth devices",
+    "audio": {
+      "entry_type": "Audio devices",
       "initiate_flow": {
-        "user": "Add Bluetooth device"
+        "user": "Add audio device",
+        "reconfigure": "Configure audio device"
       },
       "step": {
         "user": {
-          "title": "Manage Bluetooth devices",
+          "title": "Add audio device",
+          "description": "Choose a speaker, headset, microphone or wired output. Put Bluetooth devices in pairing mode. For wired outputs and audio-only proxies, submitting the selection registers the output.",
           "data": {
-            "action": "Action"
-          }
-        },
-        "adapter": {
-          "title": "Choose a Bluetooth adapter",
-          "description": "Scanning begins after you choose an adapter.",
-          "data": {
-            "adapter": "Adapter"
-          }
-        },
-        "scan": {
-          "title": "Choose a Bluetooth device",
-          "description": "Scan status: {status}. Put the device in pairing mode. Submit without a selection to refresh. Selecting a device authorizes pairing and battery observation; automatic reconnection and other features remain off.",
-          "data": {
-            "candidate": "Device",
-            "pairing_mode": "Pairing method"
-          }
+            "candidate": "Device"
+          },
+          "submit": "Continue"
         },
         "wait": {
           "title": "Registration in progress",
-          "description": "Pairing PIN: {pin}. Submit to check the request. The PIN is not stored. If the proxy is offline, reopen this flow later to check it.",
+          "description": "Submit to check registration. Closing this window does not cancel it.",
           "data": {
             "cancel": "Cancel registration"
           }
@@ -297,36 +214,11 @@
             "request_id": "Request"
           }
         },
-        "proxy": {
-          "title": "Choose a proxy",
-          "data": {
-            "bridge": "Proxy"
-          }
-        },
-        "remove": {
-          "title": "Choose a device to remove",
-          "data": {
-            "device": "Device"
-          }
-        },
-        "confirm_remove": {
-          "title": "Confirm device removal",
-          "description": "Remove the Bluetooth registration and features for {device}, including when shared with a speaker. The speaker registration and OS pairing are preserved. If offline, removal waits for the proxy to return.",
-          "data": {
-            "confirm": "Confirm removal"
-          }
-        },
         "failed": {
           "title": "Review registration result",
           "description": "Registration failed or was cancelled. Check the device and proxy before acknowledging and starting a new scan.",
           "data": {
             "acknowledge": "Acknowledge result"
-          }
-        },
-        "choose_settings": {
-          "title": "Choose a device to configure",
-          "data": {
-            "device": "Device"
           }
         },
         "settings": {
@@ -350,39 +242,37 @@
             "avrcp": "Disable media buttons"
           }
         },
-        "hid_device": {
-          "title": "Choose an HID device",
-          "data": {
-            "device": "Device"
-          }
-        },
-        "assist_device": {
-          "title": "Choose a microphone for Assist",
-          "data": {"device": "Assist microphone"}
-        },
         "assist_settings": {
           "title": "Configure Assist",
           "description": "Choose a pipeline and a response output pinned to one proxy for {device}. For the same headset, stop playback and explicitly allow profile switching. Speech may be sent to the pipeline provider. A push-to-talk key must already be approved for HID and must not be assigned to a learned gesture.",
-          "data": {"output": "Pinned response output", "pipeline": "Assist pipeline", "ptt": "Push-to-talk control", "same_headset": "Allow headset profile switching (stop playback first)"}
-        },
-        "button_cleanup": {
-          "title": "Finish removing a learned button",
-          "description": "Select the device to check the proxy and finish the pending removal.",
-          "data": {"device": "Device with pending removal"}
+          "data": {
+            "output": "Pinned response output",
+            "pipeline": "Assist pipeline",
+            "ptt": "Push-to-talk control",
+            "same_headset": "Allow headset profile switching (stop playback first)"
+          }
         },
         "choose_button": {
           "title": "Choose a learned button",
-          "data": {"button": "Button"}
+          "data": {
+            "button": "Button"
+          }
         },
         "edit_button": {
           "title": "Edit learned button",
           "description": "Update {device}, or choose Delete to remove it.",
-          "data": {"name": "Updated button name", "actions": "Actions to keep", "delete": "Delete this button"}
+          "data": {
+            "name": "Updated button name",
+            "actions": "Actions to keep",
+            "delete": "Delete this button"
+          }
         },
         "delete_button": {
           "title": "Delete learned button",
           "description": "Remove {device} and its learned trigger permission? The proxy must be online.",
-          "data": {"confirm": "Confirm deletion"}
+          "data": {
+            "confirm": "Confirm deletion"
+          }
         },
         "learn_start": {
           "title": "Learn a button",
@@ -398,29 +288,104 @@
         },
         "hid_controls": {
           "title": "Approve HID controls",
-          "description": "Only selected controls from {device} are delivered. Keyboard input can be sensitive, so select only what you need. Turn on the HID input switch separately.",
+          "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them.",
           "data": {
             "controls": "Approved controls"
+          }
+        },
+        "discover": {
+          "title": "Add audio device",
+          "data": {
+            "adapter": "Proxy and adapter"
+          }
+        },
+        "pending": {
+          "title": "Unfinished registration",
+          "menu_options": {
+            "resume": "Check previous registration",
+            "discover": "Find another device"
+          }
+        },
+        "approve": {
+          "title": "Register {device}",
+          "description": "Confirm pairing and battery monitoring. Microphone and button permissions are off by default.",
+          "data": {
+            "display_pin": "Show a PIN to type on the device",
+            "speaker": "Use as speaker",
+            "features": "Register Bluetooth features (microphone, buttons or battery)"
+          },
+          "submit": "Register"
+        },
+        "output": {
+          "title": "Speaker settings",
+          "data": {
+            "name": "Name",
+            "proxy": "Play through",
+            "preferred": "Preferred proxy when automatic",
+            "remove_route": "Remove the connection through this proxy"
+          },
+          "data_description": {
+            "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
+            "remove_route": "The speaker stays connected through its other proxies."
+          }
+        },
+        "pin": {
+          "title": "Pairing PIN",
+          "description": "Type **{pin}** on the device, then submit to check progress. Bluadio does not save this PIN.",
+          "data": {
+            "cancel": "Cancel registration"
+          }
+        },
+        "reconfigure": {
+          "title": "Configure audio device",
+          "description": "To remove one device, use its own menu. Deleting the group does not unregister devices.",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "manage": {
+          "title": "{device}",
+          "menu_options": {
+            "roles": "Roles and permissions",
+            "connection": "Connection and battery",
+            "hid_controls": "Approved HID controls",
+            "learn_start": "Learn a button",
+            "choose_button": "Edit learned buttons",
+            "button_cleanup": "Finish button deletion",
+            "output": "Audio output",
+            "assist_settings": "Configure Assist"
+          }
+        },
+        "roles": {
+          "title": "Roles and permissions",
+          "description": "Only enable trusted inputs. HID can include sensitive keystrokes. Select allowed keys before using it.",
+          "data": {
+            "hid_input": "Allow approved buttons and keys",
+            "avrcp": "Allow media button events",
+            "audio_input": "Allow microphone capture"
           }
         }
       },
       "progress": {
-        "learn": "Press one button. Close this dialog to cancel."
+        "learn": "Press one button. Close this dialog to cancel.",
+        "pair": "Registering the audio output. Close this window to cancel."
       },
       "abort": {
+        "added": "Device added.",
+        "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
+        "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
+        "gone": "The device or group changed. Open settings again.",
         "not_loaded": "Bluadio is not loaded. Try again shortly.",
+        "reconfigure_successful": "Settings saved.",
         "pending_unavailable": "The proxy for the pending request is unavailable. Restore it and check again.",
         "unsupported": "No available proxy supports Bluetooth devices with control access. Check the proxy version and permissions.",
         "no_adapter": "No Bluetooth adapter is available. Check the proxy adapter and try again.",
         "scan_failed": "The scan could not be confirmed. Check the proxy and try again.",
         "candidate_expired": "The candidate is no longer in the scan. Scan again.",
-        "registration_unknown": "Registration was not confirmed. Reopen Add Bluetooth device to check the saved request; do not repeat pairing.",
-        "registration_failed": "Registration failed or was cancelled. Check the proxy before retrying.",
-        "added": "Bluetooth device registered.",
+        "registration_unknown": "Registration is unconfirmed. Reopen the same add dialog to check pending requests before pairing again.",
+        "registration_failed": "Registration failed or was cancelled. Check the proxy and device before trying again.",
         "no_devices": "No Bluetooth devices are registered.",
-        "cancelled": "Removal cancelled.",
-        "removal_failed": "Removal could not be saved. Check the proxy.",
-        "removal_queued": "Removal requested. If the proxy is offline, it will be processed when it returns.",
+        "cancelled": "Cancelled.",
         "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
         "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
         "settings_saved": "Device settings saved.",
@@ -431,7 +396,237 @@
         "learn_media_conflict": "This media key is assigned to AVRCP. Choose another button or change the device's media button settings before learning.",
         "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it.",
         "assist_unavailable": "No supported microphone is available. Check the proxy and connection.",
-        "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again."
+        "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
+        "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only."
+      },
+      "error": {
+        "nothing_found": "No matching devices found. Check pairing mode and scan again.",
+        "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
+        "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
+        "scan_failed": "The scan did not finish. Try again. If it keeps failing, restart the Bluadio service on the proxy.",
+        "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
+        "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device.",
+        "expired": "The device is no longer available. Scan again.",
+        "failed": "That did not work. Check that the speaker is in pairing mode and the proxy responds, then try again.",
+        "busy": "This speaker is in use. Stop it with the media_player.media_stop action, then try again.",
+        "cleaning": "This speaker was deleted, but a proxy has not confirmed the removal yet. Bring all proxies online and try again shortly.",
+        "changed": "The speaker changed in the meantime. Check the values and submit again.",
+        "name": "Enter a name.",
+        "pinned": "Pick another proxy to play through before removing this one.",
+        "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
+        "connect_failed": "The speaker could not connect to audio, so it was not added. Turn it on, disconnect it from your phone and TV, put it in pairing mode if needed, and scan again.",
+        "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
+        "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
+        "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
+        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
+        "choose": "Select a device first."
+      }
+    },
+    "input": {
+      "entry_type": "Input devices",
+      "initiate_flow": {
+        "user": "Add input device",
+        "reconfigure": "Configure input device"
+      },
+      "step": {
+        "user": {
+          "title": "Add input device",
+          "description": "Put your remote, keyboard, mouse or gamepad in pairing mode and select it. For a headset, use Add audio device.",
+          "data": {
+            "candidate": "Device"
+          },
+          "submit": "Continue"
+        },
+        "wait": {
+          "title": "Registration in progress",
+          "description": "Submit to check registration. Closing this window does not cancel it.",
+          "data": {
+            "cancel": "Cancel registration"
+          }
+        },
+        "resume": {
+          "title": "Check a previous registration",
+          "data": {
+            "request_id": "Request"
+          }
+        },
+        "failed": {
+          "title": "Review registration result",
+          "description": "Registration failed or was cancelled. Check the device and proxy before acknowledging and starting a new scan.",
+          "data": {
+            "acknowledge": "Acknowledge result"
+          }
+        },
+        "settings": {
+          "title": "Bluetooth device settings",
+          "description": "Enabling automatic reconnection allows the proxy to reconnect this device. Other approved features are preserved.",
+          "data": {
+            "battery": "Battery observation",
+            "reconnect": "Automatic reconnection",
+            "avrcp_mode": "Media button mode"
+          },
+          "data_description": {
+            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled."
+          }
+        },
+        "offline_settings": {
+          "title": "Disable features while offline",
+          "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
+          "data": {
+            "battery": "Disable battery observation",
+            "reconnect": "Disable automatic reconnection",
+            "avrcp": "Disable media buttons"
+          }
+        },
+        "choose_button": {
+          "title": "Choose a learned button",
+          "data": {
+            "button": "Button"
+          }
+        },
+        "edit_button": {
+          "title": "Edit learned button",
+          "description": "Update {device}, or choose Delete to remove it.",
+          "data": {
+            "name": "Updated button name",
+            "actions": "Actions to keep",
+            "delete": "Delete this button"
+          }
+        },
+        "delete_button": {
+          "title": "Delete learned button",
+          "description": "Remove {device} and its learned trigger permission? The proxy must be online.",
+          "data": {
+            "confirm": "Confirm deletion"
+          }
+        },
+        "learn_start": {
+          "title": "Learn a button",
+          "description": "Start learning on {device}, then press one button. Close this dialog to cancel."
+        },
+        "learn_confirm": {
+          "title": "Approve the learned button",
+          "description": "Detected {control} on {device}. Name it and choose the actions to approve. Nothing is saved until you submit.",
+          "data": {
+            "name": "Name this button",
+            "actions": "Actions to approve"
+          }
+        },
+        "hid_controls": {
+          "title": "Approve HID controls",
+          "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them.",
+          "data": {
+            "controls": "Approved controls"
+          }
+        },
+        "discover": {
+          "title": "Add input device",
+          "data": {
+            "adapter": "Proxy and adapter"
+          }
+        },
+        "pending": {
+          "title": "Unfinished registration",
+          "menu_options": {
+            "resume": "Check previous registration",
+            "discover": "Find another device"
+          }
+        },
+        "approve": {
+          "title": "Register {device}",
+          "description": "Confirm pairing and battery monitoring. Microphone and button permissions are off by default.",
+          "data": {
+            "display_pin": "Show a PIN to type on the device"
+          },
+          "submit": "Register"
+        },
+        "pin": {
+          "title": "Pairing PIN",
+          "description": "Type **{pin}** on the device, then submit to check progress. Bluadio does not save this PIN.",
+          "data": {
+            "cancel": "Cancel registration"
+          }
+        },
+        "reconfigure": {
+          "title": "Configure input device",
+          "description": "To remove one device, use its own menu. Deleting the group does not unregister devices.",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "manage": {
+          "title": "{device}",
+          "menu_options": {
+            "roles": "Roles and permissions",
+            "connection": "Connection and battery",
+            "hid_controls": "Approved HID controls",
+            "learn_start": "Learn a button",
+            "choose_button": "Edit learned buttons",
+            "button_cleanup": "Finish button deletion"
+          }
+        },
+        "roles": {
+          "title": "Roles and permissions",
+          "description": "Only enable trusted inputs. HID can include sensitive keystrokes. Select allowed keys before using it.",
+          "data": {
+            "hid_input": "Allow approved buttons and keys",
+            "avrcp": "Allow media button events"
+          }
+        }
+      },
+      "progress": {
+        "learn": "Press one button. Close this dialog to cancel."
+      },
+      "abort": {
+        "added": "Device added.",
+        "confirming": "Pairing ended, but the bridge has not confirmed the result. It resolves automatically when the bridge responds. Check the speaker list before trying again.",
+        "deferred": "Saved. Remaining routes update when their proxy is available and playback has stopped.",
+        "gone": "The device or group changed. Open settings again.",
+        "not_loaded": "Bluadio is not loaded. Try again shortly.",
+        "reconfigure_successful": "Settings saved.",
+        "pending_unavailable": "The proxy for the pending request is unavailable. Restore it and check again.",
+        "unsupported": "No available proxy supports Bluetooth devices with control access. Check the proxy version and permissions.",
+        "no_adapter": "No Bluetooth adapter is available. Check the proxy adapter and try again.",
+        "scan_failed": "The scan could not be confirmed. Check the proxy and try again.",
+        "candidate_expired": "The candidate is no longer in the scan. Scan again.",
+        "registration_unknown": "Registration is unconfirmed. Reopen the same add dialog to check pending requests before pairing again.",
+        "registration_failed": "Registration failed or was cancelled. Check the proxy and device before trying again.",
+        "no_devices": "No Bluetooth devices are registered.",
+        "cancelled": "Cancelled.",
+        "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
+        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
+        "settings_saved": "Device settings saved.",
+        "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
+        "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
+        "learn_failed": "Button learning did not finish. Check the device connection and HID input switch, then try again.",
+        "no_buttons": "No learned buttons are available.",
+        "learn_media_conflict": "This media key is assigned to AVRCP. Choose another button or change the device's media button settings before learning.",
+        "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it.",
+        "assist_unavailable": "No supported microphone is available. Check the proxy and connection.",
+        "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
+        "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only."
+      },
+      "error": {
+        "nothing_found": "No matching devices found. Check pairing mode and scan again.",
+        "offline": "A proxy is not responding. Check that it is powered on and connected to the network, then try again.",
+        "scan_busy": "The proxy cannot scan now. Stop playback on it, then try again.",
+        "scan_failed": "The scan did not finish. Try again. If it keeps failing, restart the Bluadio service on the proxy.",
+        "adapter_off": "The proxy has no usable Bluetooth adapter. It may be off. On the proxy run `sudo rfkill unblock bluetooth`, then `bluetoothctl power on` and scan again. If it is already on, run `systemctl status bluetooth` and check that the adapter supports Bluetooth Classic.",
+        "unsupported": "This device cannot play audio from Bluadio. No speaker was added. Choose another device.",
+        "expired": "The device is no longer available. Scan again.",
+        "failed": "That did not work. Check that the speaker is in pairing mode and the proxy responds, then try again.",
+        "busy": "This speaker is in use. Stop it with the media_player.media_stop action, then try again.",
+        "cleaning": "This speaker was deleted, but a proxy has not confirmed the removal yet. Bring all proxies online and try again shortly.",
+        "changed": "The speaker changed in the meantime. Check the values and submit again.",
+        "name": "Enter a name.",
+        "pinned": "Pick another proxy to play through before removing this one.",
+        "rejected": "The speaker refused to pair or did not answer. Put it in pairing mode again, disconnect it from your phone and TV, and keep it near the proxy. Then scan again. Speakers that ask for a PIN are not supported.",
+        "connect_failed": "The speaker could not connect to audio, so it was not added. Turn it on, disconnect it from your phone and TV, put it in pairing mode if needed, and scan again.",
+        "timeout": "The speaker did not finish pairing in time. Put it in pairing mode again, then scan again.",
+        "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
+        "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
+        "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
+        "choose": "Select a device first."
       }
     }
   },

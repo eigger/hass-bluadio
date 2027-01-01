@@ -103,7 +103,8 @@ async def test_whole_dialog(hass, rig):  # noqa: F811
     await hass.async_block_till_done()
     (speaker,) = entry.data["speakers"].values()
     assert {s.unique_id for s in entry.subentries.values()} == {
-        "group:speaker",
+        "group:audio",
+        "group:input",
         "group:proxy",
     }
     assert "subentry_id" not in speaker
@@ -347,7 +348,7 @@ async def test_device_without_audio_output_is_explained(hass, rig, monkeypatch):
     )
     rt = entry.runtime_data
     assert not rt.data["pending"] and not rt.owners and not entry.data["speakers"]
-    assert len(entry.subentries) == 2
+    assert len(entry.subentries) == 3
 
 
 def refusal(status, code=None):
@@ -633,3 +634,103 @@ async def test_already_paired_device_is_labeled_and_merged(
     (label,) = choices(hass, fid).values()
     assert mark in label
     assert label.endswith(f" · {mark}")
+
+
+async def test_audio_features_first_then_output_share_device(
+    hass,
+    rig,  # noqa: F811
+    contract,
+    monkeypatch,
+    remove,
+):
+    """A headset can gain playback without replacing its registered buttons."""
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.bluadio.registry import find_device
+
+    entry, peer = rig
+    rt = entry.runtime_data
+    bid, bridge = next(iter(rt.bridges.items()))
+    peer.state.update(
+        capabilities=["bluetooth_devices", "audio_input"], scopes=["control"]
+    )
+    c = dict(
+        peer.candidate,
+        capability="a2dp_sink",
+        detected_capabilities=["audio_input", "audio_output"],
+    )
+    peer.state["adapters"] = [{"adapter_id": c["adapter_id"], "available": True}]
+    bridge.data.update(
+        capabilities=peer.state["capabilities"],
+        scopes=["control"],
+        adapters=peer.state["adapters"],
+    )
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        capabilities=["audio_input", "audio_output"], enabled_features=["battery"]
+    )
+    original = bridge.client.request
+    registrations = []
+    deletes = []
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "POST" and path == "scans":
+            return {"scan_id": c["scan_id"]}
+        if method == "GET" and path.startswith("scans/"):
+            return {"status": "completed", "scan_id": c["scan_id"], "candidates": [c]}
+        if method == "POST" and path == "devices":
+            registrations.append(body)
+            device["speaker_id"] = body["speaker_id"]
+            return {"request_id": body["request_id"], "job_id": "features"}
+        if path.startswith("requests/"):
+            return {
+                "kind": "device_registration",
+                "status": "succeeded",
+                "device_id": device["device_id"],
+            }
+        if path == "devices/" + device["device_id"]:
+            if method == "DELETE":
+                deletes.append(path)
+            return device
+        return await original(method, path, body, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    flow = hass.config_entries.subentries
+    fid, form = await approve(hass, entry, peer)
+    assert form["step_id"] == "approve"
+    form = await flow.async_configure(fid, {"speaker": False, "features": True})
+    assert form["step_id"] == "wait"
+    form = await flow.async_configure(fid, {})
+    assert form["step_id"] == "roles"
+    assert (await flow.async_configure(fid, {"audio_input": False}))[
+        "reason"
+    ] == "added"
+    await hass.async_block_till_done()
+    assert not entry.data["speakers"]
+    key = bid + "/" + device["device_id"]
+    old_id = find_device(rt, "bluetooth:" + key).id
+    fid, form = await approve(hass, entry, peer)
+    assert form["step_id"] == "approve" and "features" not in form["data_schema"].schema
+    result = await finish(hass, fid, await flow.async_configure(fid, {"speaker": True}))
+    assert result["reason"] == "added"
+    await hass.async_block_till_done()
+    (sid,) = entry.data["speakers"]
+    assert len(registrations) == 1 and sid == registrations[0]["speaker_id"]
+    assert find_device(rt, sid).id == old_id
+    entities = er.async_get(hass)
+    for platform, uid in (
+        ("media_player", sid),
+        ("binary_sensor", key + "-device-connection"),
+    ):
+        assert (
+            entities.async_get(
+                entities.async_get_entity_id(platform, "bluadio", uid)
+            ).device_id
+            == old_id
+        )
+    assert (await remove(hass, entry, sid))["success"]
+    await hass.async_block_till_done()
+    assert len(deletes) == 1 and key not in rt.data["bluetooth_devices"]
+    assert not entry.data["speakers"]

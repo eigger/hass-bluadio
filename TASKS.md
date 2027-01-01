@@ -558,6 +558,17 @@ M1–M5 검증 기록
 - HA 2026.10.4 관련 시험 52건 통과(서비스 모의 교차 시험 포함), 이후 조회 중 사용자 제어 경합 시험 1건 통과. 서비스 `a0c976c`(61994f6 기반) 관련 Linux 시험 132건과 후속 경계 시험, 최종 유한 경로 시험 14건 및 가상 MPV·PipeWire 출력 시험을 통과했다. 실제 Bluetooth 장치·HFP 전환, 최소 HA, 장시간 공존과 독립 리뷰는 미검증이며 H-D9 완료로 표시하지 않는다.
 - 독립 리뷰 P2 후속: 서비스 `973f649`의 준비 상태를 전환 직전 새로 읽어 지원되지 않거나 아직 완전히 수신되지 않은 곡에는 일시정지 명령을 보내지 않는다. 조회 중 사용자 정지 의도가 바뀐 경우도 차단한다. 해당 HA 경계 시험 1건과 서비스 교차 시험 1건 통과. 동일 원본을 가상 출력에서 두 번 복원한 서비스 시험은 상대 작업표에 기록했다. 실제 장치와 전체 회귀는 이번 수정에서 실행하지 않았다.
 
+## 장치 등록 3그룹 개편 (0.13.0)
+
+- [x] 기존 `codex/hd9-hd4` 미커밋 작업본(29개 파일)을 `main`(`ee094ae`, 0.12.1) 기준 새 브랜치 `feat/device-registration-overhaul`로 이식했다. `0.12.0`~`0.12.1`의 수리(Repairs) 오류 표시(`clear_failure`), 물리 음량 읽기 보호(`apply_volume_readback`), `issues` 번역 및 `test_candidates.py` 안정화 수정을 모두 보존했다.
+- [x] 하위 항목(subentry)을 `proxy`(프록시) / `audio`(오디오 장치) / `input`(입력 장치) 3그룹으로 재편하고, `AudioFlow`/`InputFlow` 실시간 검색 목록·명시적 승인(`speaker`/`features`/`display_pin`)·역할 활성화·`manage` 재구성 메뉴·기기 페이지 삭제 일원화를 완료했다.
+- [x] `0.12.x -> 0.13.0` 마이그레이션 보완: `registry.py`의 `MEMBERS`에 출력 음질·지연 센서 4종을 추가하고, `DEVICE_MEMBERS` 16종을 정의해 `link()`가 스피커와 연결된 Bluetooth 엔티티를 기기 이동 전에 함께 옮기며 `link_device()`가 단독 기기를 이동한 뒤 레거시 `group:speaker`/`group:bluetooth_device`를 제거하도록 했다. `group` 미기록 단독 마이크·Assist 장치는 `audio` 그룹에 보존한다. `sessions.py`의 `process_device_removal()`이 `DEVICE_MEMBERS` 전체를 정리하고 `button.py`가 `input` 장치에 `-device-restore-output`을 만들지 않도록 했다.
+- [x] `hass-repo-standards` v1.4.0 `HA-11` 준수를 위해 `SpeakerFlow`를 순수 믹스인으로 분리하고 `AudioFlow(SpeakerFlow, ConfigSubentryFlow)` / `InputFlow(AudioFlow)`로 정리했으며, `input` 번역 키 누락을 막는 AST 검증 테스트를 추가했다.
+- [x] 버전(`0.13.0`) 및 문서(`README.md`, `README.ko.md`, `GUIDE.md`, `GUIDE.ko.md`, `DESIGN.md`, `CHANGELOG.md`)를 갱신했다.
+- [x] 로컬 검증(모의 환경, macOS arm64 Python 3.14.5): HA `2026.10.4` **565 passed, 6 skipped**(41.70s), HA `2026.8.0` **565 passed, 6 skipped**(41.56s), `check_integration.py` 통과, `ruff check .`·`ruff format --check .`·`git diff --check`·`node --check` 통과. `strings.json == translations/en.json` 및 `ko.json` 키 일치 확인.
+- [ ] 미검증 범위: `BLUADIO_TEST_SERVICE` 기반 `*_live.py` 서비스 교차 시험(6건 건너뜀), 원격 CI, 실제 HA 화면 UI, 실물 Bluetooth·HID·헤드셋 전환.
+- [ ] 독립 리뷰 진행 대기(GOV-05).
+
 ## 2027-01-01 공동 검토 및 0.12.0 후보
 
 기준은 HA f149afa와 서비스 15aa045, 대응 서비스 후보는 2c8837c(0.14.0)이다. 이전 체크박스는 당시 인수 조건을 보존한다. H-D1–D9는 양쪽 구현과 모의 연동이 있으며 실기기 인수는 별도다.

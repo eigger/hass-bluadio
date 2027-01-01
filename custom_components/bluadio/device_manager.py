@@ -8,6 +8,7 @@ import aiohttp
 
 from .api import BridgeError
 from .hid import HID_CONTROLS, MEDIA_CONTROLS
+from .registry import AUDIO, INPUT
 from .volume import valid_volume
 
 
@@ -246,7 +247,9 @@ class DeviceRegistrations:
         self.sessions = sessions
         self.lock = asyncio.Lock()
 
-    async def register(self, bridge_id, candidate, pairing_mode="just_works"):
+    async def register(
+        self, bridge_id, candidate, pairing_mode="just_works", *, group=None
+    ):
         from uuid import uuid4
 
         sessions = self.sessions
@@ -269,6 +272,12 @@ class DeviceRegistrations:
                 for speaker in sessions.entry.data.get("speakers", {}).values()
             ):
                 raise BridgeError("Speaker removal is pending. Wait for it to finish.")
+            if any(
+                rec["bridge_id"] == bridge_id
+                and rec["device_key"] == candidate["device_key"]
+                for rec in sessions.data.get("bluetooth_devices", {}).values()
+            ):
+                raise BridgeError("Device already registered. Check device settings.")
             pending = sessions.data.setdefault("device_registrations", {})
             for operation in pending.values():
                 if (operation["bridge_id"], operation["body"]["device_key"]) == (
@@ -286,7 +295,18 @@ class DeviceRegistrations:
                 "reconnect_policy": "off",
                 "pairing_mode": pairing_mode,
             }
-            pending[request_id] = {"bridge_id": bridge_id, "body": body}
+            if group == AUDIO:
+                # Reserve the same identity for a later output. No output or
+                # playback lease is created by registering microphone features.
+                body["speaker_id"] = next(
+                    (
+                        sid
+                        for sid, s in sessions.entry.data["speakers"].items()
+                        if s["device_key"] == candidate["device_key"]
+                    ),
+                    str(uuid4()),
+                )
+            pending[request_id] = {"bridge_id": bridge_id, "body": body, "group": group}
             try:
                 await sessions.save()
             except BaseException:
@@ -383,6 +403,7 @@ class DeviceRegistrations:
                 "adapter_id": body["adapter_id"],
                 "speaker_id": device.get("speaker_id"),
                 "name": display_device_name(device),
+                "group": operation.get("group"),
             }
             del pending[request_id]
             try:
@@ -396,7 +417,7 @@ class DeviceRegistrations:
                 raise
             self.sessions.restart_device_stream(bridge_id)
             self.sessions.device_changed()
-            return result
+            return {**result, "registered_device": device}
 
     async def queue_remove(self, key):
         """Record explicit removal; the Bluetooth bond is never unpaired here."""
@@ -928,7 +949,8 @@ class DeviceRegistrations:
             ):
                 raise BridgeError.translated("hid_select_controls")
             if audio_input_enabled is True and (
-                "audio_input" not in caps
+                record.get("group") == INPUT
+                or "audio_input" not in caps
                 or "audio_input" not in bridge.data.get("capabilities", [])
                 or (
                     getattr(self.sessions, "audio_input", None)

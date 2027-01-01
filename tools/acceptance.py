@@ -59,7 +59,7 @@ async def race_approval(hass, rt, peers, add):
     """Two forms opened before either submission. Keep pairing past a full TTL."""
     bids = list(peers)[:2]
     flow = hass.config_entries.subentries
-    forms = [await add() for _ in bids]
+    forms = [await add(bid) for bid in bids]
     for bid in bids:
         peers[bid][0].gate.clear()
 
@@ -68,6 +68,10 @@ async def race_approval(hass, rt, peers, add):
         result = await flow.async_configure(
             fid, {"candidate": "/".join([bid, c["adapter_id"], c["device_key"]])}
         )
+        if result.get("step_id") == "approve":
+            result = await flow.async_configure(
+                fid, {"speaker": True, "features": False}
+            )
         while result["type"] == "progress":
             await asyncio.sleep(0.1)
             result = await flow.async_configure(fid)

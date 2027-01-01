@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import SPEAKER, change, group, save_speaker, speaker_device
+from .registry import AUDIO, change, group, save_speaker, speaker_device
 
 AUTO = "auto"
 CODECS = ("quality", "ldac", "aptx_hd", "aptx", "aac", "sbc_xq", "sbc")
@@ -40,7 +40,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if (
                 sid not in outputs
                 and not speaker.get("deleting")
-                and (sub := group(entry, SPEAKER))
+                and (sub := group(entry, AUDIO))
             ):
                 outputs.add(sid)
                 async_add_entities(
@@ -56,7 +56,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             elif (
                 sid not in shown
                 and not speaker.get("deleting")
-                and (sub := group(entry, SPEAKER))
+                and (sub := group(entry, AUDIO))
             ):
                 shown.add(sid)
                 async_add_entities(
