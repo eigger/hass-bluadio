@@ -27,7 +27,8 @@
       "added": "Proxy added.",
       "use_add_proxy": "Bluadio is already set up. To add another proxy, open the Bluadio integration page and select **Add proxy**.",
       "unsupported": "Unsupported API.",
-      "reconfigure_successful": "Proxy registered again."
+      "reconfigure_successful": "Proxy registered again.",
+      "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
     }
   },
   "issues": {
