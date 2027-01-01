@@ -570,4 +570,6 @@ M1–M5 검증 기록
 - [ ] 실제 HA 화면·첫 등록·업데이트와 복원, D1–D9 실장치의 복수 발신자, 물리 음량, HFP 전환·취소와 수음 종료, 원래 출력 복귀 및 사용자 정지 의도를 확인한다.
 - WSL Ubuntu Python 3.14 및 HA 2026.8.0·2026.10.4에서 BLUADIO_TEST_SERVICE를 지정한 전체 시험은 최초 각각 550건 통과했다. 독립 검토 후 삭제 경합 시험 추가 시 최소 환경 551건 통과, 기준 환경 550건 통과·1건 실패였다. 검색 종료 콜백이 등록 변경 시험의 구독 뒤에 실행될 수 있어 구독 전에 HA 대기 작업을 마치도록 수정했다. 등록 변경에 따른 페어링 금지 검사는 유지했다. 최종 조합은 아래 CI에서 확인한다.
 
-[최소·기준 HA](https://github.com/eigger/hass-bluadio/actions/workflows/tests.yml) · [서비스 교차 검증](https://github.com/eigger/hass-bluadio/actions/workflows/cross-test.yml)
+[최소·기준 HA](https://github.com/eigger/hass-bluadio/actions/workflows/tests.yml) · [서비스 교차 검증](https://github.com/eigger/hass-bluadio/actions/workflows/cross_test.yml)
+
+- 최종 WSL 회귀 시험은 서비스 2c8837c와 통합 d350bd8로 두 HA 환경에서 각각 551건 전부 통과했다. 생략과 경고는 없었다. CI-01 지적에 따라 교차 시험 파일명을 cross_test.yml로 변경하고 중앙 검사기를 통과했다. 서비스 v0.14.0의 공개 파일 6개를 다시 받아 서명 및 두 아키텍처 체크섬을 검증했다.
