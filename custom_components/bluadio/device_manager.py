@@ -659,6 +659,7 @@ class DeviceRegistrations:
         learned_button=None,
         learned_epoch=None,
         expected_hid_controls=None,
+        expected_hid_buttons=None,
     ):
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
@@ -672,11 +673,21 @@ class DeviceRegistrations:
                 != expected_hid_controls
             ):
                 raise BridgeError("HID approval changed. Check the device settings.")
+            if (
+                expected_hid_buttons is not None
+                and self.sessions.data.get("hid_buttons", {}).get(key, [])
+                != expected_hid_buttons
+            ):
+                raise BridgeError("Button settings changed. Check the device settings.")
             record = self.sessions.data.get("bluetooth_devices", {}).get(key)
             if (
                 not record
                 or key in self.sessions.data.get("device_removals", {})
                 or key in self.sessions.data.get("device_disable", {})
+                or (
+                    learned_button is not None
+                    and key in self.sessions.data.get("hid_button_cleanup", {})
+                )
             ):
                 raise BridgeError("Device unavailable or cleanup pending.")
             bridge = self.sessions.bridges.get(record["bridge_id"])
@@ -885,19 +896,35 @@ class DeviceRegistrations:
             if hid_gesture_controls is not None:
                 body["gesture_controls"] = list(hid_gesture_controls)
             pending[key] = operation
+            cleanup = self.sessions.data.setdefault("hid_button_cleanup", {})
+            if learned_button is not None:
+                old_gestures = current.get("gesture_controls")
+                if not isinstance(old_gestures, list):
+                    del pending[key]
+                    raise BridgeError("Button settings unavailable. Try again.")
+                cleanup[key] = {
+                    "control": learned_button["control"],
+                    "preserve_gesture": learned_button["control"] in old_gestures,
+                }
             try:
                 await self.sessions.save()
             except BaseException:
                 del pending[key]
+                if learned_button is not None:
+                    cleanup.pop(key, None)
                 raise
             try:
                 check_learning()
             except BridgeError:
                 del pending[key]
+                if learned_button is not None:
+                    saved_cleanup = cleanup.pop(key)
                 try:
                     await self.sessions.save()
                 except BaseException:
                     pending[key] = operation
+                    if learned_button is not None:
+                        cleanup[key] = saved_cleanup
                     raise
                 raise
             try:
@@ -948,6 +975,7 @@ class DeviceRegistrations:
             previous_buttons = buttons.get(key)
             if learned_button is not None:
                 buttons[key] = [*(previous_buttons or []), learned_button]
+                saved_cleanup = cleanup.pop(key)
             try:
                 await self.sessions.save()
                 check_learning()
@@ -964,6 +992,7 @@ class DeviceRegistrations:
                 if hid_enabled is not None:
                     hid_flags[key] = False
                 if learned_button is not None:
+                    cleanup[key] = saved_cleanup
                     if previous_buttons is None:
                         buttons.pop(key, None)
                     else:

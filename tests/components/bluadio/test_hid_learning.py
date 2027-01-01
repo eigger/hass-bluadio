@@ -188,6 +188,61 @@ async def test_revocation_while_config_is_read_prevents_learning_write():
     assert not sessions.data.get("hid_buttons")
 
 
+@pytest.mark.asyncio
+async def test_revocation_after_config_write_keeps_cleanup_intent():
+    from unittest.mock import Mock
+
+    sessions, client = setup([])
+    device = sessions.device_streams["proxy"].devices["dev"]
+    device.update(
+        device_id="dev",
+        config_revision=1,
+        capabilities=["hid_input"],
+        gesture_controls=[],
+    )
+    bridge = sessions.device_streams["proxy"].bridge
+    bridge.last_update_success = True
+    bridge.data = {
+        "capabilities": ["bluetooth_devices", "hid_input"],
+        "scopes": ["control"],
+    }
+    sessions.bridges = {"proxy": bridge}
+    sessions.hid = SimpleNamespace(revoking=set(), learning_pending=set())
+    sessions.save = AsyncMock()
+    sessions.device_changed = Mock()
+
+    async def request(method, path, body=None):
+        if method == "GET":
+            return dict(device)
+        sessions.hid.revoking.add("proxy/dev")
+        return {
+            **device,
+            "config_revision": 2,
+            "input_allowlist": ["key_f1"],
+            "gesture_controls": ["key_f1"],
+        }
+
+    client.request = AsyncMock(side_effect=request)
+    manager = DeviceRegistrations(sessions)
+    with pytest.raises(BridgeError):
+        await manager.configure(
+            "proxy/dev",
+            1,
+            False,
+            False,
+            hid_controls=["key_f1"],
+            hid_gesture_controls=["key_f1"],
+            learned_button={"control": "key_f1"},
+            learned_epoch="epoch",
+        )
+    assert client.request.await_count == 2
+    assert sessions.data["hid_button_cleanup"]["proxy/dev"] == {
+        "control": "key_f1",
+        "preserve_gesture": False,
+    }
+    assert not sessions.data.get("hid_buttons")
+
+
 async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypatch):
     from copy import deepcopy
 
@@ -357,6 +412,24 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
     assert rt.data["hid_buttons"][key] == []
     assert "key_f1" not in rt.data["hid_controls"][key]
     assert rt.data["hid_button_cleanup"][key] == "key_f1"
+    rt.data.setdefault("device_actions", {})[key] = {
+        "request_id": "uncertain",
+        "action": "config",
+    }
+    lookup = AsyncMock(return_value={"kind": "device_config", "status": "pending"})
+    monkeypatch.setattr(bridge.client, "lookup", lookup)
+    form = await flow.async_init(
+        (entry.entry_id, "bluetooth_device"), context={"source": "user"}
+    )
+    form = await flow.async_configure(form["flow_id"], {"action": "button_cleanup"})
+    done = await flow.async_configure(form["flow_id"], {"device": key})
+    assert done["reason"] == "button_cleanup_pending"
+    assert rt.data["hid_button_cleanup"][key] == "key_f1"
+    lookup.return_value = {
+        "kind": "device_config",
+        "status": "failed",
+        "error_code": "invalid_argument",
+    }
     form = await flow.async_init(
         (entry.entry_id, "bluetooth_device"), context={"source": "user"}
     )

@@ -661,7 +661,11 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 learned_epoch=self.learned_epoch,
             )
         except BridgeError:
-            return self.async_abort(reason="settings_unknown")
+            return self.async_abort(
+                reason="button_cleanup_pending"
+                if self.settings_key in self.runtime.data.get("hid_button_cleanup", {})
+                else "settings_unknown"
+            )
         self.learned_control = None
         self.learned_epoch = None
         return self.async_abort(reason="settings_saved")
@@ -851,6 +855,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                 hid_controls=controls,
                 hid_gesture_controls=gestures,
                 expected_hid_controls=controls,
+                expected_hid_buttons=remaining,
             )
         except BridgeError:
             return self.async_abort(reason="button_cleanup_pending")
@@ -881,12 +886,25 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         key = user_input.get("device")
         if key not in options:
             return self.async_abort(reason="button_cleanup_pending")
-        control = pending[key]
+        intent = pending[key]
+        control = intent.get("control") if isinstance(intent, dict) else intent
+        preserve_gesture = (
+            isinstance(intent, dict) and intent.get("preserve_gesture") is True
+        )
         record = self.runtime.data["bluetooth_devices"][key]
         bridge = self.runtime.bridges.get(record["bridge_id"])
         if not bridge or not DeviceStream(bridge, lambda: None).supported():
             return self.async_abort(reason="button_cleanup_pending")
         try:
+            prior = self.runtime.data.get("device_actions", {}).get(key)
+            if prior:
+                result = await bridge.client.lookup(prior["request_id"])
+                if (
+                    result.get("kind") != "device_" + prior["action"]
+                    or result.get("status") not in ("succeeded", "failed", "cancelled")
+                    or result.get("error_code") == "outcome_unknown"
+                ):
+                    return self.async_abort(reason="button_cleanup_pending")
             device = await bridge.client.request(
                 "GET", "devices/" + quote(record["device_id"], safe="")
             )
@@ -905,7 +923,8 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             gestures = [
                 item
                 for item in device["gesture_controls"]
-                if item in controls and (item != control or still_used)
+                if item in controls
+                and (item != control or still_used or preserve_gesture)
             ]
             if (
                 device.get("input_allowlist") != controls
@@ -919,11 +938,12 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                     hid_controls=controls,
                     hid_gesture_controls=gestures,
                     expected_hid_controls=controls,
+                    expected_hid_buttons=buttons,
                 )
         except BridgeError:
             return self.async_abort(reason="button_cleanup_pending")
         async with self.runtime.device_registrations.lock:
-            if pending.get(key) == control:
+            if pending.get(key) == intent:
                 pending.pop(key)
                 await self.runtime.save()
         return self.async_abort(reason="settings_saved")
