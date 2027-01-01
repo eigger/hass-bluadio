@@ -129,6 +129,12 @@
     },
     "device_remove_flow": {
       "message": "Confirm removal in the Bluetooth device management flow."
+    },
+    "hid_select_controls": {
+      "message": "First select approved controls in device settings and check HID support and permissions on the proxy."
+    },
+    "hid_disable_pending": {
+      "message": "Input disable is pending. Restore the proxy connection and try again."
     }
   },
   "config_subentries": {
@@ -330,6 +336,19 @@
             "reconnect": "Disable automatic reconnection",
             "avrcp": "Disable media buttons"
           }
+        },
+        "hid_device": {
+          "title": "Choose an HID device",
+          "data": {
+            "device": "Device"
+          }
+        },
+        "hid_controls": {
+          "title": "Approve HID controls",
+          "description": "Only selected controls are delivered. Keyboard input can be sensitive, so select only what you need. Turn on the HID input switch separately.",
+          "data": {
+            "controls": "Approved controls"
+          }
         }
       },
       "abort": {
@@ -349,7 +368,8 @@
         "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
         "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
         "settings_saved": "Device settings saved.",
-        "disable_queued": "Disable request saved. It will be applied when the proxy returns."
+        "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
+        "hid_unavailable": "No HID device is available. Check the proxy and device connection."
       }
     }
   },
@@ -494,6 +514,9 @@
     "switch": {
       "keep_connected": {
         "name": "Keep Bluetooth connected"
+      },
+      "hid_input": {
+        "name": "Allow HID input"
       }
     },
     "button": {
@@ -510,6 +533,9 @@
     "event": {
       "media_buttons": {
         "name": "Media buttons"
+      },
+      "hid_events": {
+        "name": "Approved input"
       }
     }
   },

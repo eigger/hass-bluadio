@@ -129,6 +129,12 @@
     },
     "device_remove_flow": {
       "message": "Bluetooth 장치 관리 화면에서 제거를 확인하세요."
+    },
+    "hid_select_controls": {
+      "message": "장치 설정에서 허용할 입력을 먼저 선택하고 프록시의 HID 지원과 권한을 확인하세요."
+    },
+    "hid_disable_pending": {
+      "message": "입력 해제가 처리 중입니다. 프록시 연결을 복구하고 다시 시도하세요."
     }
   },
   "config_subentries": {
@@ -330,6 +336,19 @@
             "reconnect": "자동 재연결 해제",
             "avrcp": "미디어 버튼 해제"
           }
+        },
+        "hid_device": {
+          "title": "HID 장치 선택",
+          "data": {
+            "device": "장치"
+          }
+        },
+        "hid_controls": {
+          "title": "HID 입력 승인",
+          "description": "선택한 입력만 전달합니다. 키보드 입력은 민감할 수 있으므로 필요한 항목만 선택하세요. 별도로 HID 입력 스위치를 켜야 합니다.",
+          "data": {
+            "controls": "허용할 입력"
+          }
         }
       },
       "abort": {
@@ -349,7 +368,8 @@
         "settings_unavailable": "장치 상태를 확인할 수 없습니다. 프록시를 복구하세요.",
         "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
-        "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다."
+        "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
+        "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요."
       }
     }
   },
@@ -494,6 +514,9 @@
     "switch": {
       "keep_connected": {
         "name": "블루투스 연결 유지"
+      },
+      "hid_input": {
+        "name": "HID 입력 허용"
       }
     },
     "button": {
@@ -510,6 +533,9 @@
     "event": {
       "media_buttons": {
         "name": "미디어 버튼"
+      },
+      "hid_events": {
+        "name": "승인된 입력"
       }
     }
   },
