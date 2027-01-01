@@ -116,7 +116,11 @@ This requires a proxy that advertises `bluetooth_devices` and grants control acc
 
 If a previous registration is still pending, reopen the matching flow (**Add audio device** or **Add input device**) and choose **Check a previous registration** to check it after a restart or connection loss. If its outcome cannot be confirmed, restore the same proxy and check again; do not repeat pairing. A confirmed failure can be acknowledged after checking the device and proxy. An unknown outcome remains pending for investigation. Connection status and explicit connect/disconnect buttons are provided for registered devices; shared activity can prevent disconnection. Use the gear icon (**Configure**) on **Audio devices** or **Input devices** and select the device to change output settings, roles, connection settings (battery observation, automatic reconnection, media-button mode), HID controls, learned buttons or Assist settings. While offline, you can queue battery observation, automatic reconnection or media-button disable; enabling features requires the proxy to be online.
 
-Removing a group restores it and shows individual removal instructions in HA notifications. To remove a Bluetooth device registration, open its device page and select **Delete** from the device menu. If the proxy is offline or cleanup is unconfirmed, removal stays pending and the HA device is kept until deletion is confirmed; restore the proxy and try again. Standalone device removal preserves OS pairing. When deleting an audio output that also has linked Bluetooth features, Bluadio removes the linked Bluetooth registration first after confirming cleanup and rejects deletion if pending registrations or unlinked records remain. A request with an unconfirmed result remains pending and is checked by request ID rather than resent. Support depends on proxy version; test results below do not establish support for a particular adapter or device.
+Removing a group restores it and shows individual removal instructions in HA notifications. To remove a Bluetooth device registration, open its device page and select **Delete** from the device menu. If the proxy is offline or cleanup is unconfirmed, removal stays pending and the HA device is kept until deletion is confirmed; restore the proxy and try again. Standalone device removal preserves OS pairing.
+
+To also remove a standalone Bluetooth pairing, bring the proxy online and choose **Input devices or Audio devices → Configure → device → Delete device → Also remove Bluetooth pairing**. This is off by default. Only pairings recorded as created by the proxy at registration are eligible. Potentially shared pairings are kept. Leave this off if you paired again outside Bluadio. Check HA notifications for delayed results. Adding a paired device reuses its pairing.
+
+When deleting an audio output that also has linked Bluetooth features, Bluadio removes the linked Bluetooth registration first after confirming cleanup and rejects deletion if pending registrations or unlinked records remain. A request with an unconfirmed result remains pending and is checked by request ID rather than resent. Support depends on proxy version; test results below do not establish support for a particular adapter or device.
 
 The battery sensor appears only when the proxy and the device report battery support and battery observation is approved. It shows a percentage, including 0%, and becomes unavailable when the connection or reading is lost. Battery observation uses existing reports and does not open a separate connection. If another integration already provides the same sensor, you can disable either entity in Home Assistant.
 
@@ -132,7 +136,28 @@ Automatic reconnection is preselected for new input devices. Change it in connec
 
 **Mouse and trackball movement** is off by default. With service 0.15.0 or later, add movement under **Additional inputs to allow** and set **Movement interval** (250 ms by default, range 100–5000 ms). Windows with zero net movement on both axes produce no event. Look for `control=rel_motion`, `action=move`, and relative device counts in `value.dx` and `value.dy`. Positive values represent right and down. Screen coordinates and pixel distances are unavailable. Check the Recorder settings below.
 
-The **Approved input** event entity reports the action only. To receive the approved control and value, listen for the `bluadio_hid_input` event filtered by that entity ID. Bluadio sends these details only if Recorder is absent or excludes this event type. With Recorder enabled, add the following to its existing configuration and restart Home Assistant; otherwise details are withheld. The connection diagnostic’s `hid_detail_events_blocked` attribute indicates this condition. Other event listeners and automations can still receive or store the data; approve keyboard controls only when you trust them. Bluadio does not log input contents, and the entity does not restore the last control or value.
+In **Developer tools → States**, find **Approved input**. Read the action in `event_type`, the input in `control` (left `btn_left`, right `btn_right`, wheel `rel_wheel`), and motion, wheel or axis data in `value`. All approved key codes such as `key_f1` appear by default. Controls excluded under **Input exclusions and additions** produce no events. Displayed values can remain in HA restore snapshots, automation traces and external apps. Disable HID input on keyboards used for passwords.
+
+This automation reads the triggering state so a subsequent event cannot overwrite the left press. Replace both entity IDs.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.my_mouse_approved_input
+    to: null
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state is not none
+         and trigger.to_state.attributes.get('event_type') == 'press'
+         and trigger.to_state.attributes.get('control') == 'btn_left' }}
+actions:
+  - action: light.toggle
+    target:
+      entity_id: light.desk
+```
+
+To receive the approved control and value, listen for the `bluadio_hid_input` event filtered by that entity ID. Bluadio sends these details only if Recorder is absent or excludes this event type. With Recorder enabled, add the following to its existing configuration and restart Home Assistant; otherwise details are withheld. The connection diagnostic’s `hid_detail_events_blocked` attribute indicates this condition. Other event listeners and automations can still receive or store the data; approve keyboard controls only when you trust them. Bluadio does not log input contents, and the entity does not restore the last control or value.
 
 ```yaml
 recorder:
@@ -160,6 +185,6 @@ On a supported connected device, **Allow microphone capture** is off by default.
 
 Update the service first. Keep existing pairings. Availability depends on proxy and device support and user approval. Allow microphone capture and headset profile switching separately. Only fully received seekable tracks up to 8 MiB qualify. Only previously playing tracks resume after a successful response. Stop other sources first. If recovery fails, reconnect the original headset and check status before requesting recovery. Never repeat an unconfirmed command.
 
-Start speakers at low volume. Confirm that physical buttons report volume before enabling sync. Approve only required input controls. To retire a device, disable microphone and HID permissions and remove its registration. Removing pairing is a separate operation.
+Start speakers at low volume. Confirm that physical buttons report volume before enabling sync. Approve only required input controls. To retire a device, disable microphone and HID permissions and remove its registration. Choose whether to remove the pairing in the deletion dialog.
 
 Download diagnostics from the HA integration entry menu. Check each proxy’s version, capabilities, last successful state request duration (ms), BLE connection failures and dropped advertisements, device capabilities, enabled features and recovery status. A user reported substantially smoother playback after switching to Ethernet. If playback stalls, compare the same track with BLE off and automatic scanning enabled. Request duration does not measure audio delay.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0 · 2027-01-01
+
+- **Approved input** now identifies each allowed key or button in `control` alongside `event_type`. Left and right clicks report `btn_left` and `btn_right`. Wheel, axis and optional relative motion events include `value`. Existing exclusions are preserved.
+- **Privacy:** Review approved keys before upgrading. Key codes can reveal passwords and appear in Home Assistant state, restore snapshots, automation traces and connected apps. Disable HID input on sensitive keyboards. Recorder protection for the separate `bluadio_hid_input` event remains in place.
+- For standalone Bluetooth devices, open **Configure → device → Delete device** to optionally remove pairing. The default keeps pairing. Leave the option off if you paired again outside Bluadio. Back up HA before updating. To roll back, reinstall 0.14.0 through HACS. Removed pairings require pairing again.
+
+**승인된 입력**의 `control` 속성에서 허용한 키와 버튼을 구분합니다. 왼쪽 클릭은 `btn_left`, 오른쪽 클릭은 `btn_right`입니다. 휠·축·선택한 상대 이동량은 `value`로 확인합니다. 기존 제외 목록은 유지합니다.
+
+**개인정보 주의** — 업데이트 전에 허용 목록을 확인하세요. 키 코드로 비밀번호를 유추할 수 있으며 HA 상태, 복구 파일, 자동화 추적과 연결된 앱에 남을 수 있습니다. 민감한 키보드에서는 HID 입력을 끄세요. 별도 상세 이벤트의 Recorder 보호는 유지됩니다.
+
+독립 Bluetooth 장치는 **구성 → 장치 선택 → 장치 삭제**에서 페어링 제거를 선택할 수 있습니다. 기본값은 유지입니다. 등록 후 외부에서 다시 페어링했다면 선택하지 마세요. 업데이트 전 HA를 백업하세요. 복구하려면 HACS에서 0.14.0을 다시 설치하세요. 제거한 페어링은 다시 등록해야 합니다.
+
 ## 0.14.0 · 2027-01-01
 
 - New input devices default to automatic reconnection and all standard controls for their device type. Review exclusions before saving, especially for keyboards that may send sensitive keys. Saved approvals are preserved. Pairing checks progress automatically and closing while waiting requests cancellation.

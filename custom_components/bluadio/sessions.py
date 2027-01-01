@@ -126,7 +126,7 @@ class Sessions:
                 self.device_removal_tasks.add(key)
                 self.entry.async_create_background_task(
                     self.hass,
-                    self.process_device_removal(key),
+                    self.process_device_removal(key, notify=True),
                     "Bluadio device removal",
                 )
 
@@ -151,7 +151,8 @@ class Sessions:
         finally:
             self.device_disable_tasks.discard(key)
 
-    async def process_device_removal(self, key):
+    async def process_device_removal(self, key, *, notify=False):
+        operation = self.data.get("device_removals", {}).get(key, {})
         try:
             if await self.device_registrations.process_remove(key):
                 from homeassistant.helpers import device_registry as dr
@@ -178,10 +179,46 @@ class Sessions:
                     and device.config_entries == {self.entry.entry_id}
                 ):
                     devices.async_remove_device(device.id)
+                if notify and operation.get("unpair") is True:
+                    self._notify_unpair(operation.get("unpair_status", "unknown"))
         except BridgeError:
             pass  # Keep the pending record for a later lookup.
         finally:
             self.device_removal_tasks.discard(key)
+
+    def _notify_unpair(self, status):
+        from homeassistant.components import persistent_notification
+
+        ko = self.hass.config.language == "ko"
+        messages = {
+            "succeeded": (
+                "Bluetooth pairing removed.",
+                "Bluetooth 페어링을 제거했습니다.",
+            ),
+            "shared_preserved": (
+                "Pairing kept because it may be shared.",
+                "공유 가능성이 있어 페어링을 유지했습니다.",
+            ),
+            "not_owned": (
+                "Pairing kept because the proxy did not claim ownership.",
+                "프록시가 소유한 페어링이 아니어서 유지했습니다.",
+            ),
+            "failed": (
+                "Pairing removal failed. Check Bluetooth settings on the proxy.",
+                "페어링 제거에 실패했습니다. 프록시 Bluetooth 설정을 확인하세요.",
+            ),
+            "unknown": (
+                "Check pairing in the proxy Bluetooth settings.",
+                "프록시 Bluetooth 설정에서 페어링 여부를 확인하세요.",
+            ),
+        }
+        persistent_notification.async_create(
+            self.hass,
+            messages[status][int(ko)],
+            title="Bluadio · 장치 등록 삭제 완료"
+            if ko
+            else "Bluadio · Device registration deleted",
+        )
 
     def candidates(self, *, candidate_ids=None):
         """Return one entry per device and adapter, taken from the latest scan.

@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import DATA_INSTANCE
 
 from custom_components.bluadio.api import BridgeError
-from custom_components.bluadio.hid import HID_EVENT
+from custom_components.bluadio.hid import HID_CONTROLS, HID_EVENT
 
 from .test_subentries import SID, old, settled  # noqa: F401
 
@@ -148,7 +148,7 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
     await hass.async_block_till_done()
     assert hass.states.get(event_id).attributes["event_type"] == "press"
     assert (
-        "control" not in hass.states.get(event_id).attributes
+        hass.states.get(event_id).attributes["control"] == "key_f1"
         and "value" not in hass.states.get(event_id).attributes
     )
     assert len(details) == 1 and details[0]["control"] == "key_f1"
@@ -160,7 +160,7 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         if item.state.entity_id == event_id
     )
     assert (
-        "control" not in saved.state.attributes
+        saved.state.attributes["control"] == "key_f1"
         and "value" not in saved.state.attributes
     )
     assert saved.extra_data is None
@@ -179,6 +179,83 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         assert await stream.process(payload)
         await hass.async_block_till_done()
         assert len(details) == 2 and details[-1]["value"] == 1
+        assert hass.states.get(event_id).attributes["control"] == "rel_wheel"
+        hass.data[DATA_INSTANCE].exclude_event_types.clear()
+        device["hid"]["subtype"] = "mouse"
+        device["pointer_interval_ms"] = 250
+        controls = [*approved, "btn_left", "btn_right", "rel_motion"]
+        device["input_allowlist"] = controls
+        rt.data["hid_controls"][key] = controls
+        for button in ("btn_left", "btn_right"):
+            for action in ("press", "release"):
+                payload["data"].update(control=button, action=action, value=None)
+                await rt.hid.handle(old.bid, payload)
+                attrs = hass.states.get(event_id).attributes
+                assert attrs["control"] == button and attrs["event_type"] == action
+                assert "value" not in attrs
+        payload["data"].update(
+            control="rel_motion", action="move", value={"dx": 3, "dy": -1}
+        )
+        await rt.hid.handle(old.bid, payload)
+        attrs = hass.states.get(event_id).attributes
+        assert attrs["control"] == "rel_motion" and attrs["value"] == {
+            "dx": 3,
+            "dy": -1,
+        }
+        device["hid"]["subtype"] = "keyboard"
+        payload["data"].update(control="key_f1", action="release", value=None)
+        await rt.hid.handle(old.bid, payload)
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        assert "value" not in hass.states.get(event_id).attributes
+        for code in ("key_f1", "btn_south"):
+            payload["data"].update(control=code, action="press")
+            await rt.hid.handle(old.bid, payload)
+            assert hass.states.get(event_id).attributes["control"] == code
+        payload["data"].update(control="key_f1", action="release")
+        await rt.hid.handle(old.bid, payload)
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        device["input_allowlist"] = []
+        rt.device_changed()
+        assert "control" not in hass.states.get(event_id).attributes
+        device["input_allowlist"] = controls
+        await rt.hid.handle(old.bid, payload)
+        epoch = device["connection_epoch"]
+        device["connection_epoch"] = "new"
+        rt.device_changed()
+        assert "control" not in hass.states.get(event_id).attributes
+        device["connection_epoch"] = epoch
+        await rt.hid.handle(old.bid, payload)
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        rt.data["hid_controls"][key] = ["btn_left"]
+        rt.device_changed()
+        assert "control" not in hass.states.get(event_id).attributes
+        # Exercise every supported code with a single approved input at a time.
+        device["media_input_source"] = "hid"
+        for code in HID_CONTROLS:
+            rt.data["hid_controls"][key] = [code]
+            device["input_allowlist"] = [code]
+            action, value = "press", None
+            if code == "rel_motion":
+                device["hid"]["subtype"] = "mouse"
+                action, value = "move", {"dx": 2, "dy": 1}
+            elif code == "rel_wheel":
+                device["hid"]["subtype"] = "mouse"
+                action, value = "scroll_down", -1
+            elif code.startswith("abs_"):
+                device["hid"]["subtype"] = "gamepad"
+                action, value = "axis", 0.25
+            payload["data"].update(control=code, action=action, value=value)
+            await rt.hid.handle(old.bid, payload)
+            attrs = hass.states.get(event_id).attributes
+            assert attrs["control"] == code and attrs["event_type"] == action
+            assert attrs.get("value") == value
+        device["media_input_source"] = "avrcp"
+        device["hid"]["subtype"] = "keyboard"
+        device["input_allowlist"] = controls
+        rt.data["hid_controls"][key] = controls
+        payload["data"]["value"] = None
+        await hass.async_block_till_done()
+        assert len(details) == 2
     finally:
         if original_recorder is None:
             hass.data.pop(DATA_INSTANCE, None)

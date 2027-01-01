@@ -223,13 +223,13 @@ async def async_remove_config_entry_device(hass, entry, device):
     return False
 
 
-async def remove_device_registration(rt, key):
+async def remove_device_registration(rt, key, *, unpair=False):
     """Keep HA's device until deletion is confirmed, including after a timeout."""
     if key in rt.device_removal_tasks:
         raise BridgeError.translated("device_remove_flow")
     rt.device_removal_tasks.add(key)
     try:
-        await rt.device_registrations.queue_remove(key)
+        operation = await rt.device_registrations.queue_remove(key, unpair=unpair)
         await rt.process_device_removal(key)
     except BridgeError:
         raise BridgeError.translated("device_remove_flow") from None
@@ -237,6 +237,7 @@ async def remove_device_registration(rt, key):
         rt.device_removal_tasks.discard(key)
     if key in rt.data.get("bluetooth_devices", {}):
         raise BridgeError.translated("device_remove_flow")
+    return operation.get("unpair_status")
 
 
 async def setup_assist_platform(hass, entry):

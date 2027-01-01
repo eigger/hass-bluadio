@@ -165,7 +165,8 @@ async def test_finish_checks_identity_and_persists_before_forgetting(contract):
 
 
 @pytest.mark.asyncio
-async def test_offline_removal_waits_and_uncertain_request_is_not_repeated():
+@pytest.mark.parametrize("unpair", [True, False])
+async def test_offline_removal_waits_and_uncertain_request_is_not_repeated(unpair):
     from unittest.mock import AsyncMock
 
     from custom_components.bluadio.api import BridgeError
@@ -188,7 +189,9 @@ async def test_offline_removal_waits_and_uncertain_request_is_not_repeated():
         device_changed=Mock(),
     )
     manager = DeviceRegistrations(sessions)
-    await manager.queue_remove("proxy/did")
+    operation = await manager.queue_remove("proxy/did", unpair=unpair)
+    with pytest.raises(BridgeError):
+        await manager.queue_remove("proxy/did", unpair=not unpair)
     assert not await manager.process_remove("proxy/did")
     client.request.assert_not_awaited()
     bridge.last_update_success = True
@@ -197,11 +200,16 @@ async def test_offline_removal_waits_and_uncertain_request_is_not_repeated():
     assert not await manager.process_remove("proxy/did")
     client.request.assert_awaited_once()
     assert sessions.data["bluetooth_devices"]["proxy/did"] == record
-    client.lookup.return_value = {"kind": "device_delete", "status": "succeeded"}
+    client.lookup.return_value = {
+        "kind": "device_delete",
+        "status": "succeeded",
+        "unpair_status": "failed",
+    }
     assert await manager.process_remove("proxy/did")
     assert not sessions.data["bluetooth_devices"]
     assert not sessions.data["device_removals"]
-    assert client.request.await_args.kwargs["params"]["unpair"] == "false"
+    assert client.request.await_args.kwargs["params"]["unpair"] == str(unpair).lower()
+    assert operation.get("unpair_status") == ("failed" if unpair else None)
 
 
 @pytest.mark.asyncio

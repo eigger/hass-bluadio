@@ -122,7 +122,7 @@ class MediaButtons(EventEntity):
 
 
 class HidEvents(EventEntity):
-    """Live, approved actions; input details are never recorded or restored."""
+    """Expose only controls approved both locally and on the current connection."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "hid_events"
@@ -134,6 +134,8 @@ class HidEvents(EventEntity):
         self.key = key
         self._attr_unique_id = key + "-hid"
         self._attr_event_types = list(HID_ACTIONS)
+        self._details = {}
+        self._detail_epoch = None
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
     @property
@@ -167,13 +169,45 @@ class HidEvents(EventEntity):
 
     @property
     def extra_restore_state_data(self):
-        # EventEntity otherwise persists the last input's control and value.
+        # Do not restore event details. HA can still snapshot the current state.
         return None
 
     async def async_get_last_event_data(self):
         return None
 
+    def _visible_epoch(self, control):
+        data = self.sessions.data
+        record = data.get("bluetooth_devices", {}).get(self.key, {})
+        stream = self.sessions.device_streams.get(record.get("bridge_id"))
+        device = stream.devices.get(record.get("device_id")) if stream else None
+        if (
+            not isinstance(device, dict)
+            or control not in data.get("hid_controls", {}).get(self.key, [])
+            or not isinstance(device.get("input_allowlist"), list)
+            or control not in device["input_allowlist"]
+        ):
+            return None
+        return device.get("connection_epoch")
+
+    @property
+    def extra_state_attributes(self):
+        return self._details
+
+    def _refresh(self):
+        if self._details and (
+            not self.available
+            or self._detail_epoch != self._visible_epoch(self._details["control"])
+        ):
+            self._details = {}
+        self.async_write_ha_state()
+
     def emit(self, action, control, value):
+        self._details = {}
+        self._detail_epoch = self._visible_epoch(control)
+        if self._detail_epoch:
+            self._details = {"control": control}
+            if value is not None:
+                self._details["value"] = value
         self._trigger_event(action)
         self.async_write_ha_state()
         if detail_events_allowed(self.hass):
@@ -189,10 +223,10 @@ class HidEvents(EventEntity):
 
     async def async_added_to_hass(self):
         self.sessions.hid.listeners[self.key] = self.emit
-        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.sessions.device_callbacks.append(self._refresh)
         self.async_on_remove(self._remove_listener)
 
     def _remove_listener(self):
         if self.sessions.hid.listeners.get(self.key) == self.emit:
             self.sessions.hid.listeners.pop(self.key, None)
-        self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        self.sessions.device_callbacks.remove(self._refresh)
