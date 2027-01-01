@@ -349,8 +349,8 @@
         },
         "assist_settings": {
           "title": "Configure Assist",
-          "description": "Choose a pipeline and a separate output pinned to one proxy for {device}. Speech may be sent to the selected pipeline's providers. A push-to-talk key must already be approved for HID and must not be assigned to a learned gesture.",
-          "data": {"output": "Pinned response output", "pipeline": "Assist pipeline", "ptt": "Push-to-talk control"}
+          "description": "Choose a pipeline and a response output pinned to one proxy for {device}. For the same headset, stop playback and explicitly allow profile switching. Speech may be sent to the pipeline provider. A push-to-talk key must already be approved for HID and must not be assigned to a learned gesture.",
+          "data": {"output": "Pinned response output", "pipeline": "Assist pipeline", "ptt": "Push-to-talk control", "same_headset": "Allow headset profile switching (stop playback first)"}
         },
         "button_cleanup": {
           "title": "Finish removing a learned button",
@@ -580,6 +580,8 @@
       "hid_input": {
         "name": "Allow HID input"
       },
+      "physical_volume_verified": {"name": "I verified physical volume for this device"},
+      "physical_volume_sync": {"name": "Sync physical volume"},
       "microphone": {
         "name": "Allow microphone capture"
       }
@@ -589,6 +591,7 @@
       "check_update": {
         "name": "Check for updates"
       },
+      "bluetooth_device_restore_output": {"name": "Restore original output"},
       "bluetooth_device_connect": {
         "name": "Connect"
       },

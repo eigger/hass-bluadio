@@ -49,7 +49,7 @@ class FakeHidBackend:
 )
 @pytest.mark.parametrize("hid_transport", ["classic", "ble"])
 async def test_service_hid_approval_and_media_dedup(
-    tmp_path, socket_enabled, hid_transport
+    tmp_path, socket_enabled, hid_transport, mock_service_boot_id
 ):
     root = Path(os.environ["BLUADIO_TEST_SERVICE"])
     spec = importlib.util.spec_from_file_location(

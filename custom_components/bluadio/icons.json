@@ -34,6 +34,7 @@
     },
     "button": {
       "assist_start": {"default": "mdi:microphone-message"},
+      "bluetooth_device_restore_output": {"default": "mdi:backup-restore"},
       "check_update": {
         "default": "mdi:update"
       },
@@ -115,6 +116,8 @@
       "hid_input": {
         "default": "mdi:keyboard"
       },
+      "physical_volume_verified": {"default": "mdi:check-decagram"},
+      "physical_volume_sync": {"default": "mdi:volume-high"},
       "microphone": {
         "default": "mdi:microphone-settings"
       }

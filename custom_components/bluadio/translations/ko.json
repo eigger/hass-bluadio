@@ -349,8 +349,8 @@
         },
         "assist_settings": {
           "title": "Assist 설정",
-          "description": "{device}에 사용할 파이프라인과 하나의 프록시에 고정된 별도 출력을 선택하세요. 음성은 선택한 파이프라인 공급자에게 전송될 수 있습니다. 누르는 동안 말하기 키는 미리 HID 승인을 받아야 하며 학습 동작에 배정되지 않아야 합니다.",
-          "data": {"output": "고정된 응답 출력", "pipeline": "Assist 파이프라인", "ptt": "누르는 동안 말하기 입력"}
+          "description": "{device}에 사용할 파이프라인과 하나의 프록시에 고정된 응답 출력을 선택하세요. 동일한 헤드셋을 쓰려면 먼저 재생을 중지하고 프로필 전환을 명시적으로 허용하세요. 음성은 파이프라인 공급자에게 전송될 수 있습니다. 누르는 동안 말하기 키는 미리 HID 승인을 받아야 하며 학습 동작에 배정되지 않아야 합니다.",
+          "data": {"output": "고정된 응답 출력", "pipeline": "Assist 파이프라인", "ptt": "누르는 동안 말하기 입력", "same_headset": "헤드셋 프로필 전환 허용 (먼저 재생 중지)"}
         },
         "button_cleanup": {
           "title": "학습한 버튼 삭제 마무리",
@@ -580,6 +580,8 @@
       "hid_input": {
         "name": "HID 입력 허용"
       },
+      "physical_volume_verified": {"name": "이 장치의 물리 음량을 직접 확인했습니다"},
+      "physical_volume_sync": {"name": "물리 음량 동기화"},
       "microphone": {
         "name": "마이크 수음 허용"
       }
@@ -589,6 +591,7 @@
       "check_update": {
         "name": "업데이트 확인"
       },
+      "bluetooth_device_restore_output": {"name": "원래 출력 복구"},
       "bluetooth_device_connect": {
         "name": "연결"
       },

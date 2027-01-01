@@ -557,7 +557,7 @@ class DeviceRegistrations:
         """Submit one explicitly requested connect/disconnect operation."""
         from uuid import uuid4
 
-        if action not in ("connect", "disconnect"):
+        if action not in ("connect", "disconnect", "restore-output"):
             raise ValueError("Unsupported action")
         async with self.lock:
             if getattr(self.sessions, "closed", False):
@@ -577,19 +577,61 @@ class DeviceRegistrations:
                 prior = pending[key]
                 result = await bridge.client.lookup(prior["request_id"])
                 if (
-                    result.get("kind") != "device_" + prior["action"]
+                    result.get("kind")
+                    != (
+                        "restore_output"
+                        if prior["action"] == "restore-output"
+                        else "device_" + prior["action"]
+                    )
                     or result.get("status") not in ("succeeded", "failed", "cancelled")
                     or result.get("error_code") == "outcome_unknown"
                 ):
                     raise BridgeError(
                         "Previous device action is unconfirmed. Check proxy state."
                     )
+                if prior["action"] == "restore-output":
+                    state = await bridge.client.request(
+                        "GET", "devices/" + quote(record["device_id"], safe="")
+                    )
+                    if (
+                        state.get("device_id") != record["device_id"]
+                        or state.get("device_key") != record.get("device_key")
+                        or state.get("adapter_id") != record.get("adapter_id")
+                    ):
+                        raise BridgeError(
+                            "Output recovery state unconfirmed. Check the original headset."
+                        )
                 del pending[key]
                 try:
                     await self.sessions.save()
                 except BaseException:
                     pending[key] = prior
                     raise
+                if prior["action"] == "restore-output":
+                    return
+            if action == "restore-output":
+                stream = self.sessions.device_streams.get(record["bridge_id"])
+                device = stream.devices.get(record["device_id"]) if stream else None
+                if not (
+                    stream
+                    and stream.available
+                    and stream.supported()
+                    and "output_recovery" in bridge.data.get("capabilities", [])
+                    and isinstance(device, dict)
+                    and device.get("device_key") == record.get("device_key")
+                    and device.get("adapter_id") == record.get("adapter_id")
+                    and device.get("connected") is True
+                    and device.get("profile_transition") == "restore_failed"
+                    and isinstance(device.get("connection_epoch"), str)
+                    and bool(device["connection_epoch"])
+                    and stream.capture_states.get(record["device_id"], (None,))[0]
+                    is False
+                    and self.sessions.audio_input.tasks.get(key) is None
+                    and key not in self.sessions.data.get("audio_input_pending", {})
+                ):
+                    raise BridgeError(
+                        "Output recovery unavailable. Check the original headset and microphone."
+                    )
             request_id = str(uuid4())
             operation = {"request_id": request_id, "action": action}
             pending[key] = operation
@@ -615,6 +657,9 @@ class DeviceRegistrations:
                         "invalid_argument",
                         "use_speaker_lease",
                         "not_found",
+                        "invalid_state",
+                        "unsupported_feature",
+                        "disconnected",
                     )
                     and await self._not_recorded(bridge, request_id)
                 ):
@@ -625,7 +670,15 @@ class DeviceRegistrations:
                         pending[key] = operation
                         raise
                 raise
-            if result.get("device_id") != record["device_id"]:
+            if result.get("device_id") != record["device_id"] or (
+                action == "restore-output"
+                and (
+                    result.get("device_key") != record.get("device_key")
+                    or result.get("adapter_id") != record.get("adapter_id")
+                    or result.get("profile_transition") != "idle"
+                    or result.get("output_ready") is not True
+                )
+            ):
                 raise BridgeError("Device action outcome unknown. Check proxy state.")
             del pending[key]
             try:
@@ -705,6 +758,7 @@ class DeviceRegistrations:
         *,
         hid_enabled=None,
         audio_input_enabled=None,
+        same_headset_switching=None,
         hid_controls=None,
         hid_gesture_controls=None,
         learned_button=None,
@@ -825,6 +879,11 @@ class DeviceRegistrations:
                 and type(audio_input_enabled) is not bool
             ):
                 raise BridgeError("Choose whether to allow microphone capture.")
+            if (
+                same_headset_switching is not None
+                and type(same_headset_switching) is not bool
+            ):
+                raise BridgeError("Choose whether to allow headset profile switching.")
             if hid_controls is not None and (
                 not isinstance(hid_controls, list)
                 or len(hid_controls) > 64
@@ -972,6 +1031,8 @@ class DeviceRegistrations:
                 "enabled_features": features,
                 "reconnect_policy": "auto" if reconnect else "off",
             }
+            if same_headset_switching is not None:
+                body["same_headset_switching"] = same_headset_switching
             if hid_controls is not None or hid_enabled is True:
                 body["input_allowlist"] = list(approved_controls)
             if hid_gesture_controls is not None:
@@ -1032,6 +1093,11 @@ class DeviceRegistrations:
                         or ("audio_input" in result["enabled_features"])
                         != audio_input_enabled
                     )
+                )
+                or (
+                    same_headset_switching is not None
+                    and result.get("same_headset_switching")
+                    is not same_headset_switching
                 )
                 or (
                     learned_button is not None

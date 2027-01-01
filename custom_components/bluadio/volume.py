@@ -51,3 +51,33 @@ def physical_volume_state(sessions, key):
     ):
         return None
     return report
+
+
+def sync_target(sessions, key):
+    """Resolve an approved physical output and its current lease."""
+    record = sessions.data.get("bluetooth_devices", {}).get(key)
+    if sessions.data.get("volume_verified", {}).get(key) is not True:
+        return None
+    report = physical_volume_state(sessions, key)
+    if not record or not report or report.get("write_enabled") is not True:
+        return None
+    player = sessions.players.get(record.get("speaker_id"))
+    if not player or player.key != record.get("device_key"):
+        return None
+    owner = sessions.owners.get(player.key)
+    if (
+        not owner
+        or owner.get("bridge_id") != record["bridge_id"]
+        or owner.get("speaker_id") != record["speaker_id"]
+        or owner.get("purpose") != "playback"
+        or player.key in sessions.uncertain
+        or "device_volume"
+        not in sessions.bridges[record["bridge_id"]].data.get("capabilities", [])
+        or not valid_volume(report.get("volume"))
+        or not isinstance(report.get("connection_epoch"), str)
+    ):
+        return None
+    state = player._reported()
+    if not state or state.get("playback") not in ("playing", "paused"):
+        return None
+    return record, player, owner, report

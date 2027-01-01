@@ -31,6 +31,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         add(sid)
     added_hid = set()
     added_audio = set()
+    added_volume = set()
 
     def discover_hid():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
@@ -50,6 +51,21 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 added_hid.add(key)
                 async_add_entities(
                     [HidEnabled(sessions, key)],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
+            if (
+                key not in added_volume
+                and isinstance(device, dict)
+                and "device_volume" in stream.bridge.data.get("capabilities", [])
+                and isinstance(device.get("avrcp_volume"), dict)
+                and device["avrcp_volume"].get("write_enabled") is True
+            ):
+                added_volume.add(key)
+                async_add_entities(
+                    [
+                        PhysicalVolumeVerified(sessions, key),
+                        PhysicalVolumeSync(sessions, key),
+                    ],
                     config_subentry_id=device_subentry(sessions, record),
                 )
             if (
@@ -73,6 +89,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added_hid
             if registry.async_get_entity_id("switch", DOMAIN, key + "-hid")
+        )
+        added_volume.intersection_update(
+            key
+            for key in added_volume
+            if registry.async_get_entity_id(
+                "switch", DOMAIN, key + "-physical-volume-sync"
+            )
         )
         added_audio.intersection_update(
             key
@@ -300,3 +323,203 @@ class KeepConnected(SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await self._set(False)
+
+
+class PhysicalVolumeVerified(SwitchEntity):
+    """Record the user's device-specific verification, without writing volume."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "physical_volume_verified"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-physical-volume-verified"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def is_on(self):
+        return self.sessions.data.get("volume_verified", {}).get(self.key) is True
+
+    @property
+    def available(self):
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
+        return bool(
+            record and self.key not in self.sessions.data.get("device_removals", {})
+        )
+
+    async def _set(self, enabled):
+        flags = self.sessions.data.setdefault("volume_verified", {})
+        old = flags.get(self.key)
+        flags[self.key] = enabled
+        try:
+            await self.sessions.save()
+        except BaseException:
+            if not enabled:
+                flags[self.key] = False
+            elif old is None:
+                flags.pop(self.key, None)
+            else:
+                flags[self.key] = old
+            raise
+        self.sessions.device_changed()
+
+    async def async_turn_on(self, **kwargs):
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._set(False)
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
+
+
+class PhysicalVolumeSync(SwitchEntity):
+    """Select the physical axis only for the confirmed active lease."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "physical_volume_sync"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-physical-volume-sync"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def is_on(self):
+        from .volume import sync_target
+
+        saved = self.sessions.data.get("volume_sync", {}).get(self.key)
+        target = sync_target(self.sessions, self.key)
+        return bool(
+            saved
+            and target
+            and saved.get("lease_id") == target[2]["lease_id"]
+            and saved.get("status") == "active"
+            and target[3].get("volume_axis") == "device"
+            and saved.get("epoch") == target[3].get("connection_epoch")
+        )
+
+    @property
+    def available(self):
+        from .volume import sync_target
+
+        return bool(sync_target(self.sessions, self.key))
+
+    async def _change(self, enable):
+        from urllib.parse import quote
+
+        from .volume import sync_target
+
+        target = sync_target(self.sessions, self.key)
+        if not target:
+            raise BridgeError(
+                "Physical volume unavailable. Check the active output and connection."
+            )
+        record, player, owner, report = target
+        async with self.sessions.locks[player.key]:
+            target = sync_target(self.sessions, self.key)
+            if not target or target[2] is not owner:
+                raise BridgeError(
+                    "Output changed. Check the active speaker and try again."
+                )
+            report = target[3]
+            saved = self.sessions.data.setdefault("volume_sync", {})
+            previous = saved.get(self.key)
+            if previous and previous.get("lease_id") == owner["lease_id"]:
+                if (
+                    previous.get("status") != "active"
+                    or previous.get("epoch") != report.get("connection_epoch")
+                    or report.get("volume_axis") != "device"
+                ):
+                    raise BridgeError(
+                        "Volume change is unconfirmed. Stop playback before trying again."
+                    )
+                if enable:
+                    return
+            elif not enable:
+                return
+            epoch = report["connection_epoch"]
+            operation = {
+                "lease_id": owner["lease_id"],
+                "epoch": epoch,
+                "status": "pending",
+            }
+            saved[self.key] = operation
+            await self.sessions.save()
+
+            def valid():
+                current = sync_target(self.sessions, self.key)
+                return bool(
+                    current
+                    and current[2] is owner
+                    and current[3].get("connection_epoch") == epoch
+                )
+
+            state = player._reported()
+            args = (
+                {
+                    "volume": report["volume"],
+                    "volume_axis": "device",
+                    "connection_epoch": epoch,
+                }
+                if enable
+                else {"volume": state["volume"]}
+            )
+            sent = await self.sessions.command(
+                player.key, "volume_set", args, guard=valid
+            )
+            if not sent:
+                raise BridgeError("Output changed. Stop playback before trying again.")
+            await self.sessions.seek_result(
+                self.sessions.client(owner), owner["lease_id"], owner["command_id"]
+            )
+            device = await self.sessions.client(owner).request(
+                "GET", "devices/" + quote(record["device_id"], safe="")
+            )
+            observed = device.get("avrcp_volume", {})
+            if (
+                not valid()
+                or device.get("device_key") != record["device_key"]
+                or device.get("connection_epoch") != epoch
+                or observed.get("connection_epoch") != epoch
+                or observed.get("volume_axis") != ("device" if enable else "mpv")
+            ):
+                raise BridgeError(
+                    "Volume change is unconfirmed. Stop playback before trying again."
+                )
+            stream = self.sessions.device_streams[record["bridge_id"]]
+            current = stream.devices[record["device_id"]]
+            stream.devices[record["device_id"]] = {**current, "avrcp_volume": observed}
+            if enable:
+                operation["status"] = "active"
+            else:
+                del saved[self.key]
+            try:
+                await self.sessions.save()
+            except BaseException:
+                operation["status"] = "pending"
+                saved[self.key] = operation
+                raise
+            self.sessions.device_changed()
+            player.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs):
+        await self._change(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._change(False)
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )

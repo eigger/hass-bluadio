@@ -34,10 +34,35 @@ class Capture:
         self.closed = True
 
 
+class Profile:
+    def __init__(self):
+        self.profile = "a2dp-sink"
+        self.calls = []
+
+    async def current_profile(self, adapter_id, address):
+        return {
+            "profile": self.profile,
+            "output_ready": self.profile == "a2dp-sink",
+            "input_ready": self.profile != "a2dp-sink",
+        }
+
+    async def switch_profile(self, adapter_id, address, target, *, valid):
+        assert valid()
+        self.profile = target
+        self.calls.append(target)
+        return {
+            "profile": target,
+            "output_ready": target == "a2dp-sink",
+            "input_ready": target != "a2dp-sink",
+        }
+
+
 @pytest.mark.skipif(
     not os.environ.get("BLUADIO_TEST_SERVICE"), reason="Service checkout not supplied"
 )
-async def test_microphone_with_service_and_fake_source(tmp_path, socket_enabled):
+async def test_microphone_with_service_and_fake_source(
+    tmp_path, socket_enabled, mock_service_boot_id
+):
     root = Path(os.environ["BLUADIO_TEST_SERVICE"])
     spec = importlib.util.spec_from_file_location(
         "bluadio_audio_devices", root / "tests/test_devices.py"
@@ -62,8 +87,17 @@ async def test_microphone_with_service_and_fake_source(tmp_path, socket_enabled)
         "battery_available": False,
         "signal_seq": 1,
     }
+    profile = Profile()
     service = Control(
-        Runtime(db, lambda: 100.0, radio, None, devices=radio, audio_input=source)
+        Runtime(
+            db,
+            lambda: 100.0,
+            radio,
+            None,
+            devices=radio,
+            audio_input=source,
+            profile_switch=profile,
+        )
     )
     await service.proxy.refresh()
     server = TestServer(service.app())
@@ -175,6 +209,61 @@ async def test_microphone_with_service_and_fake_source(tmp_path, socket_enabled)
             assert rejected.value.status == 401
             await client.request(
                 "DELETE", "audio-input/sessions/" + unclaimed["session_id"]
+            )
+            current = await client.request("GET", "devices/" + record["device_id"])
+            await registrations.configure(
+                key,
+                current["config_revision"],
+                "battery" in current["enabled_features"],
+                False,
+                same_headset_switching=True,
+            )
+            service.devices.profiles.mark_restored(
+                record["device_id"], output_ready=True
+            )
+            current = await client.request("GET", "devices/" + record["device_id"])
+            stream.snapshot({"devices": [current]})
+            record["speaker_id"] = "out"
+            sessions.entry.data["speakers"]["out"] = {
+                "device_key": record["device_key"],
+                "fixed": bridge.bridge_id,
+            }
+            sessions.data["audio_assist"] = {
+                key: {"output_id": "out", "same_headset": True}
+            }
+            sessions.owners = {}
+            source.closed = False
+            seen.clear()
+            task = asyncio.create_task(manager.capture(key, "out", frame))
+            for _ in range(100):
+                if (
+                    service.devices.audio_input.device_status(record["device_id"])[
+                        "state"
+                    ]
+                    == "capturing"
+                ):
+                    break
+                await asyncio.sleep(0.01)
+            await source.frames.put(bytes(640))
+            for _ in range(100):
+                if seen:
+                    break
+                await asyncio.sleep(0.01)
+            await source.frames.put(None)
+            await asyncio.wait_for(task, 3)
+            for _ in range(100):
+                current = await client.request("GET", "devices/" + record["device_id"])
+                if (
+                    current["profile_transition"] == "idle"
+                    and current["output_ready"] is True
+                ):
+                    break
+                await asyncio.sleep(0.01)
+            assert seen == [640]
+            assert len(profile.calls) == 2
+            assert (
+                current["profile_transition"] == "idle"
+                and current["output_ready"] is True
             )
             await events.aclose()
     finally:

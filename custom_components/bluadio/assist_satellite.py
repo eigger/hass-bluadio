@@ -15,6 +15,7 @@ from homeassistant.components.assist_satellite import (
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .api import BridgeError
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
 from .hid import MEDIA_CONTROLS
@@ -134,6 +135,215 @@ class BluadioSatellite(AssistSatelliteEntity):
         self.run_task.add_done_callback(lambda _: self.sessions.device_changed())
         self.sessions.device_changed()
 
+    def _transition_valid(self, transition, *, sequence=None):
+        player, owner = transition["player"], transition["owner"]
+        return bool(
+            self.valid(transition["config"])
+            and self.sessions.audio_input.valid(
+                self.key, transition["config"]["output_id"], transition["epoch"]
+            )
+            and self.sessions.players.get(transition["config"]["output_id"]) is player
+            and self.sessions.owners.get(player.key) is owner
+            and player.key not in self.sessions.uncertain
+            and owner.get("bridge_id") == transition["config"]["bridge_id"]
+            and owner.get("route_id") == transition["config"]["route_id"]
+            and owner.get("lease_id") == transition["lease_id"]
+            and owner.get("generation") == transition["generation"]
+            and owner.get("command_seq")
+            == (transition["seq"] if sequence is None else sequence)
+            and player.playlist.play == transition["track"]
+            and player.playlist.receipt == transition["track_id"]
+            and player.playlist.intent == transition["intent"]
+            and not self.failed
+            and (not self.ptt_run or self.ptt_valid(transition["config"]))
+        )
+
+    async def _prepare_active(self, config, epoch):
+        player = self.sessions.players.get(config["output_id"])
+        if not player:
+            return None
+        owner = self.sessions.owners.get(player.key)
+        if not owner:
+            return None
+        bridge = self.sessions.bridges.get(config["bridge_id"])
+        if not bridge or "finite_headset_resume" not in bridge.data.get(
+            "capabilities", []
+        ):
+            raise HomeAssistantError(
+                "Stop playback before using this headset for Assist."
+            )
+        intent = player.playlist.intent
+        async with self.sessions.locks[player.key]:
+            await bridge.async_refresh()
+            report = player._reported()
+            track, track_id = player.playlist.play, player.playlist.receipt
+            if (
+                self.sessions.owners.get(player.key) is not owner
+                or not bridge.last_update_success
+                or player.playlist.intent != intent
+                or owner.get("purpose") != "playback"
+                or owner.get("bridge_id") != config["bridge_id"]
+                or owner.get("route_id") != config["route_id"]
+                or player.key in self.sessions.uncertain
+                or not isinstance(track, tuple)
+                or len(track) < 2
+                or track[0] != owner.get("lease_id")
+                or not isinstance(track_id, str)
+                or type(owner.get("command_seq")) is not int
+                or not isinstance(epoch, str)
+                or not epoch
+                or not isinstance(report, dict)
+                or report.get("command_seq") != owner.get("command_seq")
+                or report.get("playback") not in ("playing", "paused")
+                or report.get("finite_headset_ready") is not True
+                or not self.valid(config)
+            ):
+                raise HomeAssistantError(
+                    "Playback changed. Stop playback and try Assist again."
+                )
+            transition = {
+                "player": player,
+                "owner": owner,
+                "config": config,
+                "epoch": epoch,
+                "lease_id": owner["lease_id"],
+                "generation": owner["generation"],
+                "seq": owner["command_seq"],
+                "track": track,
+                "track_id": track_id,
+                "intent": player.playlist.intent,
+                "resume": report["playback"] == "playing",
+            }
+            if transition["resume"]:
+                seq = transition["seq"] + 1
+                sent = await self.sessions.command(
+                    player.key,
+                    "pause",
+                    {},
+                    guard=lambda: self._transition_valid(transition, sequence=seq),
+                )
+                if not sent:
+                    raise HomeAssistantError("Playback changed. Try Assist again.")
+                transition["seq"] = seq
+                await self.sessions.seek_result(
+                    self.sessions.client(owner), owner["lease_id"], owner["command_id"]
+                )
+                if not self._transition_valid(transition):
+                    raise HomeAssistantError("Playback changed. Try Assist again.")
+            old_seq = transition["seq"]
+            seq = old_seq + 1
+            record = self.sessions.data["bluetooth_devices"][self.key]
+            try:
+                sent = await self.sessions.command(
+                    player.key,
+                    "finite_suspend",
+                    {
+                        "device_id": record["device_id"],
+                        "connection_epoch": epoch,
+                        "expected_command_seq": old_seq,
+                        "play_request_id": track_id,
+                        "resume_after": transition["resume"],
+                    },
+                    guard=lambda: self._transition_valid(transition, sequence=seq),
+                )
+                if not sent:
+                    raise HomeAssistantError("Playback changed. Try Assist again.")
+                transition["seq"] = seq
+                request_id = owner["command_id"]
+                await self.sessions.seek_result(
+                    self.sessions.client(owner), owner["lease_id"], request_id
+                )
+            except BaseException:
+                # If a suspension may have succeeded, release rather than replay it.
+                if (
+                    self.sessions.owners.get(player.key) is owner
+                    and owner.get("command_seq") == seq
+                    and player.playlist.intent == transition["intent"]
+                ):
+                    try:
+                        result = await self.sessions.client(owner).lookup(
+                            owner["command_id"]
+                        )
+                    except BridgeError:
+                        result = None
+                    if not result or result.get("status") not in (
+                        "failed",
+                        "cancelled",
+                    ):
+                        with suppress(Exception):
+                            await self.sessions.release(player.key)
+                raise
+            if not self._transition_valid(transition):
+                if (
+                    self.sessions.owners.get(player.key) is owner
+                    and owner.get("command_seq") == seq
+                ):
+                    with suppress(Exception):
+                        await self.sessions.release(player.key)
+                raise HomeAssistantError("Playback changed. Try Assist again.")
+            transition["proof"] = {
+                field: owner[field]
+                for field in ("lease_id", "generation", "command_seq")
+            }
+            return transition
+
+    async def _finish_active(self, transition, media_id):
+        player, owner = transition["player"], transition["owner"]
+        async with self.sessions.locks[player.key]:
+            if not self._transition_valid(transition):
+                return False
+            url = await player._resolve(media_id)
+            if not self._transition_valid(transition):
+                return False
+            seq = transition["seq"] + 1
+            sent = await self.sessions.command(
+                player.key,
+                "finite_finish",
+                {
+                    "suspend_seq": transition["seq"],
+                    "url": url,
+                    "resume": transition["resume"],
+                },
+                guard=lambda: self._transition_valid(transition, sequence=seq),
+            )
+            if not sent:
+                return False
+            transition["seq"] = seq
+            request_id = owner["command_id"]
+        client = self.sessions.client(owner)
+        async with asyncio.timeout(130):
+            while self._transition_valid(transition):
+                result = await client.lookup(request_id)
+                if not self._transition_valid(transition):
+                    return False
+                if (
+                    result.get("kind") != "command"
+                    or result.get("lease_id") != owner["lease_id"]
+                ):
+                    return False
+                if result.get("status") == "succeeded":
+                    return True
+                if result.get("status") in ("failed", "cancelled"):
+                    return False
+                if result.get("status") != "pending":
+                    return False
+                await asyncio.sleep(0.5)
+        return False
+
+    async def _cleanup_transition(self, transition):
+        if not transition:
+            return
+        player, owner = transition["player"], transition["owner"]
+        async with self.sessions.locks[player.key]:
+            if (
+                self.sessions.owners.get(player.key) is owner
+                and owner.get("lease_id") == transition["lease_id"]
+                and owner.get("generation") == transition["generation"]
+                and owner.get("command_seq") == transition["seq"]
+            ):
+                with suppress(Exception):
+                    await self.sessions.release(player.key)
+
     async def _run(self):
         if self.ptt_run and not self.ptt_held:
             self.run_config = None
@@ -145,6 +355,39 @@ class BluadioSatellite(AssistSatelliteEntity):
         self.response_media = None
         self.failed = False
         config = self.run_config
+        record = self.sessions.data.get("bluetooth_devices", {}).get(self.key, {})
+        stream = getattr(self.sessions, "device_streams", {}).get(
+            record.get("bridge_id")
+        )
+        initial = stream.devices.get(record.get("device_id"), {}) if stream else {}
+        capture_epoch = initial.get("connection_epoch")
+        original_player = self.sessions.players.get(config["output_id"])
+        original_intent = (
+            original_player.playlist.intent
+            if config.get("same_headset") and original_player
+            else None
+        )
+        transition = None
+        if config.get("same_headset"):
+            try:
+                transition = await self._prepare_active(config, capture_epoch)
+            except asyncio.CancelledError:
+                self.queue = None
+                self.run_config = None
+                self.ptt_held = False
+                self.ptt_run = False
+                self.tts_response_finished()
+                raise
+            except Exception:  # noqa: BLE001 - do not log playback URLs
+                _LOGGER.warning(
+                    "Assist could not safely suspend playback. Check the headset and try again."
+                )
+                self.queue = None
+                self.run_config = None
+                self.ptt_held = False
+                self.ptt_run = False
+                self.tts_response_finished()
+                return
 
         async def on_frame(frame):
             if not self.valid(config) or (self.ptt_run and not self.ptt_valid(config)):
@@ -156,9 +399,17 @@ class BluadioSatellite(AssistSatelliteEntity):
 
         async def produce():
             try:
-                await self.sessions.audio_input.capture(
-                    self.key, config["output_id"], on_frame
-                )
+                if transition:
+                    await self.sessions.audio_input.capture(
+                        self.key,
+                        config["output_id"],
+                        on_frame,
+                        proof=transition["proof"],
+                    )
+                else:
+                    await self.sessions.audio_input.capture(
+                        self.key, config["output_id"], on_frame
+                    )
             except asyncio.CancelledError:
                 if not self.capture_stopping:
                     self.failed = True
@@ -210,17 +461,79 @@ class BluadioSatellite(AssistSatelliteEntity):
                 and (not self.ptt_run or self.ptt_valid(config))
                 and self.key not in self.sessions.data.get("audio_input_pending", {})
             ):
+                if config.get("same_headset"):
+                    record = self.sessions.data["bluetooth_devices"][self.key]
+                    stream = self.sessions.device_streams[record["bridge_id"]]
+                    from urllib.parse import quote
+
+                    async with asyncio.timeout(15):
+                        while True:
+                            device = await stream.bridge.client.request(
+                                "GET", "devices/" + quote(record["device_id"], safe="")
+                            )
+                            if (
+                                device.get("device_id") != record["device_id"]
+                                or device.get("device_key") != record["device_key"]
+                                or device.get("adapter_id") != record["adapter_id"]
+                                or not capture_epoch
+                                or device.get("connection_epoch") != capture_epoch
+                                or device.get("profile_transition") == "restore_failed"
+                                or not self.valid(config)
+                                or (
+                                    transition is None
+                                    and record["device_key"] in self.sessions.owners
+                                )
+                                or (
+                                    transition is not None
+                                    and not self._transition_valid(transition)
+                                )
+                                or not original_player
+                                or self.sessions.players.get(config["output_id"])
+                                is not original_player
+                                or original_player.playlist.intent != original_intent
+                            ):
+                                raise HomeAssistantError(
+                                    "Restore the original headset output and try again."
+                                )
+                            if (
+                                device.get("profile_transition") == "idle"
+                                and device.get("output_ready") is True
+                            ):
+                                break
+                            if device.get("profile_transition") != "restoring":
+                                raise HomeAssistantError(
+                                    "Headset output could not be confirmed."
+                                )
+                            await asyncio.sleep(0.5)
                 player = self.sessions.players.get(config["output_id"])
-                if player and player.key == config["output_key"]:
+                if transition:
+                    if await self._finish_active(transition, self.response_media):
+                        transition = None
+                elif player and player.key == config["output_key"]:
                     receipt = await player.async_play_assist(
                         self.response_media,
                         config["bridge_id"],
                         config["route_id"],
                         lambda: (
                             self.valid(config)
+                            and (
+                                not config.get("same_headset")
+                                or self.key
+                                not in self.sessions.data.get("audio_input_pending", {})
+                            )
                             and not self.failed
+                            and (
+                                not config.get("same_headset")
+                                or (
+                                    self.sessions.players.get(config["output_id"])
+                                    is original_player
+                                    and original_player.playlist.intent
+                                    == original_intent
+                                )
+                            )
                             and (not self.ptt_run or self.ptt_valid(config))
                         ),
+                        require_idle=config.get("same_headset") is True,
                     )
                     if isinstance(receipt, tuple):
                         await player.async_wait_assist(
@@ -233,6 +546,8 @@ class BluadioSatellite(AssistSatelliteEntity):
                 "Assist failed. Check the microphone, pipeline and pinned output."
             )
         finally:
+            if transition:
+                await self._cleanup_transition(transition)
             if self.capture_task:
                 if not self.capture_task.done() and not self.capture_task.cancelling():
                     self.capture_stopping = True

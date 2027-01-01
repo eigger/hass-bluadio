@@ -534,8 +534,6 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             and speaker.get("fixed")
             and speaker.get("fixed") in speaker.get("routes", {})
             and speaker.get("device_key")
-            and speaker.get("device_key") != record.get("device_key")
-            and sid != record.get("speaker_id")
         }
         pipelines = {
             pipeline.id: pipeline.name
@@ -574,6 +572,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
                         vol.Required("output"): vol.In(outputs),
                         vol.Required("pipeline"): vol.In(pipelines),
                         vol.Optional("ptt", default=""): vol.In(ptt_options),
+                        vol.Optional("same_headset", default=False): bool,
                     }
                 ),
             )
@@ -589,6 +588,28 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
         ):
             return self.async_abort(reason="assist_setup_needed")
         speaker = self._get_entry().data["speakers"][output_id]
+        same_headset = speaker.get("device_key") == record.get("device_key")
+        if same_headset:
+            if (
+                user_input.get("same_headset") is not True
+                or not isinstance(device, dict)
+                or "output_recovery" not in stream.bridge.data.get("capabilities", [])
+                or speaker.get("fixed") != record.get("bridge_id")
+                or output_id != record.get("speaker_id")
+                or type(device.get("config_revision")) is not int
+                or not isinstance(device.get("enabled_features"), list)
+            ):
+                return self.async_abort(reason="assist_setup_needed")
+            try:
+                await self.runtime.device_registrations.configure(
+                    self.settings_key,
+                    device["config_revision"],
+                    "battery" in device["enabled_features"],
+                    device.get("reconnect_policy") == "auto",
+                    same_headset_switching=True,
+                )
+            except BridgeError:
+                return self.async_abort(reason="assist_unavailable")
         configuration = {
             "output_id": output_id,
             "output_key": speaker["device_key"],
@@ -596,6 +617,7 @@ class DeviceFlow(config_entries.ConfigSubentryFlow):
             "route_id": speaker["routes"][speaker["fixed"]],
             "pipeline_id": pipeline_id,
             "ptt_control": ptt,
+            "same_headset": same_headset,
         }
         async with self.runtime.device_registrations.lock:
             options_data = self.runtime.data.setdefault("audio_assist", {})
