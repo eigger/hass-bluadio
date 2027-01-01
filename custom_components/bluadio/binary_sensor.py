@@ -9,6 +9,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
 from .registry import PROXY, SPEAKER, device_subentry, group, speaker_device
+from .volume import physical_volume_state
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -41,6 +42,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         add_proxy(bid)
 
     added_devices = set()
+    added_mutes = set()
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -51,6 +53,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
                 async_add_entities(
                     [DeviceConnection(sessions, key)], config_subentry_id=target
+                )
+            report = physical_volume_state(sessions, key)
+            if key not in added_mutes and report and type(report.get("muted")) is bool:
+                added_mutes.add(key)
+                target = device_subentry(
+                    sessions, sessions.data["bluetooth_devices"][key]
+                )
+                async_add_entities(
+                    [PhysicalMute(sessions, key)], config_subentry_id=target
                 )
 
     def reset_devices():
@@ -64,12 +75,50 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 "binary_sensor", DOMAIN, key + "-device-connection"
             )
         )
+        added_mutes.intersection_update(
+            key
+            for key in added_mutes
+            if registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, key + "-physical-mute"
+            )
+        )
 
     sessions.device_callbacks.append(discover_devices)
     sessions.device_reset_callbacks.append(reset_devices)
     entry.async_on_unload(lambda: sessions.device_callbacks.remove(discover_devices))
     entry.async_on_unload(lambda: sessions.device_reset_callbacks.remove(reset_devices))
     discover_devices()
+
+
+class PhysicalMute(BinarySensorEntity):
+    """Report physical mute separately from HA's playback gain."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "physical_mute"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(self, sessions, key):
+        self.sessions = sessions
+        self.key = key
+        self._attr_unique_id = key + "-physical-mute"
+        self._attr_device_info = DeviceConnection(sessions, key).device_info
+
+    @property
+    def is_on(self):
+        report = physical_volume_state(self.sessions, self.key)
+        muted = report.get("muted") if report else None
+        return muted if type(muted) is bool else None
+
+    @property
+    def available(self):
+        return self.is_on is not None
+
+    async def async_added_to_hass(self):
+        self.sessions.device_callbacks.append(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
+        )
 
 
 class Status(BinarySensorEntity):

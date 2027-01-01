@@ -7,6 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
+from .volume import valid_volume
 
 
 def display_device_name(device):
@@ -104,6 +105,41 @@ class DeviceStream:
         if event.get("type") == "avrcp.command":
             if self.input_handler is not None:
                 await self.input_handler(self.bridge.bridge_id, event)
+            return True
+        if event.get("type") == "avrcp.volume_changed":
+            data = event.get("data")
+            device = self.devices.get(event.get("device_id"))
+            if not isinstance(data, dict) or not device:
+                return False
+            epoch = data.get("connection_epoch")
+            if epoch is None:
+                return False  # Unattributed invalidation needs a fresh snapshot.
+            if epoch != device.get("connection_epoch"):
+                return True  # Never apply a prior connection's delayed report.
+            available, level, muted = (
+                data.get("available"),
+                data.get("volume"),
+                data.get("muted"),
+            )
+            if (
+                type(available) is not bool
+                or (level is not None and not valid_volume(level))
+                or (muted is not None and type(muted) is not bool)
+            ):
+                return False
+            report = dict(data)
+            previous = device.get("avrcp_volume")
+            if (
+                available
+                and isinstance(previous, dict)
+                and previous.get("available") is True
+                and previous.get("connection_epoch") == epoch
+            ):
+                for field in ("volume", "muted"):
+                    if field not in report and field in previous:
+                        report[field] = previous[field]
+            self.devices[event["device_id"]] = {**device, "avrcp_volume": report}
+            self.changed()
             return True
         if event.get("type") == "battery.changed":
             data = event.get("data")

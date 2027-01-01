@@ -368,6 +368,9 @@
       },
       "bluetooth_device_connection": {
         "name": "Bluetooth connection"
+      },
+      "physical_mute": {
+        "name": "Physical device mute"
       }
     },
     "select": {
@@ -483,6 +486,9 @@
           "unsupported": "Unsupported",
           "error": "Error"
         }
+      },
+      "physical_volume": {
+        "name": "Physical device volume"
       }
     },
     "switch": {

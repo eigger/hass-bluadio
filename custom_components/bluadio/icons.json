@@ -15,6 +15,12 @@
       },
       "bluetooth_device_connection": {
         "default": "mdi:bluetooth-connect"
+      },
+      "physical_mute": {
+        "default": "mdi:volume-high",
+        "state": {
+          "on": "mdi:volume-mute"
+        }
       }
     },
     "button": {
@@ -84,6 +90,9 @@
           "error": "mdi:bluetooth-off",
           "unsupported": "mdi:alert-circle-outline"
         }
+      },
+      "physical_volume": {
+        "default": "mdi:volume-high"
       }
     },
     "switch": {

@@ -144,6 +144,8 @@ class Sessions:
                 for platform, suffix in (
                     ("binary_sensor", "-device-connection"),
                     ("sensor", "-battery"),
+                    ("sensor", "-physical-volume"),
+                    ("binary_sensor", "-physical-mute"),
                     ("event", "-avrcp"),
                     ("button", "-device-connect"),
                     ("button", "-device-disconnect"),
