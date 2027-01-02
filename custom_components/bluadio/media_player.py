@@ -91,6 +91,7 @@ class Player(MediaPlayerEntity):
         self._attr_repeat = self.playlist.repeat
         self._attr_shuffle = self.playlist.shuffle
         self._attr_sound_mode = self.playlist.sound_mode
+        self._sendspin_sample = None
         self._progress_from = None
         self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
             key, [0.25, False]
@@ -218,13 +219,12 @@ class Player(MediaPlayerEntity):
         Older services do not report progress. A new anchor is only set when the
         position is off, so the regular refresh does not rewrite the state.
         """
+        if self._sendspin_owner():
+            return
         speaker = self._reported()
         owner = self.sessions.owners.get(self.key)
         if not speaker or speaker.get("position") is None:
-            self._progress_from = None
-            self._attr_media_position = None
-            self._attr_media_position_updated_at = None
-            self._attr_media_duration = None
+            self._clear_progress()
             return
         bridge = self.sessions.bridges[owner["bridge_id"]]
         if self._progress_from is bridge.data:
@@ -412,15 +412,16 @@ class Player(MediaPlayerEntity):
     @property
     def state(self):
         owner = self.sessions.owners.get(self.key)
+        if self._sendspin_sample is not None and not self._sendspin_owner():
+            self._metadata(None)
         if not owner:
             return MediaPlayerState.IDLE
         if self._held:
             return self._held
         if owner.get("source") == "sendspin":
-            if self.key in self.sessions.uncertain:
-                return None
             ss = self._sendspin_state()
-            if not ss:
+            if self.key in self.sessions.uncertain or not ss:
+                self._apply_sendspin_metadata(None)
                 return None
             pb = ss.get("state")
             if pb == "playing":
@@ -430,13 +431,12 @@ class Player(MediaPlayerEntity):
                     self._attr_is_volume_muted = ss["muted"]
                 self._apply_sendspin_metadata(ss.get("metadata"))
                 return MediaPlayerState.PLAYING
+            self._apply_sendspin_metadata(None)
             if pb in ("awaiting_approval", "starting"):
                 return MediaPlayerState.BUFFERING
             if pb == "idle":
-                self._metadata(None)
                 return MediaPlayerState.IDLE
             # Never guess paused vs stopped from server group/update 'stopped' alone.
-            self._metadata(None)
             return None
         if not self.route():
             return None
@@ -491,7 +491,14 @@ class Player(MediaPlayerEntity):
     def _apply_sendspin_metadata(self, meta):
         if not isinstance(meta, dict):
             self._metadata(None)
+            self._clear_progress()
             return
+        # Group and volume events repeat the same sample. HA extrapolates
+        # position from the original observation until a newer sample arrives.
+        if meta == self._sendspin_sample:
+            return
+        self._sendspin_sample = meta
+        self._attr_media_content_type = None
         self._attr_media_title = (
             meta.get("title") if isinstance(meta.get("title"), str) else None
         )
@@ -518,13 +525,22 @@ class Player(MediaPlayerEntity):
                 if type(pos_ms) in (int, float) and pos_ms >= 0
                 else None
             )
-            self._attr_media_position_updated_at = dt_util.utcnow()
+            self._attr_media_position_updated_at = (
+                dt_util.utcnow() if self._attr_media_position is not None else None
+            )
         else:
-            self._attr_media_duration = None
-            self._attr_media_position = None
-            self._attr_media_position_updated_at = None
+            self._clear_progress()
+
+    def _clear_progress(self):
+        self._progress_from = None
+        self._attr_media_duration = None
+        self._attr_media_position = None
+        self._attr_media_position_updated_at = None
 
     def _metadata(self, item):
+        if self._sendspin_sample is not None:
+            self._sendspin_sample = None
+            self._clear_progress()
         kind, _, extra = item or (None, None, {})
         self._attr_media_content_type = kind
         for attr in ("title", "artist", "album_name", "playlist"):

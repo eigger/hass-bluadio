@@ -6,20 +6,27 @@ import asyncio
 import importlib.util
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from aiohttp import ClientSession
 from aiohttp.test_utils import TestServer
+from homeassistant.components.media_player import MediaPlayerState
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bluadio.api import BridgeError, Client
+from custom_components.bluadio.media_player import Player
+from custom_components.bluadio.sendspin_manager import SendspinManager, SendspinStream
+from custom_components.bluadio.sessions import Sessions
 
-
-@pytest.mark.skipif(
+pytestmark = pytest.mark.skipif(
     not os.environ.get("BLUADIO_TEST_SERVICE"), reason="Service checkout not supplied"
 )
-async def test_sendspin_end_to_end_with_service(
-    tmp_path, socket_enabled, mock_service_boot_id
-):
+
+
+@pytest.fixture
+async def live_service(tmp_path, socket_enabled, mock_service_boot_id):
     root = Path(os.environ["BLUADIO_TEST_SERVICE"])
     spec = importlib.util.spec_from_file_location(
         "bluadio_sendspin_test", root / "tests/test_sendspin.py"
@@ -128,76 +135,323 @@ async def test_sendspin_end_to_end_with_service(
             pending = st["speakers"][0]["pending_request"]
             assert pending is not None
 
-            from uuid import uuid4
-
-            lease = await client.request(
-                "POST",
-                "leases",
-                {
-                    "controller_id": enrollment.get(
-                        "controller_id", service.session.controller
-                    ),
-                    "bridge_id": enrollment["bridge_id"],
-                    "speaker_id": module.SID,
-                    "device_key": module.KEY,
-                    "adapter_id": module.ADAPTER,
-                    "lease_id": str(uuid4()),
-                    "generation": 50,
-                    "purpose": "playback",
-                    "route_id": module.ROUTE,
-                    "request_id": str(uuid4()),
-                    "source": "sendspin",
-                    "source_request_id": pending["request_id"],
-                },
-            )
-            assert lease["source"] == "sendspin"
-            await asyncio.sleep(0.05)
-
-            # Individual volume succeeds.
-            vol = await client.request(
-                "POST",
-                f"sendspin/speakers/{module.SID}/commands",
-                {"command": "volume_set", "volume": 0.35},
-            )
-            assert vol["volume"] == 0.35
-
-            # Group handoff blocked while scope is unknown/group.
-            cbs["group_update"](
-                {"group_id": "g1", "group_scope": "group", "playback_state": "playing"}
-            )
-            with pytest.raises(BridgeError) as err:
-                await client.request(
-                    "POST",
-                    f"leases/{lease['lease_id']}/handoff",
-                    {
-                        "request_id": str(uuid4()),
-                        "controller_id": service.session.controller,
-                        "device_key": module.KEY,
-                        "generation": 50,
-                        "target_source": "mpv",
-                    },
+            try:
+                yield SimpleNamespace(
+                    client=client,
+                    service=service,
+                    module=module,
+                    enrollment=enrollment,
+                    pending=pending,
+                    transport=transport,
+                    outputs=outputs,
+                    cbs=cbs,
+                    main_stream=main_stream,
+                    stream=stream,
+                    first=first,
                 )
-            assert err.value.code == "preemption_blocked"
-
-            # Single-scope handoff succeeds and preserves link.
-            cbs["group_update"](
-                {"group_id": "g1", "group_scope": "single", "playback_state": "playing"}
-            )
-            handoff = await client.request(
-                "POST",
-                f"leases/{lease['lease_id']}/handoff",
-                {
-                    "request_id": str(uuid4()),
-                    "controller_id": service.session.controller,
-                    "device_key": module.KEY,
-                    "generation": 50,
-                    "target_source": "mpv",
-                },
-            )
-            assert handoff["termination_confirmed"] is True
-            assert handoff["link_preserved"] is True
-            await stream.aclose()
-            await main_stream.aclose()
+            finally:
+                await stream.aclose()
+                await main_stream.aclose()
     finally:
         await server.close()
         db.db.close()
+
+
+async def test_sendspin_end_to_end_with_service(live_service):
+    live = live_service
+    client, service, module = live.client, live.service, live.module
+    enrollment, pending, cbs = live.enrollment, live.pending, live.cbs
+
+    lease = await client.request(
+        "POST",
+        "leases",
+        {
+            "controller_id": enrollment.get(
+                "controller_id", service.session.controller
+            ),
+            "bridge_id": enrollment["bridge_id"],
+            "speaker_id": module.SID,
+            "device_key": module.KEY,
+            "adapter_id": module.ADAPTER,
+            "lease_id": str(uuid4()),
+            "generation": 50,
+            "purpose": "playback",
+            "route_id": module.ROUTE,
+            "request_id": str(uuid4()),
+            "source": "sendspin",
+            "source_request_id": pending["request_id"],
+        },
+    )
+    assert lease["source"] == "sendspin"
+    await asyncio.sleep(0.05)
+
+    # Individual volume succeeds.
+    vol = await client.request(
+        "POST",
+        f"sendspin/speakers/{module.SID}/commands",
+        {"command": "volume_set", "volume": 0.35},
+    )
+    assert vol["volume"] == 0.35
+
+    # Group handoff blocked while scope is unknown/group.
+    cbs["group_update"](
+        {"group_id": "g1", "group_scope": "group", "playback_state": "playing"}
+    )
+    with pytest.raises(BridgeError) as err:
+        await client.request(
+            "POST",
+            f"leases/{lease['lease_id']}/handoff",
+            {
+                "request_id": str(uuid4()),
+                "controller_id": service.session.controller,
+                "device_key": module.KEY,
+                "generation": 50,
+                "target_source": "mpv",
+            },
+        )
+    assert err.value.code == "preemption_blocked"
+
+    # Single-scope handoff succeeds and preserves link.
+    cbs["group_update"](
+        {"group_id": "g1", "group_scope": "single", "playback_state": "playing"}
+    )
+    handoff = await client.request(
+        "POST",
+        f"leases/{lease['lease_id']}/handoff",
+        {
+            "request_id": str(uuid4()),
+            "controller_id": service.session.controller,
+            "device_key": module.KEY,
+            "generation": 50,
+            "target_source": "mpv",
+        },
+    )
+    assert handoff["termination_confirmed"] is True
+    assert handoff["link_preserved"] is True
+
+
+@pytest.fixture
+async def playing(hass, live_service):
+    """Acquire through HA and feed the service WebSocket to the HA stream parser."""
+    live = live_service
+    mod = live.module
+    bid = live.enrollment["bridge_id"]
+    entry = MockConfigEntry(
+        domain="bluadio",
+        data={
+            "controller_id": live.service.session.controller,
+            "speakers": {
+                mod.SID: {
+                    "name": "Demo",
+                    "device_key": mod.KEY,
+                    "routes": {bid: mod.ROUTE},
+                }
+            },
+            "bridges": {bid: {}},
+        },
+    )
+    entry.add_to_hass(hass)
+    bridge = SimpleNamespace(
+        async_update_listeners=lambda: None,
+        bridge_id=bid,
+        client=live.client,
+        last_update_success=True,
+        data=await live.client.state(bid),
+    )
+    rt = Sessions(hass, entry, {bid: bridge})
+    rt.renew_interval = 0.15  # Exercise HA renewal without the normal five-second wait.
+    rt.data = {"generations": {}, "held": [], "owners": {}}
+    rt.owners = rt.data["owners"]
+    rt.levels = {}
+    rt.sendspin = SendspinManager(rt)
+    stream = SendspinStream(bridge, lambda: None, lambda *_: None)
+    rt.sendspin.streams[bid] = stream
+    assert await stream.process(live.first)
+    player = Player(mod.SID, rt)
+
+    async def receive(kind, state=None):
+        async with asyncio.timeout(3):
+            async for event in live.stream:
+                assert await stream.process(event)
+                if event["type"] == kind and (
+                    state is None or stream.speakers[mod.SID]["state"] == state
+                ):
+                    return event["data"]
+        pytest.fail("Sendspin socket closed unexpectedly")
+
+    async def reconcile():
+        bridge.data = await live.client.state(bid)
+        await rt.reconcile(mod.KEY)
+
+    try:
+        owner = await rt.acquire(
+            mod.KEY,
+            mod.SID,
+            bid,
+            mod.ADAPTER,
+            mod.ROUTE,
+            source="sendspin",
+            source_request_id=live.pending["request_id"],
+        )
+        live.renewal = rt.renewals[mod.KEY]
+        await receive("sendspin.state_changed", "playing")
+        assert player.state == MediaPlayerState.PLAYING
+        live.player, live.rt, live.owner = player, rt, owner
+        live.receive, live.reconcile = receive, reconcile
+        yield live
+    finally:
+        if task := rt.renewals.pop(mod.KEY, None):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def assert_released(live):
+    await asyncio.wait_for(live.renewal, timeout=3)
+    assert live.module.KEY not in live.rt.owners
+    assert live.module.KEY not in live.rt.uncertain
+    assert (await live.rt.store.async_load())["owners"] == {}
+    assert live.module.KEY not in live.rt.renewals
+    assert live.module.KEY not in live.rt.lease_deadlines
+    assert live.player.state == MediaPlayerState.IDLE
+
+
+async def test_natural_end_waits_for_tail(playing):
+    live = playing
+    live.cbs["stream_end"](["player"])
+    await live.reconcile()
+    assert live.player.state == MediaPlayerState.PLAYING
+    assert live.rt.owners[live.module.KEY] is live.owner
+    live.transport.now_val_us = 1_950_000
+    await live.receive("sendspin.stream_ended")
+    assert live.outputs[0].finished
+    assert live.outputs[0].chunks == [b"\x01\x00" * 16]
+    assert live.player.state == MediaPlayerState.IDLE
+    await assert_released(live)
+
+
+async def test_format_change_preserves_lease(playing):
+    live = playing
+    fmt = {"codec": "pcm", "sample_rate": 44100, "channels": 2, "bit_depth": 16}
+    live.cbs["stream_start"](fmt)
+    live.cbs["audio_chunk"](2_100_000, b"N" * 16, fmt)
+    live.transport.now_val_us = 2_050_000
+    await live.receive("sendspin.state_changed", "playing")
+    async with asyncio.timeout(3):
+        while not live.outputs[0].chunks:
+            await asyncio.sleep(0.01)
+    assert live.outputs[0].rates == [48000, 44100]
+    assert live.outputs[0].chunks == [b"N" * 16]
+    await live.reconcile()
+    assert live.rt.owners[live.module.KEY] is live.owner
+    assert live.player.state == MediaPlayerState.PLAYING
+    lease = await live.client.request("GET", "leases/" + live.owner["lease_id"])
+    assert lease["status"] == "active"
+    assert lease["generation"] == live.owner["generation"]
+    live.cbs["stream_end"](["player"])
+    await live.receive("sendspin.stream_ended")
+    await assert_released(live)
+
+
+async def test_sync_loss_releases_lease(playing):
+    live = playing
+    live.transport.synced = False
+    error = await live.receive("sendspin.error")
+    assert error["error_code"] == "sendspin_lead_time_insufficient"
+    await live.receive("sendspin.state_changed", "idle")
+    assert not live.outputs[0].chunks
+    assert live.outputs[0].stopped
+    await assert_released(live)
+
+
+async def test_second_subscriber_preserves_sequence(playing):
+    live = playing
+    other = live.client.sendspin_events()
+    try:
+        assert (await anext(other))["type"] == "sendspin.snapshot"
+        live.cbs["metadata"]({"title": "New track"})
+        await live.receive("sendspin.state_changed")
+        assert live.player.state == MediaPlayerState.PLAYING
+        assert live.player.media_title == "New track"
+    finally:
+        await other.aclose()
+
+
+@pytest.mark.parametrize("channel", ["main_stream", "stream"])
+async def test_missing_controller_discards_pending_start(live_service, channel):
+    live = live_service
+    await getattr(live, channel).aclose()
+    async with asyncio.timeout(3):
+        while True:
+            state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
+            if not state["ready"]:
+                break
+            await asyncio.sleep(0.01)
+    assert state["ready_reason"] == "no_controller"
+    assert not state["available"] and state["pending_request"] is None
+    replacement = (
+        live.client.events()
+        if channel == "main_stream"
+        else live.client.sendspin_events()
+    )
+    try:
+        await anext(replacement)
+        state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
+        assert state["ready"] and not state["failure_reason"]
+        assert state["pending_request"] is None
+        assert not live.outputs
+    finally:
+        await replacement.aclose()
+
+
+@pytest.mark.parametrize("loss", ["stream", "uncertain", "metadata", "end"])
+async def test_progress_anchor_and_metadata_cleanup(playing, loss):
+    live = playing
+    player = live.player
+    meta = {
+        "timestamp": 1_000_000,
+        "title": "Track",
+        "artist": "Artist",
+        "progress": {
+            "track_progress": 1000,
+            "track_duration": 60000,
+            "playback_speed": 1000,
+        },
+    }
+    live.cbs["metadata"](meta)
+    await live.receive("sendspin.state_changed")
+    assert player.state == MediaPlayerState.PLAYING
+    assert player.media_position == 1 and player.media_duration == 60
+    anchor = player.media_position_updated_at
+    assert anchor is not None
+    live.cbs["group_update"]({"playback_state": "playing"})
+    await live.receive("sendspin.state_changed")
+    assert player.state == MediaPlayerState.PLAYING
+    assert player.media_position_updated_at == anchor
+    live.cbs["metadata"](
+        {
+            **meta,
+            "timestamp": 2_000_000,
+            "progress": {**meta["progress"], "track_progress": 5000},
+        }
+    )
+    await live.receive("sendspin.state_changed")
+    assert player.state == MediaPlayerState.PLAYING
+    assert player.media_position == 5 and player.media_position_updated_at > anchor
+    if loss == "stream":
+        live.rt.sendspin.streams[live.owner["bridge_id"]].invalidate()
+        assert player.state is None
+    elif loss == "uncertain":
+        live.rt.uncertain.add(live.module.KEY)
+        assert player.state is None
+    elif loss == "metadata":
+        live.cbs["metadata"](None)
+        await live.receive("sendspin.state_changed")
+        assert player.state == MediaPlayerState.PLAYING
+    else:
+        live.cbs["stream_end"](["player"])
+        live.transport.now_val_us = 1_950_000
+        await live.receive("sendspin.stream_ended")
+        assert player.state == MediaPlayerState.IDLE
+    assert player.media_title is None and player.media_artist is None
+    assert player.media_position is None and player.media_position_updated_at is None
+    assert player.media_duration is None
