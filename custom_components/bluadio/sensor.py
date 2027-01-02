@@ -190,13 +190,24 @@ class SendspinStatus(SensorEntity):
         cfg = sendspin.speaker_config(self.sid)
         state = sendspin.speaker_stream_state(self.sid) or {}
         bid = cfg.get("bridge_id")
-        return {
+        attrs = {
             "group_scope": sendspin.group_scope(self.sid),
             "failure_reason": state.get("failure_reason"),
             "approved_proxy": self.sessions.proxy_name(bid)
             if bid and bid in self.sessions.bridges
             else None,
         }
+        delay_ms = state.get("output_delay_ms")
+        if type(delay_ms) in (int, float) and 0 <= delay_ms <= 5000:
+            attrs["output_delay_ms"] = delay_ms
+        delay_source = state.get("output_delay_source")
+        if delay_source in (
+            "a2dp_reported",
+            "pipewire_estimated",
+            "default_fallback",
+        ):
+            attrs["output_delay_source"] = delay_source
+        return attrs
 
 
 class DeviceBattery(SensorEntity):

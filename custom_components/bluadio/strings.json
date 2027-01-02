@@ -425,7 +425,7 @@
         },
         "sendspin_settings": {
           "title": "Sendspin automatic switching",
-          "description": "Keep connected is currently {keep_connected}. Enabling preemption stops existing playback and never auto-resumes if switching fails. Group playback, pause, announcements, and calls remain protected.",
+          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Preemption and Music Assistant delegation stay hidden until the Sendspin protocol can prove single-speaker scope.",
           "data": {
             "enabled": "Enable Sendspin for this speaker",
             "route": "Approved receiver proxy (single route)",

@@ -174,14 +174,18 @@ class Player(MediaPlayerEntity):
 
     @property
     def supported_features(self):
-        if self._sendspin_owner():
-            return (
+        if owner := self._sendspin_owner():
+            flags = (
                 Feature.PLAY_MEDIA
                 | Feature.BROWSE_MEDIA
                 | Feature.VOLUME_SET
                 | Feature.VOLUME_MUTE
                 | Feature.VOLUME_STEP
             )
+            sendspin = getattr(self.sessions, "sendspin", None)
+            if sendspin and sendspin.can_local_announce(owner["bridge_id"]):
+                flags |= Feature.MEDIA_ANNOUNCE
+            return flags
         flags = self._base_features
         if self._seekable():
             flags |= Feature.SEEK
@@ -393,6 +397,21 @@ class Player(MediaPlayerEntity):
         return bool(self.route(free=False) or self.key in self.sessions.owners)
 
     @property
+    def media_image_hash(self):
+        if self._sendspin_owner():
+            state = self._sendspin_state()
+            return state.get("artwork_hash") if isinstance(state, dict) else None
+        return super().media_image_hash
+
+    async def async_get_media_image(self):
+        if self._sendspin_owner():
+            sendspin = getattr(self.sessions, "sendspin", None)
+            if not sendspin:
+                return None, None
+            return await sendspin.get_artwork(self.unique_id, self.key)
+        return await super().async_get_media_image()
+
+    @property
     def extra_state_attributes(self):
         """The connection belongs to a session, so it is state, not a setting."""
         owner = self.sessions.owners.get(self.key)
@@ -582,6 +601,33 @@ class Player(MediaPlayerEntity):
     async def async_play_media(self, media_type, media_id, **kwargs):
         supplied = kwargs.get("extra") or {}
         announcement = announcement_args(supplied) if kwargs.get("announce") else None
+        if announcement is not None:
+            owner = self.sessions.owners.get(self.key)
+            sendspin = getattr(self.sessions, "sendspin", None)
+            if (
+                owner
+                and owner.get("source") == "sendspin"
+                and sendspin
+                and sendspin.can_local_announce(owner["bridge_id"])
+            ):
+                # Pin before waiting for another command or reconciling ownership.
+                target = sendspin.announcement_target(self.unique_id, self.key)
+                async with self.sessions.locks[self.key]:
+                    await self.sessions.reconcile(self.key)
+                    if target != sendspin.announcement_target(self.unique_id, self.key):
+                        raise BridgeError.translated("sendspin_announce_blocked")
+                # Resolution and playback must not block mute or volume controls.
+                if supplied.get("announcement_mode") == "pause":
+                    announcement["mode"] = "pause"
+                await sendspin.local_announce(
+                    self.unique_id,
+                    self.key,
+                    self._resolve,
+                    media_id,
+                    announcement,
+                    target,
+                )
+                return
         extra = {
             key: supplied.get(key)
             for key in ("title", "artist", "album_name", "playlist", "thumb")

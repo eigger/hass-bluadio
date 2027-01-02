@@ -1054,29 +1054,35 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         else "sendspin_apply_failed"
                     )
         keep = "on" if speaker.get("keep_connected") else "off"
+        fields = {
+            vol.Required("enabled", default=bool(current.get("enabled", False))): bool,
+            vol.Required("route", default=default_route): vol.In(routes),
+        }
+        if current.get("allow_ha_preempt_sendspin"):
+            fields[
+                vol.Required(
+                    "allow_ha_preempt_sendspin",
+                    default=True,
+                )
+            ] = bool
+        if current.get("allow_sendspin_preempt_ha"):
+            fields[
+                vol.Required(
+                    "allow_sendspin_preempt_ha",
+                    default=True,
+                )
+            ] = bool
+        if current.get("ma_announce_entity_id"):
+            fields[
+                vol.Optional(
+                    "ma_announce_entity_id",
+                    default=current.get("ma_announce_entity_id") or "",
+                )
+            ] = str
         return self.async_show_form(
             step_id="sendspin_settings",
             description_placeholders={"keep_connected": keep},
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "enabled", default=bool(current.get("enabled", False))
-                    ): bool,
-                    vol.Required("route", default=default_route): vol.In(routes),
-                    vol.Required(
-                        "allow_ha_preempt_sendspin",
-                        default=bool(current.get("allow_ha_preempt_sendspin", False)),
-                    ): bool,
-                    vol.Required(
-                        "allow_sendspin_preempt_ha",
-                        default=bool(current.get("allow_sendspin_preempt_ha", False)),
-                    ): bool,
-                    vol.Optional(
-                        "ma_announce_entity_id",
-                        default=current.get("ma_announce_entity_id") or "",
-                    ): str,
-                }
-            ),
+            data_schema=vol.Schema(fields),
             errors=errors,
         )
 

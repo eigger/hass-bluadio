@@ -37,4 +37,6 @@ def announcement_args(extra):
             duck_ratio=values.get("duck_percent", 20) / 100,
             fade_ms=values.get("fade_ms", 300),
         )
+    elif values.get("announcement_mode") == "pause" and "fade_ms" in values:
+        args["fade_ms"] = values["fade_ms"]
     return args

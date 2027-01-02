@@ -83,6 +83,41 @@ class Client:
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
             raise BridgeError.translated("connection") from None
 
+    async def get_bytes(self, path, max_bytes=1024 * 1024, timeout=10):
+        """Fetch bounded binary content (e.g. album artwork) without redirects."""
+        try:
+            async with (
+                asyncio.timeout(timeout),
+                self.session.get(
+                    self.base + path,
+                    ssl=self.pin,
+                    headers=self.headers,
+                    allow_redirects=False,
+                ) as response,
+            ):
+                if response.status != 200:
+                    return None, None
+                ctype = response.content_type or ""
+                if ctype not in ("image/jpeg", "image/png", "image/bmp"):
+                    return None, None
+                if (
+                    response.content_length is not None
+                    and response.content_length > max_bytes
+                ):
+                    return None, None
+                chunks = []
+                total = 0
+                async for chunk in response.content.iter_chunked(65536):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None, None
+                    chunks.append(chunk)
+                if not total:
+                    return None, None
+                return b"".join(chunks), ctype
+        except (aiohttp.ClientError, TimeoutError, OSError):
+            return None, None
+
     async def state(self, bridge_id):
         state = await self.request("GET", "state")
         if (

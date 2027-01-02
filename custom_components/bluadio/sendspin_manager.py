@@ -1083,6 +1083,75 @@ class SendspinManager:
         if not link_ok:
             raise BridgeError.translated("sendspin_link_lost")
 
+    def announcement_target(self, speaker_id, device_key):
+        owner = self.sessions.owners.get(device_key)
+        state = self.speaker_stream_state(speaker_id)
+        if (
+            not owner
+            or owner.get("source") != "sendspin"
+            or not self.can_local_announce(owner["bridge_id"])
+            or not state
+            or state.get("state") != "playing"
+            or not owner.get("lease_id")
+            or state.get("lease_id") != owner["lease_id"]
+            or state.get("lease_generation") != owner["generation"]
+            or type(state.get("stream_generation")) is not int
+            or type(state.get("announce_epoch")) is not int
+            or state.get("muted")
+        ):
+            raise BridgeError.translated("sendspin_announce_blocked")
+        return owner["bridge_id"], {
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "stream_generation": state["stream_generation"],
+            "announce_epoch": state["announce_epoch"],
+        }
+
+    async def local_announce(
+        self, speaker_id, device_key, resolve, media_id, announcement_opts, target
+    ):
+        """Resolve outside the control lock, then recheck the exact output."""
+        url = await resolve(media_id)
+        if target != self.announcement_target(speaker_id, device_key):
+            raise BridgeError.translated("sendspin_announce_blocked")
+        bridge_id, identity = target
+        bridge = self.sessions.bridges.get(bridge_id)
+        if not bridge:
+            raise BridgeError.translated("sendspin_announce_blocked")
+        opts = announcement_opts or {}
+        duck_ratio = (
+            0.0 if opts.get("mode") == "pause" else float(opts.get("duck_ratio", 0.2))
+        )
+        body = {
+            "command": "announce",
+            **identity,
+            "url": url,
+            "duck_ratio": duck_ratio,
+            "fade_ms": int(opts.get("fade_ms", 300)),
+        }
+        if "announcement_volume" in opts:
+            body["announcement_volume"] = float(opts["announcement_volume"])
+        await bridge.client.request(
+            "POST",
+            f"sendspin/speakers/{speaker_id}/commands",
+            body,
+            timeout=140,
+        )
+        return True
+
+    async def get_artwork(self, speaker_id, device_key):
+        """Fetch current in-memory album artwork for an active Sendspin session."""
+        owner = self.sessions.owners.get(device_key)
+        if not owner or owner.get("source") != "sendspin":
+            return None, None
+        state = self.speaker_stream_state(speaker_id)
+        if not state or not state.get("artwork_hash"):
+            return None, None
+        bridge = self.sessions.bridges.get(owner["bridge_id"])
+        if not bridge:
+            return None, None
+        return await bridge.client.get_bytes(f"sendspin/speakers/{speaker_id}/artwork")
+
     async def handle_announce(
         self, speaker_id, device_key, media_type, media_id, extra
     ):
