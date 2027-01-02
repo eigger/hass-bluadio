@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.1 · 2027-01-02
+
+Enabling Sendspin on an unpaired speaker now immediately opens the one-time pairing token screen (or finishes directly if already paired). The pairing dialog uses a standard progress step that advances automatically once pairing completes—via `paired` push events on `bluadio` `0.19.1` or `1.5s` fallback polling on `0.19.0`—without requiring a Submit click. Removes the cancel checkbox while keeping the 5-minute token active when closing the dialog for same-tab navigation to Music Assistant. Surfaces `paired` on the Sendspin diagnostic sensor and hides **Pair with Sendspin server** in the menu once paired. Update the proxy first and then the Home Assistant integration to `0.19.1`.
+
+페어링되지 않은 스피커에서 Sendspin을 켜고 저장하면 즉시 일회용 페어링 토큰 화면으로 이동합니다(이미 페어링돼 있으면 바로 저장 완료). 페어링 진행 화면(`async_show_progress`)은 확인을 누르지 않아도 완료 시 자동으로 완료 화면으로 전환됩니다(`bluadio` `0.19.1`은 `paired` 푸시로 즉시, `0.19.0`은 1.5초 폴링 폴백). 취소 체크박스를 제거했으며 창을 닫아도 같은 탭에서 Music Assistant로 이동할 수 있도록 토큰은 5분간 유지됩니다. Sendspin 진단 센서에 `paired` 속성을 표시하고, 이미 페어링된 스피커는 메뉴에서 **Sendspin 서버와 페어링** 항목을 숨깁니다. 프록시부터 업데이트한 뒤 HA 통합을 `0.19.1`으로 업데이트하세요.
+
+Back up Home Assistant first. To roll back, reinstall `0.19.0` in HACS and restart HA. Tested with simulated devices only; real browser UI rendering, physical speakers, and real Music Assistant remain unverified.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 `0.19.0`을 다시 설치하고 HA를 재시작하세요. 모의 장치로만 검증했으며 실제 브라우저 HA UI 렌더링, 실물 스피커, 실제 Music Assistant는 미검증입니다.
+
 ## 0.19.0 · 2027-01-02
 
 Adds Sendspin server mDNS auto-discovery dropdown and confirmed manual URL lookup (`sendspin_discovery`), switches **Pair with Sendspin server** to one-click one-time `PAIRING_PSK` (`SP:...`, 5-minute expiry) token pairing that stays active when closing the Home Assistant dialog, and includes idle Sendspin level sync and software gain preservation from `#85`. Update the proxy first and then the Home Assistant integration to `0.19.0`.
