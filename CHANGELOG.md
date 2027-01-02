@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.20.1 · 2027-01-03
+
+Removes the **Keep Bluetooth connected**, **Allow microphone capture**, and **Sync physical volume** switch entities and cleans up legacy entries from the entity registry on setup (the **Allow HID input** switch on audio devices is kept). All three settings are now managed during device registration and under **Audio devices → Configure → device** (`output`, `roles`, and `offline_settings` revocation).
+
+Physical volume sync is now a persisted per-device option (off by default) that automatically applies across new playback leases and mid-lease reconnects when supported (both mpv and Sendspin). Enabling it also enables media button events if they are off; disabling media buttons turns it off. Unconfirmed transitions (`pending`) are never retried automatically until playback is stopped and restarted.
+
+**Add audio device** now asks only for the proxy (skipping the prompt when only one online proxy is available) and lists wired outputs (Built-in AUX, HDMI, USB DAC) immediately alongside Bluetooth devices. Bluetooth scan errors do not hide available wired outputs, and adapter labels appear on Bluetooth rows only when two or more Bluetooth adapters are present.
+
+**블루투스 연결 유지**, **마이크 수음 허용**, **물리 음량 동기화** 스위치 엔티티를 제거하고 설정 시 이전 설치의 레지스트리 항목을 정리합니다(오디오 장치의 **HID 입력 허용** 스위치는 유지). 세 설정 모두 기기 등록 화면과 **오디오 장치 → 구성 → 장치**(`output`, `roles`, 오프라인 해제)에서 관리할 수 있습니다.
+
+물리 음량 동기화는 이제 기기별 영속 옵션(기본 꺼짐)으로 동작하며, 켜 두면 지원되는 새 재생 임대와 재연결(`connection_epoch` 변경) 시 자동으로 적용됩니다(mpv·Sendspin 모두 지원). 새로 켤 때 미디어 버튼 이벤트가 꺼져 있으면 함께 켜고, 미디어 버튼을 끄면 동기화도 꺼집니다. 전환 결과가 미확정(`pending`)이면 재생을 중지하고 새로 시작할 때까지 자동 재시도하지 않습니다.
+
+**오디오 장치 추가**는 이제 프록시만 선택하며(온라인 프록시가 1대면 생략), 내장 AUX·HDMI·USB DAC 등 유선 출력이 Bluetooth 기기와 같은 목록에 즉시 표시됩니다. Bluetooth 검색 실패 시에도 유선 출력은 유지되며, Bluetooth 어댑터가 2개 이상일 때만 Bluetooth 행에 어댑터 이름을 표시합니다.
+
+Back up Home Assistant first. To roll back, reinstall `0.20.0` in HACS and restart HA. Automated tests used simulated devices and the companion service test suite; the user confirmed Sendspin long-duration playback, hardware volume sync, and previous/next media button controls on real hardware. Multi-proxy, BLE+A2DP 60-minute coexistence, real microphone/Assist voice capture, and automatic physical volume sync re-activation on reconnect/new playback remain unverified on real hardware.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 `0.20.0`을 다시 설치하고 HA를 재시작하세요. 자동 검사는 모의 장치와 상대 서비스 시험 모음으로 수행했으며, Sendspin 실기기에서 장시간 재생·하드웨어 볼륨 동기화·이전/다음 곡 등 미디어 버튼 연동은 사용자가 확인했습니다. 다중 프록시, BLE+A2DP 60분 병행, 마이크/Assist 실제 음성, 재연결·새 재생 시 물리 음량 동기화 자동 재적용 동작은 아직 실기기 검증 전입니다.
+
 ## 0.20.0 · 2027-01-02
 
 Supported Sendspin playback controls and approved media buttons affect the current group. Preemption defaults to off. Failed media button setting changes preserve previously approved events and volume readings unless you selected Off. Check the mode before resuming playback control.
