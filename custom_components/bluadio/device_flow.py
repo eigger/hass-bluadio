@@ -638,6 +638,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 options.append("assist_settings")
         if self.runtime.data.get("hid_buttons", {}).get(key):
             options.append("choose_button")
+        if (
+            self.family == AUDIO
+            and device_uses_speaker(self.runtime, rec)
+            and getattr(self.runtime, "sendspin", None)
+            and self.runtime.sendspin.any_supported(rec["speaker_id"])
+        ):
+            options.append("sendspin_settings")
         if key in self.runtime.data.get("hid_button_cleanup", {}):
             options.append("button_cleanup")
         options.append("connection")
@@ -911,6 +918,92 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 }
             )
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
+
+    async def async_step_sendspin_settings(self, user_input=None):
+        """Configure single-route Sendspin switching for an audio speaker."""
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        ss = getattr(self.runtime, "sendspin", None)
+        speaker = self.speakers.get(self.sid)
+        if (
+            not ss
+            or not speaker
+            or speaker.get("deleting")
+            or not ss.any_supported(self.sid)
+        ):
+            return self.async_abort(reason="sendspin_not_supported")
+        routes = {
+            bid: self.runtime.proxy_choice(bid)
+            for bid in speaker.get("routes", {})
+            if ss.supported(bid)
+        }
+        if not routes:
+            return self.async_abort(reason="sendspin_not_supported")
+        current = ss.speaker_config(self.sid)
+        default_route = (
+            current.get("bridge_id")
+            if current.get("bridge_id") in routes
+            else next(iter(routes))
+        )
+        errors = {}
+        if user_input is not None:
+            bid = user_input["route"]
+            if bid not in routes:
+                errors["base"] = "sendspin_not_supported"
+            else:
+                ma_entity = (
+                    user_input.get("ma_announce_entity_id") or ""
+                ).strip() or None
+                try:
+                    applied = await ss.set_speaker_config(
+                        self.sid,
+                        enabled=bool(user_input.get("enabled", False)),
+                        bridge_id=bid,
+                        route_id=speaker["routes"][bid],
+                        allow_ha_preempt_sendspin=bool(
+                            user_input.get("allow_ha_preempt_sendspin", False)
+                        ),
+                        allow_sendspin_preempt_ha=bool(
+                            user_input.get("allow_sendspin_preempt_ha", False)
+                        ),
+                        ma_announce_entity_id=ma_entity,
+                    )
+                    return self.async_abort(
+                        reason="settings_saved" if applied else "deferred"
+                    )
+                except BridgeError as err:
+                    errors["base"] = (
+                        err.translation_key
+                        if err.translation_key
+                        in ("sendspin_announce_blocked", "sendspin_not_supported")
+                        else "sendspin_apply_failed"
+                    )
+        keep = "on" if speaker.get("keep_connected") else "off"
+        return self.async_show_form(
+            step_id="sendspin_settings",
+            description_placeholders={"keep_connected": keep},
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "enabled", default=bool(current.get("enabled", False))
+                    ): bool,
+                    vol.Required("route", default=default_route): vol.In(routes),
+                    vol.Required(
+                        "allow_ha_preempt_sendspin",
+                        default=bool(current.get("allow_ha_preempt_sendspin", False)),
+                    ): bool,
+                    vol.Required(
+                        "allow_sendspin_preempt_ha",
+                        default=bool(current.get("allow_sendspin_preempt_ha", False)),
+                    ): bool,
+                    vol.Optional(
+                        "ma_announce_entity_id",
+                        default=current.get("ma_announce_entity_id") or "",
+                    ): str,
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_offline_settings(self, user_input=None):
         if not self.current:

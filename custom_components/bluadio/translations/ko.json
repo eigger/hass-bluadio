@@ -178,6 +178,24 @@
     },
     "invalid_announcement_options": {
       "message": "pause 또는 duck을 선택하고 볼륨은 0~100%, 전환 시간은 0~2000ms 범위의 정수로 입력하세요."
+    },
+    "sendspin_not_supported": {
+      "message": "이 프록시는 Sendspin을 지원하지 않습니다. Bluadio 서비스를 업데이트하세요."
+    },
+    "sendspin_active": {
+      "message": "현재 Sendspin이 이 스피커를 사용 중입니다. Music Assistant에서 정지하거나 선점을 허용한 뒤 다시 시도하세요."
+    },
+    "sendspin_preemption_blocked": {
+      "message": "현재 재생은 보호되어 있어 전환할 수 없습니다. 그룹 재생, 일시정지, 안내 방송, 통화 중인지 확인하고 선점 허용과 연결 유지 설정을 확인하세요."
+    },
+    "sendspin_link_lost": {
+      "message": "전환 중 스피커 연결이 끊어졌습니다. 이전 재생은 자동 복원되지 않으므로 연결 상태를 확인한 뒤 다시 재생하세요."
+    },
+    "sendspin_announce_blocked": {
+      "message": "Sendspin 재생 중에는 이 스피커로 직접 안내 방송을 할 수 없습니다. Music Assistant 대상을 직접 지정하거나 단일 출력용 MA 안내 대상을 승인하세요."
+    },
+    "sendspin_use_ma": {
+      "message": "Sendspin 재생 제어는 그룹 보호를 위해 Music Assistant에서 조작하세요."
     }
   },
   "config_subentries": {
@@ -385,7 +403,8 @@
             "output": "오디오 출력",
             "assist_settings": "Assist 설정",
             "remove_device": "페어링 유지하고 장치만 삭제",
-            "reconfigure": "장치 목록으로 돌아가기"
+            "reconfigure": "장치 목록으로 돌아가기",
+            "sendspin_settings": "Sendspin 자동 전환 설정"
           }
         },
         "roles": {
@@ -402,6 +421,17 @@
           "title": "페어링 유지하고 장치만 삭제",
           "description": "**{device}**의 Bluadio 등록과 설정만 삭제할까요? Bluetooth 페어링은 유지됩니다. 페어링도 삭제하려면 취소한 뒤 기기 페이지에서 **삭제**를 선택하세요.",
           "submit": "장치만 삭제"
+        },
+        "sendspin_settings": {
+          "title": "Sendspin 자동 전환 설정",
+          "description": "현재 블루투스 연결 유지 설정: {keep_connected}. 선점을 허용하면 전환 시 기존 재생이 중단되며 실패해도 자동으로 복원되지 않습니다. 그룹 재생·일시정지·안내 방송·통화는 보호됩니다.",
+          "data": {
+            "enabled": "이 스피커에 Sendspin 사용",
+            "route": "승인된 수신 프록시 (단일 경로)",
+            "allow_ha_preempt_sendspin": "HA 재생이 Sendspin 단독 재생 선점 허용",
+            "allow_sendspin_preempt_ha": "Sendspin이 HA 재생 선점 허용",
+            "ma_announce_entity_id": "안내 방송 위임용 Music Assistant 엔티티 (선택)"
+          }
         }
       },
       "progress": {
@@ -438,7 +468,8 @@
         "assist_setup_needed": "Assist 파이프라인을 만들고 별도 출력을 하나의 프록시에 고정한 뒤 다시 시도하세요.",
         "speaker_pin": "스피커 출력은 PIN 페어링을 지원하지 않습니다. 다시 검색해 Bluetooth 기능만 선택하세요.",
         "device_removed": "등록을 삭제하고 페어링은 유지했습니다.",
-        "removal_pending": "삭제 결과가 확인되지 않았습니다. 프록시 연결을 복구하고 연결 센서의 removal_pending과 removal_error를 확인하세요."
+        "removal_pending": "삭제 결과가 확인되지 않았습니다. 프록시 연결을 복구하고 연결 센서의 removal_pending과 removal_error를 확인하세요.",
+        "sendspin_not_supported": "이 프록시는 Sendspin을 지원하지 않습니다."
       },
       "error": {
         "select_controls": "입력을 허용하려면 버튼이나 휠 등 하나 이상을 선택하세요.",
@@ -461,7 +492,10 @@
         "lost": "페어링을 시작하기 전에 프록시에서 스피커가 사라졌습니다. 페어링 모드를 유지한 채 다시 검색하고 바로 고르세요.",
         "failed_code": "페어링하지 못했습니다. 오류 코드: `{code}`. 다시 검색해 시도하세요. 계속 실패하면 이 코드를 함께 알려 주세요.",
         "busy_proxy": "프록시가 다른 스피커에서 재생 중이거나 다른 작업을 마치는 중입니다. media_player.media_stop 액션으로 재생을 멈춘 뒤 다시 시도하세요.",
-        "choose": "먼저 장치를 선택하세요."
+        "choose": "먼저 장치를 선택하세요.",
+        "sendspin_not_supported": "이 프록시는 Sendspin을 지원하지 않습니다.",
+        "sendspin_apply_failed": "설정을 프록시에 적용하지 못했습니다.",
+        "sendspin_announce_blocked": "유효한 비-Bluadio media_player 엔티티를 지정하세요."
       }
     },
     "input": {
@@ -676,7 +710,8 @@
         "assist_setup_needed": "Assist 파이프라인을 만들고 별도 출력을 하나의 프록시에 고정한 뒤 다시 시도하세요.",
         "speaker_pin": "스피커 출력은 PIN 페어링을 지원하지 않습니다. 다시 검색해 Bluetooth 기능만 선택하세요.",
         "device_removed": "등록을 삭제하고 페어링은 유지했습니다.",
-        "removal_pending": "삭제 결과가 확인되지 않았습니다. 프록시 연결을 복구하고 연결 센서의 removal_pending과 removal_error를 확인하세요."
+        "removal_pending": "삭제 결과가 확인되지 않았습니다. 프록시 연결을 복구하고 연결 센서의 removal_pending과 removal_error를 확인하세요.",
+        "sendspin_not_supported": "이 프록시는 Sendspin을 지원하지 않습니다."
       },
       "error": {
         "select_controls": "등록하려면 입력을 하나 이상 남겨 두세요.",
@@ -856,6 +891,20 @@
       },
       "physical_volume": {
         "name": "물리 장치 음량"
+      },
+      "sendspin": {
+        "name": "Sendspin 상태",
+        "state": {
+          "disabled": "꺼짐",
+          "pending_apply": "적용 대기",
+          "pending_disable": "비활성화 대기",
+          "not_ready": "준비 안 됨",
+          "ready": "준비됨",
+          "awaiting_approval": "승인 대기",
+          "starting": "시작 중",
+          "playing": "재생 중",
+          "error": "오류"
+        }
       }
     },
     "switch": {
@@ -1003,6 +1052,22 @@
           "max_slots": "어댑터당 동시 연결 1~8개. 재생이 끊기면 1로 낮추세요.",
           "scan_mode": "대부분의 설정에서는 자동 모드를 권장합니다. 자동 모드는 블루투스 기기의 배터리 소모를 줄이면서도 새로운 기기 및 업데이트를 신속하게 감지합니다."
         }
+      },
+      "proxy_menu": {
+        "title": "프록시 선택 기능",
+        "menu_options": {
+          "ble_proxy": "Bluetooth 프록시 (BLE)",
+          "sendspin": "Sendspin 자동 전환"
+        }
+      },
+      "sendspin": {
+        "title": "Sendspin 서버 설정",
+        "description": "승인한 Sendspin 서버만 연결합니다. 기본값은 꺼짐이며 대기 중에는 출력 임대를 잡지 않습니다.",
+        "data": {
+          "enabled": "Sendspin 사용",
+          "server_url": "승인된 서버 WebSocket 주소 (ws:// 또는 wss://)",
+          "server_id": "승인된 서버 ID"
+        }
       }
     },
     "error": {
@@ -1010,10 +1075,13 @@
       "ble_apply_failed": "프록시에 BLE 설정을 적용하지 못했습니다. 프록시 상태와 Bluetooth 어댑터를 확인한 뒤 다시 시도하세요.",
       "invalid_slots": "1~8 사이의 정수를 입력하세요.",
       "unsupported_passive": "이 어댑터에서 수동 스캔을 사용할 수 없습니다. 자동 또는 활성을 선택하세요.",
-      "update_ble_service": "이 설정을 사용하려면 먼저 프록시의 Bluadio 서비스를 업데이트하세요."
+      "update_ble_service": "이 설정을 사용하려면 먼저 프록시의 Bluadio 서비스를 업데이트하세요.",
+      "sendspin_invalid": "ws:// 또는 wss:// 서버 주소와 서버 ID를 모두 입력하세요.",
+      "sendspin_apply_failed": "프록시에 Sendspin 설정을 적용하지 못했습니다. 연결 상태를 확인하세요."
     },
     "abort": {
-      "no_proxies": "등록된 프록시가 없습니다."
+      "no_proxies": "등록된 프록시가 없습니다.",
+      "sendspin_not_supported": "이 프록시는 Sendspin을 지원하지 않습니다."
     }
   },
   "selector": {

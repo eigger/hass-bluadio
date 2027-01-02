@@ -682,9 +682,75 @@ M1–M5 검증 기록
 - [x] HA 현재 환경에서 상대 저장소를 지정해 교차 시험 6개 포함 pytest 580개 통과. Ruff 검사와 포맷 확인 완료.
 - [ ] 실제 Bluetooth 및 유선 스피커에서 전환과 음량 확인.
 
-## H-SS — Sendspin 자동 전환 (후속 검토, 구현 승인 전)
+## H-SS — Sendspin 자동 전환 (모의 검증 완료, 실기기 검증 대기)
 
-- [ ] H-SS1 / S-SS1 — HA가 소스·세대를 영속 기록하고 두 프록시 중 승인 경로 하나만 선택하는지 확인한다. 기존 엔티티·자동화·연결 유지 설정 보존과 미지원 서비스의 기존 동작을 검증한다.
-- [ ] H-SS2 / S-SS2 — 스피커별 요청 직렬화, 양방향 선점 기본 거절과 명시적 허용, 늦은 승인 취소, 재시작·응답 유실 후 소유권 복구를 시험한다. 이전 큐의 자동 진행과 다른 경로 재시도는 0건이어야 한다. 첫 프레임 지연, 반환 시 연결 해제, 전환 중 그룹 가입·일시정지·안내 시작 경합에서 보호 조건을 검증한다.
-- [ ] H-SS3 / S-SS3 — 실제 MA에서 상태·곡 정보·개별 음량 반향·물리 버튼을 확인한다. 그룹 변경·범위 불명 시 명령 차단과 연결 준비 실패 시 복구 안내를 검증한다.
-- [ ] H-SS4 / S-SS4 — 기존 TTS 자동화의 혼합·위임·거절 분기, 순환 매핑 방지, 결과 불명 시 재전송 0건을 확인한다. 설치·첫 사용·문제 해결·업데이트·제거 안내와 독립 리뷰 근거를 기록한다.
+- [x] H-SS1 / S-SS1 — `source`/`source_request_id`/세대 영속 저장, `adopt()`/`confirmed()` 보존, 단일 승인 서버(`ws://`/`wss://` URL 검증) 및 스피커별 단일 승인 경로 UI(`BluadioOptionsFlow`, `AudioFlow.sendspin_settings`), 진단 센서(`SendspinStatus`)·Allowlist 진단, 구버전 미지원 시 `/v1/sendspin/*` 호출 0건, 양쪽 `v1.json` 바이트 일치를 구현·모의 시험했다.
+- [x] H-SS2 / S-SS2 — 스피커별 잠금 직렬화, 조건부 전환(`Sessions.handoff()`, 409 거절 시 기존 갱신 복구·`ttl_s==0` 처리·드레인 폴링), 양방향 선점 기본 꺼짐, 전환 성공 시 mpv 큐·영수증 무효화, 링크 유실/실패 시 자동 복구 금지, 비동기 시작 요청 처리(WS 루프 비차단), 만료 요청 사전 거절을 구현·모의 시험했다.
+- [ ] H-SS3 / S-SS3 — Sendspin 재생 상태·메타데이터 표시(모호한 `stopped` 추정 금지 및 단절 시 메타데이터 정리), 개별 음량·음소거 제어, `next`/`previous`/`sound_mode`/`assist`/물리 AVRCP 버튼 차단은 모의 시험 완료. 실제 MA + 실물 Bluetooth 확인이 남아 있다.
+- [ ] H-SS4 / S-SS4 — TTS(`announce=True`) 기본 차단, 비순환 단일 대상 MA 위임 검증(서명/토큰 URL·프록시 출처·`group`/`universal` 차단·`MEDIA_ANNOUNCE` 지원 확인)은 모의 시험 완료. 실제 MA 혼합·위임 실측이 남아 있다. 한·영 README·GUIDE를 갱신했다.
+
+### H-SS 검증 및 독립 리뷰 (GOV-05)
+
+- **대상:** `feat/sendspin` 브랜치 미커밋 작업본 (`main` 대비 `371aac2` 기준, 상대 서비스 `cfce786` 위 작업본). 구현: Gemini Neon / Execution.
+- **독립 리뷰:** 구현에 참여하지 않은 읽기 전용 별도 서브에이전트(`GOV-05 Sendspin Reviewer`, `pro`)가 양쪽 저장소 변경분 검토. 1차 `REQUEST_CHANGES` 중 HA 차단 3건 및 비차단 항목 조치:
+  5. MA 위임 시 서명/프록시 URL 차단(`_is_bluadio_only_url`)과 `group`/`universal` 차단·`unavailable`/`unknown`·`group_members`·`MEDIA_ANNOUNCE` 기능 검증 추가 및 회귀 시험.
+  6. Sendspin 재생 중 `async_play_assist`, `_advance`(`next`/`previous`), `async_select_sound_mode` 차단(기존 `SimpleNamespace` 시험 호환 유지) 및 회귀 시험.
+  7. `handle_start_requested()`의 `BridgeError.code` 안전한 `getattr` 접근.
+  비차단 보완: WS 루프 비차단 시작 태스크 디스패치, 만료/리드타임 사전 검사, 활성화 실패 시 설정 롤백, `config_flow` URL 검증 강화, `sessions.py` `ttl_s==0` 및 `pending` 폴링 보강, `device_flow.py` 죽은 코드 제거.
+- **재검증 (Linux Docker `python:3.14-slim`, 상대 서비스 소스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py` 통과, `v1.json` 바이트 일치(`cmp -s`).
+  - 현재 HA (`requirements_test.txt`, HA 2026.10.4): `pip check`, `ruff check`, `ruff format --check`, `pytest -q tests/components/bluadio` **606 passed in 50.34s**.
+  - 최소 HA (`requirements_test_min.txt`, HA 2026.8.0): `pip check`, `pytest -q tests/components/bluadio` **606 passed in 46.69s**.
+- **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존, 원격 CI/배포. 원격 push·배포 미실시.
+
+### PR #80 독립 리뷰 조치 (H-R1..H-R4, S-R3)
+
+- **H-R1 (정지/AVRCP 경쟁 상태):** `async_media_stop`과 `avrcp_command`가 잠금 획득 뒤 소유자·임대 ID·세대·소스를 재확인해 대기 중 새로 승인된 Sendspin 임대를 해제하지 않도록 수정했다.
+- **H-R2 (MA 안내 방송 대상 검증):** `_validate_ma_target`에서 엔티티 레지스트리 플랫폼(`music_assistant`/`mass`), `unique_id`와 Sendspin `client_id` 일치, 승인 서버 `server_id` 일치, 단일/빈 `group_members`, 비그룹, `supported_features` 정수 및 `PLAY_MEDIA | MEDIA_ANNOUNCE` 지원을 필수화하고 등록 시 저장한 `ma_announce_binding`을 실행 시 재검증한다.
+- **H-R3 (URL 사전 검증 및 경로 고정):** HA가 Sendspin을 선점하기 전에 선점 허용 여부·미디어 URL·고정 경로를 먼저 검증하고, `_start()`에 `pinned_route`와 `resolved_url`을 전달해 다른 프록시로 자동 전환되지 않도록 고정했다.
+- **H-R4 (원자적 설정 이전 및 상태 표시):** `set_speaker_config`가 기존 프록시 비활성화 확인 후 새 프록시를 활성화하며, 활성화 실패 시 롤백하고 비활성화 미확인 시 `bool` 반환(`False` → `deferred`) 및 `SendspinStatus`의 `pending_disable` 상태(EN/KO 번역 동기화)로 정직하게 보고한다.
+- **S-R3 (HA 측 정렬):** `handle_start_requested`에서도 `mpv -> sendspin` 선점 시 `group_scope == "single"`을 확인한다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 5개 파일), `pytest -q tests/components/bluadio` **611 passed in 50.73s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **611 passed in 47.48s**.
+- **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.
+
+### PR #80 2차 독립 리뷰 조치 (H-R5, H-R6)
+
+- **H-R5 (실제 프로토콜 Client ID 및 서버 증명):** `_validate_ma_target()`이 내부 SQLite UUID(`client_id`)가 아닌 실제 Sendspin wire ID(`protocol_client_id`, `identity.peer_id`)만 허용하고 `connected_to_server is True`를 요구한다. 또한 MA 엔티티 속성 또는 config entry(`data`/`options`/`unique_id`)에서 승인 서버 `server_id`의 긍정적 일치가 확인되지 않으면 위임을 차단한다.
+- **H-R6 (응답 유실 시 설정 정합성 복구):** `set_server_config()`/`set_speaker_config()`에서 4xx 외 불확정 실패 시 `GET /v1/sendspin/config`로 실제 상태를 조회한다. 이미 적용된 경우 롤백하지 않고 완료로 처리하며, 확인 불가 시 `pending_apply`(또는 `pending_disable`)를 기록해 `SendspinStatus` 센서(EN/KO 번역 동기화)에 `pending_apply`(`적용 대기`)를 표시하고 `sync_bridge()`에서 재정합한다. 경로 이전 중 기존 프록시 비활성화가 불확정하면 새 프록시를 활성화하지 않는다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **612 passed in 51.85s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **612 passed in 51.08s**.
+- **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.
+
+### PR #80 3차 독립 리뷰 조치 (H-R7, H-R8)
+
+- **H-R7 (미확정 비활성화 경로 보호):** `pending_speaker_disable`에 스피커별 미확정 비활성화 프록시 목록을 영속 저장한다. 별도 호출·재시작 이후에도 신규 프록시 활성화 전에 모든 미확정 이전 경로의 비활성화 확인을 선행하며, 확인 실패 시 새 프록시에 `PUT`을 보내지 않고 거절한다. `sync_bridge()`로 복구 후에만 새 경로 활성화가 허용된다.
+- **H-R8 (`config_revision` 기반 설정 정합성 판별):** 모든 `PUT /v1/sendspin/config`에 고유 `config_revision`(UUID)을 부여·저장하고 `_config_matches_payload()`에서 `GET` 응답의 `config_revision` 일치를 필수화했다. 서버 ID·스피커 설정이 동일한 URL 단독 변경 응답 유실 시에도 기존 설정을 적용 성공으로 오판하지 않고 롤백 또는 `pending_apply`로 유지한다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **614 passed in 50.77s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **614 passed in 50.10s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.
+
+### PR #80 4차 독립 리뷰 조치 (H-R9, S-R12)
+
+- **H-R9 (설정 변경·동기화 직렬화 및 세대 보호):** `SendspinManager`에 `_config_lock`과 `_config_epoch`를 도입해 `set_server_config`/`set_speaker_config`/`cleanup_speaker`/`cleanup_proxy`/`sync_bridge`를 직렬화했다. `sync_bridge`가 네트워크 응답 후에도 `_config_epoch`와 `revisions[bridge_id]`가 최신인지 재검증해, 이전 동기화가 뒤늦게 해제된 프록시를 재활성화하거나 새 작업의 `pending` 기록을 지우지 못하게 차단했다.
+- **S-R12 (HA 측 완료 상태 검증):** `_push_bridge_config()`와 `_config_matches_payload()` 모두에서 `config_status == "applied"`와 `config_revision` 일치를 요구해, `draining`/`applying`/`failed` 상태에서는 비활성화 완료로 인정하거나 다음 프록시를 활성화하지 않는다. 양쪽 `v1.json`을 동기화했다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **616 passed in 50.01s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **616 passed in 49.45s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.
+
+### PR #80 5차 독립 리뷰 조치 (H-R10)
+
+- **H-R10 (설정 적용 응답 계약 강화):** `_config_matches_payload()`에서 `config_status == "applied"`, `enabled`, `config_revision` 필드를 모두 필수 검사하고, `_push_bridge_config()`가 빈 `{}` 또는 불완전한 PUT 응답을 `sendspin_apply_failed`로 거절하도록 수정했다. 회귀 시험 `test_incomplete_put_and_get_config_responses_rejected`를 추가하고 기존 모의 PUT 응답 2건도 `_echo_config(body)`로 맞췄다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 2개 파일), `pytest -q tests/components/bluadio` **617 passed in 52.20s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **617 passed in 47.99s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측. 원격 `Bluadio cross tests`는 서비스 PR #71(`main`) 병합 후 재실행해야 한다.

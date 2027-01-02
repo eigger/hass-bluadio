@@ -272,6 +272,7 @@ class Sessions:
         self.ignored = self.data.setdefault("ignored", {})
         self.levels = self.data.setdefault("levels", {})
         self.updates = self.data.setdefault("updates", {})
+        self.sendspin_config = self.data.setdefault("sendspin", {})
         self.owners = self.data["owners"]
         self.uncertain.update(self.owners)
         self.seen.update(o["lease_id"] for o in self.owners.values())
@@ -326,7 +327,15 @@ class Sessions:
                     continue
                 self.seen.add(lease["lease_id"])
                 self.owners[key] = {
-                    k: lease[k] for k in (*text, "generation", "route_id") if k in lease
+                    k: lease[k]
+                    for k in (
+                        *text,
+                        "generation",
+                        "route_id",
+                        "source",
+                        "source_request_id",
+                    )
+                    if k in lease
                 }
                 self.owners[key]["accepted"] = True
                 self.uncertain.add(key)
@@ -482,6 +491,8 @@ class Sessions:
     async def close(self):
         """Let running operations settle, then forbid writes from this runtime."""
         self.closed = True
+        if (sendspin := getattr(self, "sendspin", None)) is not None:
+            await sendspin.close()
         if (ble := getattr(self, "ble", None)) is not None:
             await ble.close()
         busy = [key for key, lock in self.locks.items() if lock.locked()]
@@ -573,7 +584,15 @@ class Sessions:
     def confirmed(owner, result):
         # A cancellation that reached the bridge before creation has no route.
         required = ("lease_id", "bridge_id", "generation", "device_key")
-        optional = ("speaker_id", "adapter_id", "route_id", "purpose", "controller_id")
+        optional = (
+            "speaker_id",
+            "adapter_id",
+            "route_id",
+            "purpose",
+            "controller_id",
+            "source",
+            "source_request_id",
+        )
         return (
             bool(result)
             and all(result.get(k) == owner[k] for k in required)
@@ -672,11 +691,117 @@ class Sessions:
                         ):
                             bridge.async_update_listeners()
 
+    async def handoff(self, key, target_source, target_request_id=None):
+        """Conditionally release an active playback lease to switch sources.
+
+        Must be called under self.locks[key]. If the service explicitly rejects
+        handoff (409) while the lease remains active, renewal resumes so the
+        protected playback continues undisturbed.
+        """
+        owner = self.owners.get(key)
+        if (
+            not owner
+            or owner.get("purpose") != "playback"
+            or not owner.get("accepted")
+            or key in self.uncertain
+        ):
+            raise BridgeError.translated("sendspin_preemption_blocked")
+        if target_source not in ("mpv", "sendspin"):
+            raise BridgeError.translated("sendspin_preemption_blocked")
+        if target_source == "sendspin" and not target_request_id:
+            raise BridgeError.translated("sendspin_preemption_blocked")
+        req_id = str(uuid4())
+        body = {
+            "request_id": req_id,
+            "controller_id": owner["controller_id"],
+            "device_key": key,
+            "generation": owner["generation"],
+            "target_source": target_source,
+        }
+        if target_source == "sendspin":
+            body["target_request_id"] = target_request_id
+        owner["handoff_request_id"] = req_id
+        self.uncertain.add(key)
+        await self.save()
+        if task := self.renewals.pop(key, None):
+            task.cancel()
+        client = self.client(owner)
+        try:
+            result = await client.request(
+                "POST", f"leases/{owner['lease_id']}/handoff", body
+            )
+        except BridgeError as err:
+            if err.status == 409:
+                # Re-check lease before resuming renewal; only resume if still active.
+                try:
+                    current = await client.request("GET", "leases/" + owner["lease_id"])
+                except BridgeError:
+                    current = None
+                if (
+                    self.confirmed(owner, current)
+                    and current.get("status") == "active"
+                    and not self.closed
+                ):
+                    owner.pop("handoff_request_id", None)
+                    await self.save()
+                    self.uncertain.discard(key)
+                    ttl = current.get("ttl_s")
+                    until = self.hass.loop.time() + (
+                        max(0.0, float(ttl))
+                        if isinstance(ttl, (int, float)) and not isinstance(ttl, bool)
+                        else self.lease_time
+                    )
+                    self.confirm_lease_deadline(
+                        key, owner, current, self.hass.loop.time()
+                    )
+                    self.renewals[key] = self.entry.async_create_background_task(
+                        self.hass, self.renew(key, owner, until), "Bluadio lease"
+                    )
+                    raise BridgeError.translated("sendspin_preemption_blocked") from err
+            raise BridgeError.translated("termination") from err
+        if result and result.get("status") in ("draining", "pending"):
+            try:
+                async with asyncio.timeout(self.confirm_timeout):
+                    delay = 0
+                    while True:
+                        await asyncio.sleep(delay)
+                        state = await client.request(
+                            "GET", "leases/" + owner["lease_id"]
+                        )
+                        if not state or state.get("status") != "draining":
+                            result = {**result, **(state or {})}
+                            break
+                        delay = min(max(delay * 2, 0.1), 1)
+            except TimeoutError:
+                raise BridgeError.translated("switch_timeout") from None
+        if (
+            not self.confirmed(owner, result)
+            or result.get("status") != "released"
+            or result.get("termination_confirmed") is not True
+        ):
+            raise BridgeError.translated("termination")
+        link_preserved = result.get("link_preserved") is True
+        await self.forget(key, owner)
+        return link_preserved
+
     async def acquire(
-        self, key, speaker_id, bridge_id, adapter_id, route=None, *, guard=None
+        self,
+        key,
+        speaker_id,
+        bridge_id,
+        adapter_id,
+        route=None,
+        *,
+        guard=None,
+        source="mpv",
+        source_request_id=None,
     ):
         if self.closed or key in self.owners or bridge_id in self.removing:
             raise BridgeError.translated("stop_first")
+        if source not in ("mpv", "sendspin"):
+            raise BridgeError.translated("lease")
+        if source == "sendspin" and (not route or not source_request_id):
+            raise BridgeError.translated("lease")
         self.check_held(speaker_id)
         # Services reject any generation they have already seen. The clock keeps
         # numbers rising even after records are lost or restored from a backup.
@@ -695,6 +820,9 @@ class Sessions:
         }
         if route:
             owner["route_id"] = route
+            if source == "sendspin":
+                owner["source"] = "sendspin"
+                owner["source_request_id"] = source_request_id
             # Unlike last_played, this includes attempts that never started.
             self.data.setdefault("last_tried", {})[speaker_id] = bridge_id
         else:
@@ -719,6 +847,13 @@ class Sessions:
             or result.get("status") != "active"
             or result.get("purpose") != owner["purpose"]
             or result.get("route_id") != route
+            or (
+                source == "sendspin"
+                and (
+                    result.get("source") != "sendspin"
+                    or result.get("source_request_id") != source_request_id
+                )
+            )
             or self.closed
         ):
             raise BridgeError.translated("lease")

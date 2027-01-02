@@ -79,6 +79,10 @@ Lower the volume and turn on **Sync physical volume** while playing or paused. C
 
 Saving a new **Input device** enables standard keys, buttons, the D-pad and wheel. Use **Keys and buttons** to exclude controls. Enable mouse or trackball movement and analog gamepad axes separately. **Allowed key and button presses are logged in HA Activity.** Do not connect keyboards used for passwords. See [feature settings and diagnostics](GUIDE.md#feature-settings-and-diagnostics).
 
+## Optional Sendspin automatic switching
+
+Sendspin is **disabled by default** on both the proxy and Home Assistant and never auto-enables on upgrade. Under **Configure**, select **Sendspin automatic switching** on a supported proxy to register an approved server (`ws://` or `wss://` URL and server ID). Then configure each speaker in **Audio devices → Configure → device → Sendspin automatic switching** with a single approved route. Idle server connections hold no playback lease. Bidirectional preemption defaults to **off**; when enabled, switching stops existing playback and never auto-resumes if it fails. Group playback, unknown scope, paused playback, announcements, calls, draining states, and routes without `keep_connected` remain protected. While Sendspin is active, use Music Assistant for transport control; individual volume/mute still targets only that speaker. Direct TTS announcements are blocked unless you explicitly approve a non-circular single-speaker Music Assistant entity. Disabling or removing Sendspin keeps existing Bluetooth pairings and Music Assistant entities intact.
+
 <!-- hass-standards:support:start -->
 ## Support
 

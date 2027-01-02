@@ -94,6 +94,9 @@
       "bluetooth_delay": {
         "default": "mdi:timer-outline"
       },
+      "sendspin": {
+        "default": "mdi:cast-audio"
+      },
       "ble_proxy": {
         "default": "mdi:bluetooth-transfer",
         "state": {

@@ -434,7 +434,7 @@ def test_input_flow_translation_keys_present():
 
     root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
     tree = ast.parse((root / "device_flow.py").read_text(encoding="utf-8"))
-    audio_only_steps = {"output", "assist_settings"}
+    audio_only_steps = {"output", "assist_settings", "sendspin_settings"}
     steps, aborts = set(), set()
     for node in ast.walk(tree):
         if (

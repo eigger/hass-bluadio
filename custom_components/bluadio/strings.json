@@ -178,6 +178,24 @@
     },
     "invalid_announcement_options": {
       "message": "Use pause or duck, whole percentages from 0 to 100 and a fade of 0–2000 ms."
+    },
+    "sendspin_not_supported": {
+      "message": "This proxy does not support Sendspin. Update the Bluadio service first."
+    },
+    "sendspin_active": {
+      "message": "Sendspin is currently using this speaker. Stop it in Music Assistant or allow preemption first."
+    },
+    "sendspin_preemption_blocked": {
+      "message": "Current playback is protected and cannot be preempted. Check for group playback, pause, announcement, or call state, preemption settings, and keep connected."
+    },
+    "sendspin_link_lost": {
+      "message": "The speaker disconnected during switching. Previous playback was not restored automatically. Check connection and start again."
+    },
+    "sendspin_announce_blocked": {
+      "message": "Announcements cannot run directly on this speaker during Sendspin playback. Target Music Assistant directly or approve a single-speaker MA announcement entity."
+    },
+    "sendspin_use_ma": {
+      "message": "Use Music Assistant to control Sendspin playback so group playback is protected."
     }
   },
   "config_subentries": {
@@ -385,7 +403,8 @@
             "output": "Audio output",
             "assist_settings": "Configure Assist",
             "remove_device": "Delete device but keep pairing",
-            "reconfigure": "Back to device list"
+            "reconfigure": "Back to device list",
+            "sendspin_settings": "Sendspin automatic switching"
           }
         },
         "roles": {
@@ -402,6 +421,17 @@
           "title": "Delete device but keep pairing",
           "description": "Remove only the Bluadio registration and settings for **{device}**? Bluetooth pairing will be kept. To also remove pairing, cancel and select **Delete** on the device page.",
           "submit": "Delete device only"
+        },
+        "sendspin_settings": {
+          "title": "Sendspin automatic switching",
+          "description": "Keep connected is currently {keep_connected}. Enabling preemption stops existing playback and never auto-resumes if switching fails. Group playback, pause, announcements, and calls remain protected.",
+          "data": {
+            "enabled": "Enable Sendspin for this speaker",
+            "route": "Approved receiver proxy (single route)",
+            "allow_ha_preempt_sendspin": "Allow HA playback to preempt single-speaker Sendspin",
+            "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
+            "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
+          }
         }
       },
       "progress": {
@@ -438,7 +468,8 @@
         "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only.",
         "device_removed": "Registration deleted. Pairing kept.",
-        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying."
+        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying.",
+        "sendspin_not_supported": "This proxy does not support Sendspin."
       },
       "error": {
         "select_controls": "Select at least one control to enable HID input.",
@@ -461,7 +492,10 @@
         "lost": "The proxy lost sight of the speaker before pairing began. Keep it in pairing mode, scan again and choose it right away.",
         "failed_code": "Pairing failed with code `{code}`. Scan and try again. If it keeps failing, include this code in your report.",
         "busy_proxy": "The proxy is playing on another speaker or finishing another job. Stop that playback with the media_player.media_stop action, then try again.",
-        "choose": "Select a device first."
+        "choose": "Select a device first.",
+        "sendspin_not_supported": "This proxy does not support Sendspin.",
+        "sendspin_apply_failed": "Could not apply settings to the proxy.",
+        "sendspin_announce_blocked": "Choose a valid non-Bluadio media_player entity."
       }
     },
     "input": {
@@ -676,7 +710,8 @@
         "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only.",
         "device_removed": "Registration deleted. Pairing kept.",
-        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying."
+        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying.",
+        "sendspin_not_supported": "This proxy does not support Sendspin."
       },
       "error": {
         "select_controls": "Keep at least one input to finish registration.",
@@ -856,6 +891,20 @@
       },
       "physical_volume": {
         "name": "Physical device volume"
+      },
+      "sendspin": {
+        "name": "Sendspin status",
+        "state": {
+          "disabled": "Off",
+          "pending_apply": "Pending apply",
+          "pending_disable": "Pending disable",
+          "not_ready": "Not ready",
+          "ready": "Ready",
+          "awaiting_approval": "Awaiting approval",
+          "starting": "Starting",
+          "playing": "Playing",
+          "error": "Error"
+        }
       }
     },
     "switch": {
@@ -1003,6 +1052,22 @@
           "max_slots": "1–8 simultaneous connections per adapter. Reduce to 1 if playback stalls.",
           "scan_mode": "Auto is recommended for most setups. It saves battery on your Bluetooth devices while still catching new devices and updates quickly."
         }
+      },
+      "proxy_menu": {
+        "title": "Proxy optional features",
+        "menu_options": {
+          "ble_proxy": "Bluetooth proxy (BLE)",
+          "sendspin": "Sendspin automatic switching"
+        }
+      },
+      "sendspin": {
+        "title": "Sendspin server settings",
+        "description": "Connect only to an approved Sendspin server. Disabled by default; idle connections do not hold playback leases.",
+        "data": {
+          "enabled": "Enable Sendspin",
+          "server_url": "Approved server WebSocket URL (ws:// or wss://)",
+          "server_id": "Approved server ID"
+        }
       }
     },
     "error": {
@@ -1010,10 +1075,13 @@
       "ble_apply_failed": "Could not apply BLE settings on the proxy. Check proxy status and adapter availability, then retry.",
       "invalid_slots": "Enter a whole number from 1 to 8.",
       "unsupported_passive": "Passive scanning is unavailable on this adapter. Choose Automatic or Active.",
-      "update_ble_service": "Update the Bluadio service on the proxy before using these settings."
+      "update_ble_service": "Update the Bluadio service on the proxy before using these settings.",
+      "sendspin_invalid": "Enter both a valid ws:// or wss:// server URL and server ID.",
+      "sendspin_apply_failed": "Could not apply Sendspin settings to the proxy. Check connectivity."
     },
     "abort": {
-      "no_proxies": "No proxies are registered."
+      "no_proxies": "No proxies are registered.",
+      "sendspin_not_supported": "This proxy does not support Sendspin."
     }
   },
   "selector": {

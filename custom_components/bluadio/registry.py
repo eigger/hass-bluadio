@@ -34,6 +34,7 @@ MEMBERS = (
     ("sensor", "-output-comparison"),
     ("sensor", "-delay_reporting"),
     ("sensor", "-bluetooth_delay"),
+    ("sensor", "-sendspin"),
 )
 DEVICE_MEMBERS = (
     ("binary_sensor", "-device-connection"),
@@ -561,6 +562,8 @@ async def remove_proxy(runtime, bid):
         ble._unregister_bridge_scanners(bid)
         ble._stop_bridge_ws(bid)
         ble._disconnect_bridge_clients(bid)
+    if (sendspin := getattr(runtime, "sendspin", None)) is not None:
+        await sendspin.cleanup_proxy(bid)
     try:
         await detach(runtime, bid)
     except BridgeError as err:
@@ -693,6 +696,8 @@ async def synchronize(runtime, sid):
     registry = dr.async_get(runtime.hass)
     device = find_device(runtime, sid)
     if deleting and not routes:
+        if (sendspin := getattr(runtime, "sendspin", None)) is not None:
+            await sendspin.cleanup_speaker(sid)
         runtime.ignored[key] = speaker["name"]
         await runtime.save()
         runtime.playlists.pop(sid, None)

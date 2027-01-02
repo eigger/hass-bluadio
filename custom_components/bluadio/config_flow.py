@@ -288,15 +288,24 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             return ble
         return None
 
+    def _sendspin_supported(self, bid):
+        rt = getattr(self.config_entry, "runtime_data", None)
+        ss = getattr(rt, "sendspin", None) if rt else None
+        return bool(ss and ss.supported(bid))
+
     async def async_step_init(self, user_input=None):
         bridges = self._bridges()
         if not bridges:
             return self.async_abort(reason="no_proxies")
         if user_input is not None:
             self._bridge_id = user_input["bridge"]
+            if self._sendspin_supported(self._bridge_id):
+                return await self.async_step_proxy_menu()
             return await self.async_step_ble_proxy()
         if len(bridges) == 1:
             self._bridge_id = next(iter(bridges))
+            if self._sendspin_supported(self._bridge_id):
+                return await self.async_step_proxy_menu()
             return await self.async_step_ble_proxy()
         names = {
             bid: proxy_choice(self.hass, self.config_entry, bid) for bid in bridges
@@ -304,6 +313,65 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({vol.Required("bridge"): vol.In(names)}),
+        )
+
+    async def async_step_proxy_menu(self, user_input=None):
+        return self.async_show_menu(
+            step_id="proxy_menu",
+            menu_options=["ble_proxy", "sendspin"],
+        )
+
+    async def async_step_sendspin(self, user_input=None):
+        bid = self._bridge_id
+        rt = getattr(self.config_entry, "runtime_data", None)
+        ss = getattr(rt, "sendspin", None) if rt else None
+        if not ss or not ss.supported(bid):
+            return self.async_abort(reason="sendspin_not_supported")
+        current = ss.server_config(bid)
+        errors = {}
+        if user_input is not None:
+            enabled = bool(user_input.get("enabled", False))
+            url = (user_input.get("server_url") or "").strip()
+            server_id = (user_input.get("server_id") or "").strip()
+            if enabled:
+                try:
+                    parsed = URL(url)
+                    url_ok = (
+                        parsed.scheme in ("ws", "wss")
+                        and bool(parsed.host)
+                        and parsed.user is None
+                        and parsed.password is None
+                        and not any(ch.isspace() or ord(ch) < 32 for ch in url)
+                        and "#" not in url
+                    )
+                except ValueError:
+                    url_ok = False
+            else:
+                url_ok = True
+            if enabled and (not url_ok or not server_id):
+                errors["base"] = "sendspin_invalid"
+            else:
+                try:
+                    await ss.set_server_config(
+                        bid, enabled=enabled, url=url, server_id=server_id
+                    )
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+                except BridgeError:
+                    errors["base"] = "sendspin_apply_failed"
+        return self.async_show_form(
+            step_id="sendspin",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        "enabled", default=bool(current.get("enabled", False))
+                    ): bool,
+                    vol.Optional("server_url", default=current.get("url", "")): str,
+                    vol.Optional(
+                        "server_id", default=current.get("server_id", "")
+                    ): str,
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_ble_proxy(self, user_input=None):
