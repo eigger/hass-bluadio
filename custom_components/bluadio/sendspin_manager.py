@@ -339,6 +339,47 @@ class SendspinManager:
             return None
         return stream.speakers.get(speaker_id)
 
+    def idle_levels(self, sid):
+        """Only use a connected receiver on the currently approved route."""
+        cfg = self.speaker_config(sid)
+        bid = cfg.get("bridge_id")
+        if not cfg.get("enabled") or not self.supported(bid):
+            return None
+        state = self.speaker_stream_state(sid)
+        if (
+            not state
+            or state.get("state") != "idle"
+            or state.get("lease_id")
+            or not state.get("connected_to_server")
+            or not state.get("ready")
+            or not state.get("connection_epoch")
+            or "volume_revision" not in state
+            or "mute_revision" not in state
+            or not cfg.get("route_id")
+            or state.get("route_id") != cfg["route_id"]
+            or bid in self._config()["pending_disable"]
+            or bid in self._config()["pending_apply"]
+        ):
+            return None
+        return bid, state
+
+    async def set_idle_level(self, sid, command, args):
+        target = self.idle_levels(sid)
+        if not target:
+            return
+        bid, state = target
+        await self.sessions.bridges[bid].client.request(
+            "POST",
+            f"sendspin/speakers/{sid}/commands",
+            {
+                **args,
+                "command": command,
+                "idle": True,
+                "route_id": state["route_id"],
+                "connection_epoch": state["connection_epoch"],
+            },
+        )
+
     def speaker_status(self, speaker_id):
         """Return diagnostic status string without leaking URLs or metadata."""
         cfg = self.speaker_config(speaker_id)

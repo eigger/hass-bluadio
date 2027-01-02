@@ -781,3 +781,9 @@ M1–M5 검증 기록
 - [x] 두 프로젝트의 변경을 함께 사용해 HA 2026.8.0 및 2026.10.4에서 각각 `BLUADIO_TEST_SERVICE=../bluadio PYTHONPATH=.:../bluadio/src python -m pytest -q tests/components/bluadio` 636건 통과. Sendspin 교차 시험 13건에는 실제 HTTP를 통한 초기화 취소, 지연 요청 거절, 안내 시간 초과 응답이 포함된다. Ruff 검사·포맷과 양쪽 v1 예제 일치 확인. 별도 검토자가 안내 수명과 소유권을 재검토했다.
 - [ ] 서비스 main 55c0d88과의 대조 시험에서는 Sendspin 교차 시험 11건 통과, 신규 2건 실패. 서비스 변경 반영 후 main 상대 교차 CI를 재실행한다.
 - [ ] 실제 Music Assistant와 Bluetooth 스피커에서 안내 혼합 및 음소거, 지연을 확인한다.
+
+### Sendspin 재생 시작과 음량 동기화
+
+- [x] 44.1/48kHz 초기 버퍼, 대기·재생 중 음량과 음소거, 연결 세대 검증, 물리 음량 전환과 에코 억제를 반영했다. 독립 검토에서 지적된 필드별 갱신과 동일 음량 재쓰기 문제를 수정했다. 최종 선별 시험에서 Linux 서비스 10건과 HA 통합·교차 시험 7건이 통과했다. Bluetooth와 출력은 모의 환경이다.
+- [ ] 업데이트한 양쪽 구성에서 실제 Music Assistant 재생 시작과 연속 출력, 물리 버튼 및 두 플레이어 간 음량 반영을 확인한다.
+- HA 2026.10.4, Python 3.14와 두 수정본에서 `BLUADIO_TEST_SERVICE=../bluadio PYTHONPATH=.:../bluadio/src python -m pytest -q tests/components/bluadio/test_{sendspin,sendspin_live,volume_sync}.py -k 'live_idle_volume or live_artwork_and_volume or axis_selection or start_preemption_group'` 7건 통과. 이후 서비스만 실기기에서 조정했다. 실제 HA 통합은 기존 버전으로 유지했다.

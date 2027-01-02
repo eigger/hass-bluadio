@@ -469,6 +469,16 @@ class PhysicalVolumeSync(SwitchEntity):
                 )
 
             state = player._reported()
+            if not enable and owner.get("source") == "sendspin":
+                # The normal speaker snapshot can predate a server-side gain change.
+                state = player._sendspin_state() or {}
+                if state.get("lease_id") != owner["lease_id"] or type(
+                    state.get("pcm_volume")
+                ) not in (int, float):
+                    raise BridgeError(
+                        "Sendspin volume unavailable. Stop playback before trying again."
+                    )
+                state = {"volume": state["pcm_volume"]}
             args = (
                 {
                     "volume": report["volume"],

@@ -507,3 +507,9 @@ Sendspin으로 전환할 때 첫 유효 프레임의 재생 시각이 확정되�
 `sendspin_local_announce`가 있는 경우 HA는 장치 잠금 대기 전에 대상을 정하고, 소유권 재확인과 URL 해석 뒤 다시 검사한다. URL 해석과 안내 재생 중에는 장치 잠금을 놓아 음소거를 허용한다. 스피커별 commands 요청의 `announce`에는 `lease_id`, `generation`(상태의 `lease_generation`), `stream_generation`, `announce_epoch`가 필요하다. 서비스는 네 값이 현재 출력과 일치할 때만 시작한다. 음소거와 스트림 초기화는 같은 임대에서도 안내 세대를 변경해 대기 중인 요청을 무효화한다.
 
 음소거, 스트림 교체·취소·종료, 연결 해제 시 로컬 안내를 중단한다. 자동 재시도하지 않는다. 일반 재생과 Sendspin의 안내 프로세스는 별도로 관리한다. 앨범 아트는 메모리에 최대 1 MiB만 유지하고 출력 지연과 추정 근거를 상태로 보고한다.
+
+### Sendspin 수신 버퍼와 음량 제어
+
+PCM 16비트 스테레오의 수신 용량은 529,200바이트로 광고한다. 44.1kHz에서 3초, 48kHz에서 약 2.76초로 6초 제한까지 선행 시간과 패킷 경계를 위한 여유를 둔다. 비정상 시각과 용량 초과 방어는 유지한다.
+
+대기 중 `POST /v1/sendspin/speakers/{id}/commands`의 `volume_set`과 `mute_set`은 `idle=true`, `route_id`, `connection_epoch`가 현재 준비된 단일 경로와 일치하고 임대가 없을 때만 허용한다. 상태의 `volume_revision`과 `mute_revision`은 연결마다 0으로 시작하며 각각 변경된 필드만 반영한다. 재생 중 승인된 장치 제어는 기존 임대 명령과 Bluetooth 연결 세대를 검증한다. 이때 `volume`은 장치 관측값이고 `pcm_volume`은 유지된 소프트웨어 이득이다. 장치 쓰기가 실패해도 다른 출력이나 소프트웨어 이득으로 우회하지 않는다.

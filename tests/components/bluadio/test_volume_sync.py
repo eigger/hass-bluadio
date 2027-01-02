@@ -12,17 +12,21 @@ from custom_components.bluadio.switch import PhysicalVolumeSync
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_use", [True, False])
-async def test_axis_selection_and_unconfirmed_write(monkeypatch, first_use):
+@pytest.mark.parametrize("source", ["mpv", "sendspin"])
+async def test_axis_selection_and_unconfirmed_write(monkeypatch, first_use, source):
     monkeypatch.setattr(
         "custom_components.bluadio.switch.DeviceConnection",
         lambda *_: SimpleNamespace(device_info={}),
     )
     record = {"bridge_id": "bridge", "device_id": "device", "device_key": "key"}
-    owner = {"lease_id": "lease", "command_id": "command"}
+    owner = {"lease_id": "lease", "command_id": "command", "source": source}
     report = {"volume": 0.5, "connection_epoch": "epoch", "volume_axis": "device"}
     player = SimpleNamespace(
         key="key",
         _reported=Mock(return_value={"volume": 0.25}),
+        _sendspin_state=Mock(
+            return_value={"lease_id": "lease", "volume": 0.5, "pcm_volume": 0.19}
+        ),
         async_write_ha_state=Mock(),
     )
     target = (record, player, owner, report)
@@ -79,6 +83,9 @@ async def test_axis_selection_and_unconfirmed_write(monkeypatch, first_use):
     with pytest.raises(BridgeError):
         await switch.async_turn_off()
     assert sessions.command.await_count == 2
+    assert sessions.command.await_args.args[2] == {
+        "volume": 0.19 if source == "sendspin" else 0.25
+    }
 
 
 def test_same_headset_requires_explicit_approval_and_matching_route():

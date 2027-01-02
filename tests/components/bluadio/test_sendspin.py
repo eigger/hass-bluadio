@@ -146,6 +146,11 @@ async def test_sendspin_start_preemption_group_and_announce(
             return state
         if path == "sendspin/config":
             return _echo_config(body)
+        if path == f"sendspin/speakers/{SID}/commands" and body.get("idle"):
+            return {
+                "volume": body.get("volume", 0.5),
+                "muted": body.get("muted", False),
+            }
         if path.endswith("/commands"):
             return {"request_id": body["request_id"]}
         if path == "leases":
@@ -227,6 +232,49 @@ async def test_sendspin_start_preemption_group_and_announce(
         allow_ha_preempt_sendspin=False,
         allow_sendspin_preempt_ha=False,
     )
+    stream = ss.streams[BID]
+    stream.available = True
+    player = rt.players[SID]
+    player._attr_volume_level = 0.15
+    player._attr_is_volume_muted = True
+    levels = stream.speakers[SID] = {
+        "speaker_id": SID,
+        "state": "idle",
+        "route_id": ROUTE,
+        "ready": True,
+        "connected_to_server": True,
+        "connection_epoch": "epoch",
+        "volume_revision": 0,
+        "mute_revision": 0,
+        "volume": 0.5,
+        "muted": False,
+    }
+    stream.changed()
+    assert player.volume_level == 0.15 and player.is_volume_muted
+    levels.update(volume_revision=1, volume=0.23)
+    stream.changed()
+    assert player.volume_level == 0.23 and player.is_volume_muted
+    levels.update(mute_revision=1, muted=False)
+    stream.changed()
+    assert not player.is_volume_muted
+    await player.async_set_volume_level(0.32)
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {
+            "idle": True,
+            "command": "volume_set",
+            "volume": 0.32,
+            "connection_epoch": "epoch",
+            "route_id": ROUTE,
+        },
+    )
+    await player.async_mute_volume(True)
+    assert sent[-1][2]["muted"] is True and not rt.owners
+    levels.update(connection_epoch="reconnect", volume_revision=0, mute_revision=0)
+    stream.changed()
+    assert player.volume_level == 0.32 and player.is_volume_muted
+    stream.speakers.clear()
     # Idle Sendspin start acquires persisted source=sendspin lease.
     await ss.handle_start_requested(
         BID,
