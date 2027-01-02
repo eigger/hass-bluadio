@@ -107,6 +107,11 @@ class Player(MediaPlayerEntity):
         self.async_on_remove(
             lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
         )
+        if sendspin := getattr(self.sessions, "sendspin", None):
+            sendspin.callbacks.append(self.async_write_ha_state)
+            self.async_on_remove(
+                lambda: sendspin.callbacks.remove(self.async_write_ha_state)
+            )
         self.async_on_remove(lambda: self._unregister_player())
         if self.playlist.items and self.key in self.sessions.owners:
             self._metadata(self.playlist.items[self.playlist.index])
@@ -156,8 +161,26 @@ class Player(MediaPlayerEntity):
                     self.hass, self.sessions.save(), "Bluadio levels"
                 )
 
+    def _sendspin_owner(self):
+        owner = self.sessions.owners.get(self.key)
+        return owner if owner and owner.get("source") == "sendspin" else None
+
+    def _sendspin_state(self):
+        sendspin = getattr(self.sessions, "sendspin", None)
+        if not sendspin or not self._sendspin_owner():
+            return None
+        return sendspin.speaker_stream_state(self.unique_id)
+
     @property
     def supported_features(self):
+        if self._sendspin_owner():
+            return (
+                Feature.PLAY_MEDIA
+                | Feature.BROWSE_MEDIA
+                | Feature.VOLUME_SET
+                | Feature.VOLUME_MUTE
+                | Feature.VOLUME_STEP
+            )
         flags = self._base_features
         if self._seekable():
             flags |= Feature.SEEK
@@ -335,10 +358,18 @@ class Player(MediaPlayerEntity):
     def extra_state_attributes(self):
         """The connection belongs to a session, so it is state, not a setting."""
         owner = self.sessions.owners.get(self.key)
-        return {
+        attrs = {
             "proxy": self.sessions.proxy_name(owner["bridge_id"]) if owner else None,
             "busy": bool(not owner and not self.route() and self.route(free=False)),
         }
+        if owner:
+            attrs["playback_source"] = owner.get("source", "mpv")
+            if owner.get("source") == "sendspin":
+                sendspin = getattr(self.sessions, "sendspin", None)
+                attrs["sendspin_group_scope"] = (
+                    sendspin.group_scope(self.unique_id) if sendspin else "unknown"
+                )
+        return attrs
 
     @property
     def state(self):
@@ -347,6 +378,28 @@ class Player(MediaPlayerEntity):
             return MediaPlayerState.IDLE
         if self._held:
             return self._held
+        if owner.get("source") == "sendspin":
+            if self.key in self.sessions.uncertain:
+                return None
+            ss = self._sendspin_state()
+            if not ss:
+                return None
+            pb = ss.get("state")
+            if pb == "playing":
+                if isinstance(ss.get("volume"), (int, float)):
+                    self._attr_volume_level = ss["volume"]
+                if isinstance(ss.get("muted"), bool):
+                    self._attr_is_volume_muted = ss["muted"]
+                self._apply_sendspin_metadata(ss.get("metadata"))
+                return MediaPlayerState.PLAYING
+            if pb in ("awaiting_approval", "starting"):
+                return MediaPlayerState.BUFFERING
+            if pb == "idle":
+                self._metadata(None)
+                return MediaPlayerState.IDLE
+            # Never guess paused vs stopped from server group/update 'stopped' alone.
+            self._metadata(None)
+            return None
         if not self.route():
             return None
         bridge = self.sessions.bridges[owner["bridge_id"]]
@@ -396,6 +449,42 @@ class Player(MediaPlayerEntity):
                 if item.can_play and item.media_content_type.startswith("audio/")
             ]
         )
+
+    def _apply_sendspin_metadata(self, meta):
+        if not isinstance(meta, dict):
+            self._metadata(None)
+            return
+        self._attr_media_title = (
+            meta.get("title") if isinstance(meta.get("title"), str) else None
+        )
+        self._attr_media_artist = (
+            meta.get("artist") if isinstance(meta.get("artist"), str) else None
+        )
+        self._attr_media_album_name = (
+            meta.get("album") if isinstance(meta.get("album"), str) else None
+        )
+        self._attr_media_playlist = None
+        self._attr_media_track = None
+        self._attr_media_image_url = None
+        progress = meta.get("progress")
+        if isinstance(progress, dict):
+            dur_ms = progress.get("track_duration")
+            pos_ms = progress.get("track_progress")
+            self._attr_media_duration = (
+                round(dur_ms / 1000, 3)
+                if type(dur_ms) in (int, float) and dur_ms > 0
+                else None
+            )
+            self._attr_media_position = (
+                round(pos_ms / 1000, 3)
+                if type(pos_ms) in (int, float) and pos_ms >= 0
+                else None
+            )
+            self._attr_media_position_updated_at = dt_util.utcnow()
+        else:
+            self._attr_media_duration = None
+            self._attr_media_position = None
+            self._attr_media_position_updated_at = None
 
     def _metadata(self, item):
         kind, _, extra = item or (None, None, {})
@@ -449,6 +538,23 @@ class Player(MediaPlayerEntity):
             self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
+            owner = self.sessions.owners.get(self.key)
+            if owner and owner.get("source") == "sendspin":
+                sendspin = getattr(self.sessions, "sendspin", None)
+                if announcement is not None:
+                    if not sendspin:
+                        raise BridgeError.translated("sendspin_announce_blocked")
+                    await sendspin.handle_announce(
+                        self.unique_id, self.key, media_type, media_id, supplied
+                    )
+                    return
+                if mode in ("add", "next"):
+                    raise BridgeError.translated("sendspin_use_ma")
+                if not sendspin:
+                    raise BridgeError.translated("sendspin_active")
+                await sendspin.preempt_for_ha(self.unique_id, self.key)
+                self.playlist.receipt = None
+                self.playlist.intent += 1
             active = self.key in self.sessions.owners
             if announcement is not None and active:
                 if not self._extended():
@@ -487,6 +593,8 @@ class Player(MediaPlayerEntity):
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             expected_owner = self.sessions.owners.get(self.key)
+            if expected_owner and expected_owner.get("source") == "sendspin":
+                return False
             if require_idle and expected_owner is not None:
                 return False
             acquiring = False
@@ -736,6 +844,9 @@ class Player(MediaPlayerEntity):
 
     async def _advance(self, step, completed=None, guard=None):
         async with self.sessions.locks[self.key]:
+            owner = getattr(self.sessions, "owners", {}).get(self.key)
+            if owner and owner.get("source") == "sendspin":
+                raise BridgeError.translated("sendspin_use_ma")
             if not self.playlist.items:
                 return
             if guard is not None and not guard():
@@ -801,6 +912,8 @@ class Player(MediaPlayerEntity):
 
     async def async_clear_playlist(self):
         async with self.sessions.locks[self.key]:
+            if self._sendspin_owner():
+                raise BridgeError.translated("sendspin_use_ma")
             self.playlist.items = self.playlist.items[
                 self.playlist.index : self.playlist.index + 1
             ]
@@ -821,6 +934,8 @@ class Player(MediaPlayerEntity):
 
     async def async_select_sound_mode(self, sound_mode):
         async with self.sessions.locks[self.key]:
+            if self._sendspin_owner():
+                raise BridgeError.translated("sendspin_use_ma")
             await self._reconcile_ended()
             if not self._extended() or sound_mode not in self.sound_mode_list:
                 raise BridgeError.translated("player_extension")
@@ -835,6 +950,12 @@ class Player(MediaPlayerEntity):
         async with self.sessions.locks[self.key]:
             await self._reconcile_ended()
             if self.key in self.sessions.owners:
+                owner = self.sessions.owners[self.key]
+                if owner.get("source") == "sendspin" and command not in (
+                    "volume_set",
+                    "mute_set",
+                ):
+                    raise BridgeError.translated("sendspin_use_ma")
                 key, saved = self._volume_sync()
                 if command == "volume_set" and key:
                     await self._set_physical_volume(key, saved, args["volume"])
@@ -973,6 +1094,11 @@ class Player(MediaPlayerEntity):
 
     async def avrcp_command(self, command, guard):
         """Execute at most one verified button action under the playback lock."""
+        owner = getattr(self.sessions, "owners", {}).get(self.key)
+        if owner and owner.get("source") == "sendspin":
+            # Block physical transport buttons on Sendspin sessions until
+            # execution-time single-target scope is proven by the server.
+            return
         if command in ("next", "previous"):
             await self._advance(1 if command == "next" else -1, guard=guard)
             return
@@ -1010,6 +1136,13 @@ class Player(MediaPlayerEntity):
             self.async_write_ha_state()
 
     async def async_media_stop(self):
+        owner = self.sessions.owners.get(self.key)
+        if (
+            owner
+            and owner.get("source") == "sendspin"
+            and self.key not in self.sessions.uncertain
+        ):
+            raise BridgeError.translated("sendspin_use_ma")
         self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
             self.playlist.receipt = None

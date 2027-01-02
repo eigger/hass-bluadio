@@ -75,7 +75,7 @@ class AvrcpManager:
         sid = record.get("speaker_id")
         player = self.sessions.players.get(sid)
         owner = self.sessions.owners.get(record["device_key"])
-        if not player or not owner:
+        if not player or not owner or owner.get("source") == "sendspin":
             return
         received_at = self.sessions.hass.loop.time()
         lease_id, generation = owner.get("lease_id"), owner.get("generation")

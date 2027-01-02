@@ -51,6 +51,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 entities.extend(
                     [DelayReporting(sessions, sid), BluetoothDelay(sessions, sid)]
                 )
+            entities.append(SendspinStatus(sessions, sid))
             async_add_entities(
                 entities,
                 config_subentry_id=sub.subentry_id,
@@ -139,6 +140,61 @@ def supports_device_battery(device):
         and isinstance(enabled, list)
         and "battery" in enabled
     )
+
+
+class SendspinStatus(SensorEntity):
+    """Read-only diagnostic status for optional Sendspin automatic switching."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "sendspin"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, sessions, sid):
+        self.sessions = sessions
+        self.sid = sid
+        self._attr_options = [
+            "disabled",
+            "not_ready",
+            "ready",
+            "awaiting_approval",
+            "starting",
+            "playing",
+            "error",
+        ]
+        self._attr_unique_id = sid + "-sendspin"
+        self._attr_device_info = speaker_device(sessions, sid)
+
+    async def async_added_to_hass(self):
+        for bridge in self.sessions.bridges.values():
+            self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
+        if sendspin := getattr(self.sessions, "sendspin", None):
+            sendspin.callbacks.append(self.async_write_ha_state)
+            self.async_on_remove(
+                lambda: sendspin.callbacks.remove(self.async_write_ha_state)
+            )
+
+    @property
+    def native_value(self):
+        sendspin = getattr(self.sessions, "sendspin", None)
+        return sendspin.speaker_status(self.sid) if sendspin else "disabled"
+
+    @property
+    def extra_state_attributes(self):
+        sendspin = getattr(self.sessions, "sendspin", None)
+        if not sendspin:
+            return {}
+        cfg = sendspin.speaker_config(self.sid)
+        state = sendspin.speaker_stream_state(self.sid) or {}
+        bid = cfg.get("bridge_id")
+        return {
+            "group_scope": sendspin.group_scope(self.sid),
+            "failure_reason": state.get("failure_reason"),
+            "approved_proxy": self.sessions.proxy_name(bid)
+            if bid and bid in self.sessions.bridges
+            else None,
+        }
 
 
 class DeviceBattery(SensorEntity):

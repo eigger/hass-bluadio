@@ -14,6 +14,7 @@ _FEATURES = (
     "output_recovery",
     "finite_headset_resume",
     "self_update",
+    "sendspin",
 )
 
 
@@ -53,6 +54,11 @@ async def async_get_config_entry_diagnostics(hass, entry):
                         "last_advertisement_age_s",
                     )
                 },
+                "sendspin": (
+                    sessions.sendspin.diagnostics(key)
+                    if getattr(sessions, "sendspin", None)
+                    else {"supported": False, "enabled": False, "stream_online": False}
+                ),
                 "device_stream_online": bool(stream and stream.available),
                 "devices": [
                     {

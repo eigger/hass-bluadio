@@ -256,6 +256,7 @@ If a microphone request loses its connection, reconnect the original proxy. With
 | Input device triggers | New input devices allow standard keys, buttons, the D-pad and wheel by default. Choose exclusions in **Keys and buttons**. |
 | Mouse or trackball movement and analog gamepad axes | These start off. Enable movement or individual axes as needed. |
 | Same-headset Assist during playback | Approve microphone capture and profile switching separately. Automatic resumption requires proxy support and a ready track. |
+| Sendspin automatic switching | Disabled by default. Requires service `sendspin` capability, an approved server (`ws://` or `wss://` URL + server ID), one approved route per speaker, and connected output (`keep_connected` required for preemption). |
 
 Update the service first, then the HA integration. Keep existing pairings. Availability depends on proxy and device support and user approval.
 

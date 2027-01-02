@@ -1189,9 +1189,28 @@
       "avrcp",
       "hid_input",
       "audio_input",
-      "output_recovery"
+      "output_recovery",
+      "device_volume"
     ],
     "http": {
+      "POST /v1/speakers/{speaker_id}/commands (device volume)": {
+        "body": {
+          "lease_id": "00000000-0000-4000-8000-000000000005",
+          "generation": 2,
+          "command_seq": 2,
+          "request_id": "00000000-0000-4000-8000-000000000108",
+          "command": "volume_set",
+          "args": {
+            "volume_axis": "device",
+            "connection_epoch": "00000000-0000-4000-8000-000000000010",
+            "volume": 0.25
+          }
+        },
+        "status": 202,
+        "response": {
+          "request_id": "00000000-0000-4000-8000-000000000108"
+        }
+      },
       "POST /v1/scans (devices)": {
         "body": {
           "adapter_id": "adapter-demo",
@@ -2163,7 +2182,7 @@
         "response": {
           "error_code": "volume_axis_locked",
           "retryable": false,
-          "recovery": "Absolute volume write is disabled until verified on hardware and effective volume preservation is confirmed."
+          "recovery": "Use an active Bluetooth output with AVRCP volume support or select MPV."
         }
       },
       {
@@ -2202,7 +2221,7 @@
         "response": {
           "error_code": "same_headset_unsupported",
           "retryable": false,
-          "recovery": "Stop playback on this headset/adapter before starting microphone capture. Same-headset A2DP-to-HFP switching is not enabled in this build."
+          "recovery": "Stop playback on this headset/adapter before starting microphone capture. Release the playback lease before retrying."
         }
       },
       {
@@ -2235,6 +2254,242 @@
           "error_code": "storage_error",
           "retryable": true,
           "recovery": "Check disk space and database permissions, then retry."
+        }
+      }
+    ]
+  },
+  "sendspin": {
+    "http": {
+      "GET /v1/sendspin/config": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "enabled": false,
+          "server": null,
+          "speakers": {}
+        }
+      },
+      "PUT /v1/sendspin/config": {
+        "body": {
+          "enabled": false,
+          "server": null,
+          "speakers": {}
+        },
+        "status": 200,
+        "response": {
+          "enabled": false,
+          "server": null,
+          "speakers": {}
+        }
+      },
+      "GET /v1/sendspin/state": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "enabled": false,
+          "server_id": null,
+          "speakers": []
+        }
+      },
+      "GET /v1/sendspin/events": {
+        "body": null,
+        "status": 101,
+        "response": null
+      },
+      "POST /v1/sendspin/requests/{request_id}/reject": {
+        "body": {
+          "reason": "preemption_disabled"
+        },
+        "status": 200,
+        "response": {
+          "request_id": "00000000-0000-4000-8000-000000000090",
+          "status": "rejected"
+        }
+      },
+      "POST /v1/sendspin/speakers/{speaker_id}/commands": {
+        "body": {
+          "command": "volume_set",
+          "volume": 0.4
+        },
+        "status": 200,
+        "response": {
+          "volume": 0.4,
+          "muted": false
+        }
+      },
+      "POST /v1/leases (sendspin)": {
+        "body": {
+          "controller_id": "00000000-0000-4000-8000-000000000002",
+          "bridge_id": "00000000-0000-4000-8000-000000000001",
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "device_key": "abababababababababababababababababababababababababababababababab",
+          "adapter_id": "adapter-demo",
+          "lease_id": "00000000-0000-4000-8000-000000000091",
+          "generation": 3,
+          "purpose": "playback",
+          "route_id": "00000000-0000-4000-8000-000000000004",
+          "request_id": "00000000-0000-4000-8000-000000000092",
+          "source": "sendspin",
+          "source_request_id": "00000000-0000-4000-8000-000000000090"
+        },
+        "status": 201,
+        "response": {
+          "controller_id": "00000000-0000-4000-8000-000000000002",
+          "bridge_id": "00000000-0000-4000-8000-000000000001",
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "device_key": "abababababababababababababababababababababababababababababababab",
+          "adapter_id": "adapter-demo",
+          "lease_id": "00000000-0000-4000-8000-000000000091",
+          "generation": 3,
+          "purpose": "playback",
+          "route_id": "00000000-0000-4000-8000-000000000004",
+          "source": "sendspin",
+          "source_request_id": "00000000-0000-4000-8000-000000000090",
+          "status": "active",
+          "ttl_s": 15,
+          "termination_confirmed": false
+        }
+      },
+      "POST /v1/leases/{lease_id}/handoff": {
+        "body": {
+          "request_id": "00000000-0000-4000-8000-000000000093",
+          "controller_id": "00000000-0000-4000-8000-000000000002",
+          "device_key": "abababababababababababababababababababababababababababababababab",
+          "generation": 2,
+          "target_source": "sendspin",
+          "target_request_id": "00000000-0000-4000-8000-000000000090"
+        },
+        "status": 200,
+        "response": {
+          "controller_id": "00000000-0000-4000-8000-000000000002",
+          "bridge_id": "00000000-0000-4000-8000-000000000001",
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "device_key": "abababababababababababababababababababababababababababababababab",
+          "adapter_id": "adapter-demo",
+          "route_id": "00000000-0000-4000-8000-000000000004",
+          "purpose": "playback",
+          "generation": 2,
+          "lease_id": "00000000-0000-4000-8000-000000000005",
+          "request_id": "00000000-0000-4000-8000-000000000093",
+          "target_source": "sendspin",
+          "status": "released",
+          "termination_confirmed": true,
+          "link_preserved": true,
+          "error_code": null
+        }
+      }
+    },
+    "events": [
+      {
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "sequence": 1,
+        "type": "sendspin.snapshot",
+        "data": {
+          "enabled": false,
+          "server_id": null,
+          "speakers": []
+        }
+      },
+      {
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "sequence": 2,
+        "type": "sendspin.start_requested",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "data": {
+          "request_id": "00000000-0000-4000-8000-000000000090",
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "route_id": "00000000-0000-4000-8000-000000000004",
+          "adapter_id": "adapter-demo",
+          "device_key": "abababababababababababababababababababababababababababababababab",
+          "server_id": "server-demo",
+          "stream_generation": 1,
+          "connection_epoch": "00000000-0000-4000-8000-000000000094",
+          "lead_time_ms": 800.0,
+          "preempting": false,
+          "group_scope": "single",
+          "expires_in_s": 0.8
+        }
+      },
+      {
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "sequence": 3,
+        "type": "sendspin.state_changed",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "data": {
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "state": "playing",
+          "group_scope": "single"
+        }
+      },
+      {
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "sequence": 4,
+        "type": "sendspin.stream_ended",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "data": {
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "stream_generation": 1
+        }
+      },
+      {
+        "epoch": "00000000-0000-4000-8000-00000000000c",
+        "sequence": 5,
+        "type": "sendspin.error",
+        "speaker_id": "00000000-0000-4000-8000-000000000003",
+        "data": {
+          "speaker_id": "00000000-0000-4000-8000-000000000003",
+          "error_code": "sendspin_lead_time_insufficient"
+        }
+      }
+    ],
+    "errors": [
+      {
+        "status": 422,
+        "response": {
+          "error_code": "sendspin_unapproved",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "sendspin_not_ready",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "sendspin_request_expired",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "sendspin_lead_time_insufficient",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "preemption_blocked",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "group_scope_blocked",
+          "retryable": false
+        }
+      },
+      {
+        "status": 409,
+        "response": {
+          "error_code": "source_mismatch",
+          "retryable": false
         }
       }
     ]

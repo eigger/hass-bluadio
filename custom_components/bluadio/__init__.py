@@ -33,6 +33,7 @@ from .registry import (
     schedule_sync,
     setup_proxies,
 )
+from .sendspin_manager import SendspinManager
 from .sessions import Sessions
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -65,6 +66,7 @@ async def async_setup_entry(hass, entry):
     await asyncio.gather(*(bridge.async_refresh() for bridge in bridges.values()))
     entry.runtime_data = Sessions(hass, entry, bridges)
     entry.runtime_data.ble = BleProxyManager(entry.runtime_data)
+    entry.runtime_data.sendspin = SendspinManager(entry.runtime_data)
     setup_proxies(entry.runtime_data)
     await entry.runtime_data.load()
     entry.runtime_data.device_callbacks = []
@@ -87,6 +89,7 @@ async def async_setup_entry(hass, entry):
         for bid, bridge in bridges.items()
     }
     await entry.runtime_data.ble.start()
+    entry.runtime_data.sendspin.start()
     # Remove the single speaker prompt left by older versions.
     persistent_notification.async_dismiss(hass, DOMAIN)
     # Move registry records before loading the platforms.
@@ -121,6 +124,10 @@ async def async_setup_entry(hass, entry):
             if ble := getattr(entry.runtime_data, "ble", None):
                 entry.async_create_background_task(
                     hass, ble.sync_bridge(bid), "Bluadio BLE sync"
+                )
+            if sendspin := getattr(entry.runtime_data, "sendspin", None):
+                entry.async_create_background_task(
+                    hass, sendspin.sync_bridge(bid), "Bluadio Sendspin sync"
                 )
 
         entry.async_on_unload(bridge.async_add_listener(_on_bridge))
