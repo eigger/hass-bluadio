@@ -9,11 +9,13 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
+from .error_sensor import LastErrorTime
 from .registry import (
     AUDIO,
     PROXY,
     SPEAKER,
     device_subentry,
+    device_uses_speaker,
     group,
     proxy_label,
     speaker_device,
@@ -47,11 +49,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 OutputAudio(sessions, sid, kind),
                 OutputComparison(sessions, sid, kind),
             ]
+            if sid not in sessions.error_listeners:
+                entities.append(LastErrorTime(sessions, sid, SPEAKER))
             if not kind:
                 entities.extend(
                     [DelayReporting(sessions, sid), BluetoothDelay(sessions, sid)]
                 )
             entities.append(SendspinStatus(sessions, sid))
+            entities.extend(
+                PlaybackMetric(sessions, sid, name)
+                for name in ("buffer_ms", "late_chunks", "cache_pauses")
+            )
             async_add_entities(
                 entities,
                 config_subentry_id=sub.subentry_id,
@@ -61,8 +69,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if sub := group(entry, PROXY):
             async_add_entities(
                 [
-                    kind(sessions, bid)
-                    for kind in (Address, Adapter, ActiveSpeaker, BleProxyStatus)
+                    Address(sessions, bid),
+                    Adapter(sessions, bid),
+                    ActiveSpeaker(sessions, bid),
+                    BleProxyStatus(sessions, bid),
+                    LastErrorTime(sessions, bid, PROXY),
                 ],
                 config_subentry_id=sub.subentry_id,
             )
@@ -76,9 +87,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     added_devices = set()
     added_volumes = set()
+    added_errors = set()
 
     def discover_batteries():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
+            if key not in added_errors and not device_uses_speaker(sessions, record):
+                added_errors.add(key)
+                async_add_entities(
+                    [LastErrorTime(sessions, key, "bluetooth")],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
             stream = sessions.device_streams.get(record["bridge_id"])
             device = (
                 stream.devices.get(record["device_id"])
@@ -114,6 +132,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added_devices
             if registry.async_get_entity_id("sensor", DOMAIN, key + "-battery")
+        )
+        added_errors.intersection_update(
+            key
+            for key in added_errors
+            if registry.async_get_entity_id("sensor", DOMAIN, key + "-last-error-at")
         )
         added_volumes.intersection_update(
             key
@@ -660,7 +683,7 @@ class DelaySensor(SensorEntity):
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
 
-    def report(self):
+    def active_route(self):
         speaker = self.sessions.entry.data["speakers"].get(self.sid, {})
         owner = self.sessions.owners.get(speaker.get("device_key"))
         rows = [
@@ -677,12 +700,43 @@ class DelaySensor(SensorEntity):
         ]
         playing = [r for r in rows if r.get("playback") in ("playing", "paused")]
         rows = playing or rows
-        report = rows[0].get("a2dp_delay") if len(rows) == 1 else None
+        return rows[0] if len(rows) == 1 else {}
+
+    def report(self):
+        report = self.active_route().get("a2dp_delay")
         return (
             report
             if isinstance(report, dict) and report.get("reporting") == "available"
             else {}
         )
+
+
+class PlaybackMetric(DelaySensor):
+    """Show only measurements for the current playback source."""
+
+    def __init__(self, sessions, sid, name):
+        self._attr_translation_key = name
+        super().__init__(sessions, sid)
+        if name == "buffer_ms":
+            self._attr_native_unit_of_measurement = "ms"
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_device_class = SensorDeviceClass.DURATION
+
+    @property
+    def native_value(self):
+        row = self.active_route()
+        source = row.get("source")
+        metrics = row.get("playback_metrics")
+        if (
+            row.get("playback") not in ("playing", "buffering", "paused")
+            or source not in ("sendspin", "mpv")
+            or not isinstance(metrics, dict)
+            or (self.translation_key == "late_chunks" and source != "sendspin")
+            or (self.translation_key == "cache_pauses" and source != "mpv")
+        ):
+            return None
+        value = metrics.get(self.translation_key)
+        return value if type(value) is int and value >= 0 else None
 
 
 class DelayReporting(DelaySensor):

@@ -114,6 +114,8 @@ class SendspinStream:
             if sid in self.speakers:
                 updated = dict(self.speakers[sid])
                 updated["failure_reason"] = data.get("error_code")
+                if "last_error" in data:
+                    updated["last_error"] = data["last_error"]
                 self.speakers[sid] = updated
                 self.changed()
             return True
@@ -447,6 +449,72 @@ class SendspinManager:
         ):
             return None
         return bid, state
+
+    def idle_controller(self, sid):
+        """Return an approved idle receiver that accepts controller commands."""
+        target = self.idle_levels(sid)
+        if not target:
+            return None
+        bid, state = target
+        if (
+            state.get("controller_active") is not True
+            or not state.get("group_id")
+            or not isinstance(state.get("supported_commands"), list)
+        ):
+            return None
+        return bid, state
+
+    async def send_command(self, speaker_id, device_key, command, **kwargs):
+        """Forward a supported controller command during active Sendspin playback."""
+        owner = self.sessions.owners.get(device_key)
+        if (
+            not owner
+            or owner.get("source") != "sendspin"
+            or owner.get("speaker_id") != speaker_id
+            or device_key in self.sessions.uncertain
+        ):
+            raise BridgeError.translated("sendspin_use_ma")
+        state = self.speaker_stream_state(speaker_id)
+        if (
+            not isinstance(state, dict)
+            or state.get("controller_active") is not True
+            or not state.get("group_id")
+            or not state.get("connection_epoch")
+            or command not in (state.get("supported_commands") or [])
+        ):
+            raise BridgeError.translated("sendspin_use_ma")
+        await self.sessions.bridges[owner["bridge_id"]].client.request(
+            "POST",
+            f"sendspin/speakers/{speaker_id}/commands",
+            {
+                **kwargs,
+                "command": command,
+                "lease_id": owner["lease_id"],
+                "generation": owner["generation"],
+                "group_id": state["group_id"],
+                "connection_epoch": state["connection_epoch"],
+            },
+        )
+
+    async def send_idle_command(self, sid, command, **kwargs):
+        """Forward a supported controller command to an idle Sendspin receiver."""
+        target = self.idle_controller(sid)
+        if not target or command not in target[1]["supported_commands"]:
+            return False
+        bid, state = target
+        await self.sessions.bridges[bid].client.request(
+            "POST",
+            f"sendspin/speakers/{sid}/commands",
+            {
+                **kwargs,
+                "command": command,
+                "idle": True,
+                "group_id": state["group_id"],
+                "route_id": state["route_id"],
+                "connection_epoch": state["connection_epoch"],
+            },
+        )
+        return True
 
     async def set_idle_level(self, sid, command, args):
         target = self.idle_levels(sid)
@@ -1165,13 +1233,6 @@ class SendspinManager:
                 if not cfg.get("allow_sendspin_preempt_ha"):
                     await self._reject(bridge_id, req_id, "preemption_disabled")
                     return
-                stream_state = self.speaker_stream_state(sid)
-                if event.get("group_scope") != "single" or (
-                    stream_state is not None
-                    and stream_state.get("group_scope") != "single"
-                ):
-                    await self._reject(bridge_id, req_id, "preemption_blocked")
-                    return
                 player = self.sessions.players.get(sid)
                 if device_key in self.sessions.uncertain or (
                     player is not None and player.state == "paused"
@@ -1318,11 +1379,7 @@ class SendspinManager:
         cfg = self.speaker_config(speaker_id)
         target = cfg.get("ma_announce_entity_id")
         binding = cfg.get("ma_announce_binding")
-        if (
-            not target
-            or not isinstance(binding, dict)
-            or self.group_scope(speaker_id) != "single"
-        ):
+        if not target or not isinstance(binding, dict):
             raise BridgeError.translated("sendspin_announce_blocked")
         self._validate_ma_target(
             speaker_id,

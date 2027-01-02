@@ -1015,6 +1015,124 @@ def test_compare_24bit_packing(fmt):
     assert compare_output({**audio, "format": "S32LE"}, "USB DAC") == "mismatch"
 
 
+async def test_last_error_time_and_device_diagnostics(hass, old, contract):
+    from copy import deepcopy
+    from datetime import datetime
+
+    from custom_components.bluadio.error_sensor import observe_failure
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    state = old.peer.state["speakers"][0]
+    registry = er.async_get(hass)
+
+    def reading(uid):
+        entity = registry.async_get_entity_id(
+            "sensor", "bluadio", uid + "-last-error-at"
+        )
+        return hass.states.get(entity)
+
+    assert reading(SID).state == "unknown"
+    assert reading(old.bid).state == "unknown"
+    state["last_error"] = {"code": "timeout", "operation": "command", "at": 1700000000}
+    await bridge.async_refresh()
+    assert datetime.fromisoformat(reading(SID).state).timestamp() == 1700000000
+    assert reading(SID).attributes["error_code"] == "timeout"
+    del state["last_error"]
+    await bridge.async_refresh()
+    assert datetime.fromisoformat(reading(SID).state).timestamp() == 1700000000
+
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    key = old.bid + "/" + device["device_id"]
+    record = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+    }
+    rt.data.setdefault("bluetooth_devices", {})[key] = record
+    device["last_error"] = {
+        "code": "private-detail",
+        "operation": "private-detail",
+        "at": 1700000001,
+    }
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+    await hass.async_block_till_done()
+    assert reading(key).attributes["error_code"] == "other"
+    assert "private-detail" not in str(reading(key).attributes)
+    with pytest.raises(BridgeError):
+        async with observe_failure(rt, key, "settings"):
+            err = BridgeError("private-detail")
+            err.status = 409
+            err.code = "stale_revision"
+            raise err
+    assert reading(key).attributes["http_status"] == 409
+    assert reading(key).attributes["operation"] == "settings"
+    assert reading(key).attributes["error_code"] == "stale_revision"
+    rt.device_changed()
+    assert reading(key).attributes["operation"] == "settings"
+
+    from custom_components.bluadio.registry import SPEAKER, link
+
+    previous_id = reading(key).entity_id
+    promoted = "new-output"
+    record["speaker_id"] = promoted
+    speakers = dict(entry.data["speakers"])
+    speakers[promoted] = {**speakers[SID], "device_key": record["device_key"]}
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": speakers}
+    )
+    link(rt, promoted)
+    for add in rt.adders[SPEAKER]:
+        add(promoted)
+    await hass.async_block_till_done()
+    assert reading(promoted).entity_id == previous_id
+    assert reading(promoted).attributes["operation"] == "settings"
+    assert not registry.async_get_entity_id("sensor", "bluadio", key + "-last-error-at")
+
+
+async def test_playback_metrics_follow_source(hass, old):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    state = old.peer.state["speakers"][0]
+    registry = er.async_get(hass)
+
+    def readings():
+        return [
+            hass.states.get(
+                registry.async_get_entity_id("sensor", "bluadio", SID + "-" + name)
+            ).state
+            for name in ("buffer_ms", "late_chunks", "cache_pauses")
+        ]
+
+    assert readings() == ["unknown"] * 3
+    state.update(
+        connection="connected",
+        playback="playing",
+        source="sendspin",
+        playback_metrics={"buffer_ms": 725, "late_chunks": 3},
+    )
+    await bridge.async_refresh()
+    assert readings() == ["725", "3", "unknown"]
+    state.update(
+        playback="buffering",
+        source="mpv",
+        playback_metrics={"buffer_ms": 0, "cache_pauses": 1},
+    )
+    await bridge.async_refresh()
+    assert readings() == ["0", "unknown", "1"]
+    state.update(playback="idle")
+    await bridge.async_refresh()
+    assert readings() == ["unknown"] * 3
+
+
 async def test_delay_reports(hass, old):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)

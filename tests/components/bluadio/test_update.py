@@ -458,43 +458,13 @@ async def test_error_survives_idle_without_duplicate_alerts(hass, offer, monkeyp
     offer.report.update(request_id="one", status="failed", error_code="download_failed")
     await bridge.async_refresh()
     await bridge.async_refresh()
-    issue = registry.async_get_issue("bluadio", key)
-    assert issue.is_persistent and issue.translation_key == "download_failed"
+    assert registry.async_get_issue("bluadio", key) is None
+    assert offer.last_update_error == "download_failed"
     offer.report.update(status="idle", latest_version="0.14.0")
     await bridge.async_refresh()
-    assert registry.async_get_issue("bluadio", key)
-    notify.assert_called_once()
-    offer.report.update(status="failed", request_id="two", error_code="private-detail")
+    assert offer.last_update_error == "download_failed"
+    offer.report.update(status="rolled_back", error_code="health_check_failed")
     await bridge.async_refresh()
-    assert notify.call_count == 2
-    assert "private-detail" not in str(notify.call_args)
-    offer.report.update(status="succeeded", request_id="three", error_code=None)
-    await bridge.async_refresh()
+    assert offer.last_update_error == "health_check_failed"
     assert registry.async_get_issue("bluadio", key) is None
-
-
-async def test_manual_rollback_clears_failure_without_another_warning(
-    hass, offer, monkeypatch
-):
-    from unittest.mock import Mock
-
-    from homeassistant.helpers import issue_registry as ir
-
-    from custom_components.bluadio import update_issues
-
-    bridge = offer.coordinator
-    key = f"bluadio_update_{bridge.bridge_id}"
-    notify = Mock()
-    monkeypatch.setattr(update_issues.persistent_notification, "async_create", notify)
-    offer.report.update(
-        request_id="one", status="rolled_back", error_code="health_check_failed"
-    )
-    await bridge.async_refresh()
-    assert ir.async_get(hass).async_get_issue("bluadio", key)
-    offer.report.update(request_id="two", status="rolled_back", error_code=None)
-    await bridge.async_refresh()
-    assert ir.async_get(hass).async_get_issue("bluadio", key) is None
-    offer.report.update(status="idle")
-    await bridge.async_refresh()
-    notify.assert_called_once()
-    assert ir.async_get(hass).async_get_issue("bluadio", key) is None
+    notify.assert_not_called()

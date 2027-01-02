@@ -31,37 +31,7 @@
       "volume_changed": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
     }
   },
-  "issues": {
-    "volume_consent": {
-      "title": "물리 음량 동기화 확인 · {device}",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "물리 음량 동기화 확인 · {device}",
-            "description": "장치 자체의 음량이 바뀌어 갑자기 큰 소리가 날 수 있습니다. 먼저 음량을 낮추세요. 제출하면 현재 재생에 동기화를 켜고 이 장치의 동의를 기억합니다."
-          }
-        },
-        "abort": {
-          "volume_changed": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
-        }
-      }
-    },
-    "download_failed": {
-      "title": "{proxy} 서비스 업데이트 실패",
-      "description": "이전 다운로드가 실패했습니다({code}). 프록시 인터넷 연결을 확인하고 재생을 정지하세요. 업데이트 확인을 누른 뒤 표시된 버전을 확인하고 설치하세요."
-    },
-    "update_failed": {
-      "title": "{proxy} 서비스 업데이트 실패",
-      "description": "프록시에서 설치 버전과 이전 업데이트 결과({code})를 확인하세요. 복구에 실패했다면 파일을 보존하세요. 결과가 불확실하면 설치를 반복하지 마세요."
-    }
-  },
   "exceptions": {
-    "volume_consent": {
-      "message": "설정 → 시스템 → 수리에서 물리 음량 동기화를 확인하세요."
-    },
-    "volume_changed": {
-      "message": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
-    },
     "update_blocked": {
       "message": "media_player.media_stop 액션으로 정지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
     },
@@ -425,11 +395,11 @@
         },
         "sendspin_settings": {
           "title": "Sendspin 자동 전환 설정",
-          "description": "현재 블루투스 연결 유지 설정: {keep_connected}. 로컬 안내 방송을 지원하는 프록시는 Sendspin 재생 중 음악을 자동으로 낮추고 TTS·알림음을 혼합합니다. 현재 Sendspin 규격은 단일 스피커 범위를 증명할 수 없어 선점과 MA 위임 옵션은 기본으로 숨깁니다.",
+          "description": "현재 블루투스 연결 유지 설정: {keep_connected}. 로컬 안내 방송을 지원하는 프록시는 Sendspin 재생 중 음악을 자동으로 낮추고 TTS·알림음을 혼합합니다. 재생 제어와 AVRCP 미디어 버튼은 그룹 여부를 가리지 않고 현재 Sendspin 세션을 제어합니다.",
           "data": {
             "enabled": "이 스피커에 Sendspin 사용",
             "route": "승인된 수신 프록시 (단일 경로)",
-            "allow_ha_preempt_sendspin": "HA 재생이 Sendspin 단독 재생 선점 허용",
+            "allow_ha_preempt_sendspin": "HA 재생이 Sendspin 재생 선점 허용",
             "allow_sendspin_preempt_ha": "Sendspin이 HA 재생 선점 허용",
             "ma_announce_entity_id": "안내 방송 위임용 Music Assistant 엔티티 (선택)"
           }
@@ -465,7 +435,7 @@
         "no_devices": "등록된 Bluetooth 장치가 없습니다.",
         "cancelled": "취소했습니다.",
         "settings_unavailable": "장치 상태를 확인할 수 없습니다. 프록시를 복구하세요.",
-        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
+        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 설정을 다시 여세요. 미디어 버튼 제어가 중단되면 버튼 모드를 확인하세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
         "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
@@ -711,7 +681,7 @@
         "no_devices": "등록된 Bluetooth 장치가 없습니다.",
         "cancelled": "취소했습니다.",
         "settings_unavailable": "장치 상태를 확인할 수 없습니다. 프록시를 복구하세요.",
-        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
+        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 설정을 다시 여세요. 미디어 버튼 제어가 중단되면 버튼 모드를 확인하세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
         "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
@@ -880,6 +850,18 @@
           "fallback": "기본 출력 설정 사용",
           "restore_failed": "출력 설정 복원 실패"
         }
+      },
+      "last_error_at": {
+        "name": "마지막 오류 시각"
+      },
+      "buffer_ms": {
+        "name": "재생 버퍼 잔량"
+      },
+      "late_chunks": {
+        "name": "Sendspin 지연 폐기 횟수"
+      },
+      "cache_pauses": {
+        "name": "mpv 버퍼 대기 횟수"
       },
       "delay_reporting": {
         "name": "Bluetooth 지연 보고 지원",

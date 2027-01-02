@@ -31,37 +31,7 @@
       "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
     }
   },
-  "issues": {
-    "volume_consent": {
-      "title": "Confirm physical volume sync for {device}",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm physical volume sync for {device}",
-            "description": "The device itself may become loud. Lower the volume first. Submit to enable sync for this playback session and remember consent for this device."
-          }
-        },
-        "abort": {
-          "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
-        }
-      }
-    },
-    "download_failed": {
-      "title": "Service update failed on {proxy}",
-      "description": "The previous download failed ({code}). Check the proxy network and stop playback. Check for updates and confirm the displayed version before installing."
-    },
-    "update_failed": {
-      "title": "Service update failed on {proxy}",
-      "description": "Check the installed version and previous update result ({code}) on the proxy. Keep all files if recovery failed. Do not repeat an unconfirmed install."
-    }
-  },
   "exceptions": {
-    "volume_consent": {
-      "message": "Confirm physical volume sync in Settings → System → Repairs."
-    },
-    "volume_changed": {
-      "message": "Cannot confirm the output. Stop playback and start a new session before retrying."
-    },
     "update_blocked": {
       "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
     },
@@ -425,11 +395,11 @@
         },
         "sendspin_settings": {
           "title": "Sendspin automatic switching",
-          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Preemption and Music Assistant delegation stay hidden until the Sendspin protocol can prove single-speaker scope.",
+          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Playback controls and AVRCP media buttons control the active Sendspin session (including groups).",
           "data": {
             "enabled": "Enable Sendspin for this speaker",
             "route": "Approved receiver proxy (single route)",
-            "allow_ha_preempt_sendspin": "Allow HA playback to preempt single-speaker Sendspin",
+            "allow_ha_preempt_sendspin": "Allow HA playback to preempt Sendspin",
             "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
             "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
           }
@@ -465,7 +435,7 @@
         "no_devices": "No Bluetooth devices are registered.",
         "cancelled": "Cancelled.",
         "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
-        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
+        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings. If media control stopped, check the media button mode.",
         "settings_saved": "Device settings saved.",
         "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
         "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
@@ -711,7 +681,7 @@
         "no_devices": "No Bluetooth devices are registered.",
         "cancelled": "Cancelled.",
         "settings_unavailable": "Device state is unavailable. Restore the proxy connection.",
-        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings.",
+        "settings_unknown": "Settings could not be confirmed. Check proxy state and reopen settings. If media control stopped, check the media button mode.",
         "settings_saved": "Device settings saved.",
         "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
         "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
@@ -880,6 +850,18 @@
           "fallback": "Using default settings",
           "restore_failed": "Output settings restore failed"
         }
+      },
+      "last_error_at": {
+        "name": "Last error time"
+      },
+      "buffer_ms": {
+        "name": "Playback buffer"
+      },
+      "late_chunks": {
+        "name": "Sendspin late chunks dropped"
+      },
+      "cache_pauses": {
+        "name": "mpv cache pauses"
       },
       "delay_reporting": {
         "name": "Bluetooth delay reporting",

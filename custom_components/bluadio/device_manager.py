@@ -7,6 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
+from .error_sensor import observe_failure
 from .hid import HID_CONTROLS, MEDIA_CONTROLS, default_controls
 from .registry import AUDIO, INPUT
 from .volume import valid_volume
@@ -613,7 +614,7 @@ class DeviceRegistrations:
 
         if action not in ("connect", "disconnect", "restore-output"):
             raise ValueError("Unsupported action")
-        async with self.lock:
+        async with self.lock, observe_failure(self.sessions, key, action):
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
             record = self.sessions.data.get("bluetooth_devices", {}).get(key)
@@ -824,7 +825,7 @@ class DeviceRegistrations:
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
 
-        async with self.lock:
+        async with self.lock, observe_failure(self.sessions, key, "settings"):
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
             if (
@@ -1023,10 +1024,16 @@ class DeviceRegistrations:
                 features = [feature for feature in features if feature != "avrcp"]
                 if avrcp_mode != "off":
                     features.append("avrcp")
-                # Suppress both event delivery and control during any mode change.
+                # Keep previously approved observations across a failed update.
+                # Never enable new input or retain control on an uncertain change.
                 modes = self.sessions.data.setdefault("avrcp_modes", {})
                 previous_mode = modes.get(key)
-                modes[key] = "off"
+                fallback_mode = (
+                    "event"
+                    if previous_mode in ("event", "control") and avrcp_mode != "off"
+                    else "off"
+                )
+                modes[key] = fallback_mode
                 try:
                     await self.sessions.save()
                 except BaseException:
@@ -1227,7 +1234,7 @@ class DeviceRegistrations:
             except BaseException:
                 pending[key] = operation
                 if avrcp_mode is not None:
-                    self.sessions.data["avrcp_modes"][key] = "off"
+                    self.sessions.data["avrcp_modes"][key] = fallback_mode
                 if hid_controls is not None:
                     local_controls[key] = [
                         item

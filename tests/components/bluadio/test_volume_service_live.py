@@ -121,7 +121,6 @@ async def test_physical_volume_real_service(
             data={
                 "bluetooth_devices": {key: record},
                 "avrcp_modes": {key: "event"},
-                "volume_verified": {key: True},
             },
             players={sid: player},
             owners={player.key: owner},

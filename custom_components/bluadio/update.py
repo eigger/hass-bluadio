@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api import BridgeError
 from .const import DOMAIN
 from .registry import PROXY, group
-from .update_issues import ERRORS, observe_result
+from .update_issues import ERRORS, clear_failure
 
 
 def eligible(bridge):
@@ -23,6 +23,8 @@ def eligible(bridge):
 async def async_setup_entry(hass, entry, async_add_entities):
     added = set()
     sessions = entry.runtime_data
+    for bid in sessions.bridges:
+        clear_failure(hass, bid)
 
     def discover():
         for bid, b in sessions.bridges.items():
@@ -30,7 +32,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 continue
             # The service shows terminal status for ten minutes, then reports idle.
             report = b.data.get("update") or {}
-            observe_result(sessions, bid, b, report)
             previous = sessions.updates.get(bid)
             if (
                 previous

@@ -73,8 +73,6 @@ def physical_volume_state(sessions, key):
 
 def sync_target(sessions, key):
     """Resolve an approved physical output and its current lease."""
-    if sessions.data.get("volume_verified", {}).get(key) is not True:
-        return None
     return available_target(sessions, key)
 
 

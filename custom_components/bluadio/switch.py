@@ -8,6 +8,7 @@ from homeassistant.helpers import issue_registry as ir
 from .api import BridgeError
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
+from .error_sensor import observe_failure
 from .registry import (
     AUDIO,
     INPUT,
@@ -22,6 +23,13 @@ from .registry import (
 
 async def async_setup_entry(hass, entry, async_add_entities):
     sessions = entry.runtime_data
+    issue_registry = ir.async_get(hass)
+    for issue_id in [
+        iid
+        for domain, iid in list(issue_registry.issues)
+        if domain == DOMAIN and iid.startswith("volume_consent_")
+    ]:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
     def add(sid):
         speaker = entry.data["speakers"].get(sid)
@@ -382,60 +390,24 @@ class PhysicalVolumeSync(SwitchEntity):
 
         return bool(available_target(self.sessions, self.key))
 
-    @property
-    def issue_id(self):
-        return "volume_consent_" + self.registry_entry.id
-
-    def clear_consent(self):
-        if self.sessions.volume_switches.get(self.key) is self and self.registry_entry:
-            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
-        self.pending_target = None
-
-    pending_target = None
-
-    async def _change(self, enable, *, approval=None):
+    async def _change(self, enable):
         from urllib.parse import quote
 
-        from .volume import available_target, sync_target
+        from .volume import sync_target
 
-        lookup = available_target if approval else sync_target
-        target = lookup(self.sessions, self.key)
+        target = sync_target(self.sessions, self.key)
         if not target:
             raise BridgeError(
                 "Physical volume unavailable. Check the active output and connection."
             )
         record, player, owner, report = target
         async with self.sessions.locks[player.key]:
-            target = lookup(self.sessions, self.key)
+            target = sync_target(self.sessions, self.key)
             if not target or target[2] is not owner:
                 raise BridgeError(
                     "Output changed. Check the active speaker and try again."
                 )
             report = target[3]
-            if approval:
-                if (
-                    self.pending_target is not approval
-                    or approval[0] is not owner
-                    or approval[1] != report["connection_epoch"]
-                    or self.sessions.closed
-                ):
-                    raise BridgeError.translated("volume_changed")
-                self.pending_target = None
-                flags = self.sessions.data.setdefault("volume_verified", {})
-                flags[self.key] = True
-                try:
-                    await self.sessions.save()
-                except BaseException:
-                    flags[self.key] = False
-                    raise
-                current = sync_target(self.sessions, self.key)
-                if (
-                    not current
-                    or current[2] is not owner
-                    or current[3]["connection_epoch"] != approval[1]
-                ):
-                    raise BridgeError.translated("volume_changed")
-                report = current[3]
             saved = self.sessions.data.setdefault("volume_sync", {})
             previous = saved.get(self.key)
             if previous and previous.get("lease_id") == owner["lease_id"]:
@@ -533,55 +505,18 @@ class PhysicalVolumeSync(SwitchEntity):
             player.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs):
-        from .volume import available_target, sync_target
-
-        if not sync_target(self.sessions, self.key):
-            target = available_target(self.sessions, self.key)
-            if not target:
-                raise BridgeError.translated("volume_changed")
-            if (
-                not self.pending_target
-                or self.pending_target[0] is not target[2]
-                or self.pending_target[1] != target[3]["connection_epoch"]
-            ):
-                self.pending_target = (target[2], target[3]["connection_epoch"])
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                self.issue_id,
-                is_fixable=True,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="volume_consent",
-                translation_placeholders={
-                    "device": self.hass.states.get(self.entity_id).name
-                },
-                data={"entry": self.sessions.entry.entry_id, "key": self.key},
-            )
-            raise BridgeError.translated("volume_consent")
-        await self._change(True)
+        async with observe_failure(self.sessions, self.key, "volume_sync"):
+            await self._change(True)
 
     async def async_turn_off(self, **kwargs):
-        if self.pending_target:
-            self.clear_consent()
-            return
-        await self._change(False)
+        async with observe_failure(self.sessions, self.key, "volume_sync"):
+            await self._change(False)
 
     rediscover = None
 
     async def async_added_to_hass(self):
         if self.rediscover and not self.available:
             self.hass.loop.call_soon(self.rediscover)
-        self.sessions.volume_switches[self.key] = self
-
-        issue_id = self.issue_id
-
-        def remove_switch():
-            self.pending_target = None
-            if self.sessions.volume_switches.get(self.key) is self:
-                self.sessions.volume_switches.pop(self.key)
-                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
-
-        self.async_on_remove(remove_switch)
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
         self.sessions.device_callbacks.append(self.async_write_ha_state)
