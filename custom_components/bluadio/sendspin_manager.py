@@ -610,8 +610,24 @@ class SendspinManager:
         old_bid = old_cfg.get("bridge_id")
         binding = None
         if not enabled:
-            ma_announce_entity_id = None
-        if ma_announce_entity_id:
+            # Keep an unchanged approval dormant. Enabling validates it live again.
+            previous = old_cfg.get("ma_announce_binding")
+            if (
+                previous
+                and old_bid == bridge_id
+                and old_cfg.get("route_id") == route_id
+                and ma_announce_entity_id == old_cfg.get("ma_announce_entity_id")
+                and (
+                    entity := er.async_get(self.sessions.hass).async_get(
+                        ma_announce_entity_id
+                    )
+                )
+                and entity.unique_id == previous.get("unique_id")
+            ):
+                binding = previous
+            else:
+                ma_announce_entity_id = None
+        elif ma_announce_entity_id:
             binding = self._validate_ma_target(
                 speaker_id, ma_announce_entity_id, target_bridge_id=bridge_id
             )

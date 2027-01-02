@@ -1080,6 +1080,16 @@ async def test_ma_announce_target_validation_strict(hass: HomeAssistant, monkeyp
         "source": "sendspin",
         "controller_id": "00000000-0000-4000-8000-000000000002",
     }
+    approval = ss.speaker_config(SID)["ma_announce_binding"]
+    for enabled in (False, True):
+        await ss.set_speaker_config(
+            SID,
+            enabled=enabled,
+            bridge_id=BID,
+            route_id=ROUTE,
+            ma_announce_entity_id="media_player.right_room",
+        )
+        assert ss.speaker_config(SID)["ma_announce_binding"] == approval
     reg.async_update_entity("media_player.right_room", new_unique_id="replaced-id")
     with pytest.raises(BridgeError) as err:
         await ss.handle_announce(
