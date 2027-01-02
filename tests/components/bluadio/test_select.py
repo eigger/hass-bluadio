@@ -23,7 +23,10 @@ async def test_choosing_a_proxy(hass, old, two):
     assert record.unique_id == SID + "-proxy"
     assert record.entity_category is EntityCategory.CONFIG
     assert record.config_subentry_id == group(entry, "audio").subentry_id
-    first, second = (entry.runtime_data.proxy_name(b) for b in (old.bid, "second"))
+    first, second = (
+        entry.runtime_data.proxy_name(b, include_adapters=True)
+        for b in (old.bid, "second")
+    )
     assert state.attributes["options"] == ["auto", first, second]
     assert state.state == "auto" and via(hass, entry) is None
 
@@ -42,6 +45,35 @@ async def test_choosing_a_proxy(hass, old, two):
     await settled(hass, entry)
     assert entry.data["speakers"][SID]["fixed"] is None
     assert source(hass).state == "auto" and via(hass, entry) is None
+
+
+async def test_proxy_adapter_labels_and_legacy_selection(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    base = f"Bluadio {old.bid[:8]}"
+    radio = bridge.data["adapters"][0]
+    old.peer.state["adapters"] = [dict(radio, name="pi")]
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[dict(radio, name="pi")]))
+    assert source(hass).attributes["options"] == [
+        "auto",
+        base + " - pi",
+        "Bluadio second",
+    ]
+    await choose(hass, base)
+    await settled(hass, entry)
+    assert source(hass).state == base + " - pi"
+    old.peer.state["adapters"] = [dict(radio, name="homeassistant")]
+    bridge.async_set_updated_data(
+        dict(bridge.data, adapters=[dict(radio, name="homeassistant")])
+    )
+    assert source(hass).state == base + " - homeassistant"
+    with pytest.raises(HomeAssistantError):
+        await choose(hass, base + " - pi")
+    assert entry.data["speakers"][SID]["fixed"] == old.bid
+    await choose(hass, "auto")
+    await choose(hass, base + " - homeassistant")
+    assert entry.data["speakers"][SID]["fixed"] == old.bid
 
 
 async def test_choice_needs_an_idle_speaker(hass, old, two):

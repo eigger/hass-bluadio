@@ -165,13 +165,16 @@
       "message": "Removal is not confirmed. Restore the proxy and check the device's connection diagnostics. If removal was rejected, stop active use and try again. A linked player stays until you remove it after cleanup."
     },
     "hid_select_controls": {
-      "message": "No controls allowed. Check Input exclusions and additions or Approved HID controls in device settings."
+      "message": "No controls allowed. Check Keys and buttons in device settings."
     },
     "hid_unsupported": {
       "message": "The device or proxy does not report HID support. Check proxy HID support and input permissions, then reconnect."
     },
     "hid_disable_pending": {
       "message": "Input disable is pending. Restore the proxy connection and try again."
+    },
+    "linked_player": {
+      "message": "Delete this device from the linked speaker’s device page."
     }
   },
   "config_subentries": {
@@ -193,7 +196,7 @@
         },
         "reconfigure": {
           "title": "Register a proxy again",
-          "description": "Speakers and settings are kept.",
+          "description": "Choose a proxy to register again. Devices and settings are kept. To delete a proxy, select **Delete** on its device page.",
           "data": {
             "bridge": "Proxy"
           }
@@ -311,7 +314,7 @@
           "submit": "Continue"
         },
         "hid_controls": {
-          "title": "Approve HID controls",
+          "title": "Keys and buttons",
           "description": "Choose only the inputs you trust on {device}. Check Roles and permissions to enable them. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
             "controls": "Approved controls"
@@ -362,7 +365,7 @@
         },
         "reconfigure": {
           "title": "Configure audio device",
-          "description": "Select a device to configure or delete. Remove linked players from their device page.",
+          "description": "Choose a device to configure. Select **Delete** on its device page to remove the registration and pairing created by Bluadio.To delete a speaker, use its device page.",
           "data": {
             "device": "Device"
           }
@@ -372,13 +375,13 @@
           "menu_options": {
             "roles": "Roles and permissions",
             "connection": "Connection and battery",
-            "hid_controls": "Approved HID controls",
+            "hid_controls": "Keys and buttons",
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion",
             "output": "Audio output",
             "assist_settings": "Configure Assist",
-            "remove_device": "Delete device",
+            "remove_device": "Delete device but keep pairing",
             "reconfigure": "Back to device list"
           }
         },
@@ -393,12 +396,9 @@
           "submit": "Continue"
         },
         "remove_device": {
-          "title": "Delete device",
-          "description": "Delete **{device}** and its Bluadio settings? Removal may finish when the proxy reconnects. Removing the pairing requires pairing again for future use. Only pairings recorded as created by the proxy at registration are eligible. Leave unchecked if you paired again outside Bluadio. Shared pairings are kept.",
-          "data": {
-            "unpair": "Also remove Bluetooth pairing"
-          },
-          "submit": "Delete"
+          "title": "Delete device but keep pairing",
+          "description": "Remove only the Bluadio registration and settings for **{device}**? Bluetooth pairing will be kept. To also remove pairing, cancel and select **Delete** on the device page.",
+          "submit": "Delete device only"
         }
       },
       "progress": {
@@ -435,12 +435,7 @@
         "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only.",
         "device_removed": "Registration deleted. Pairing kept.",
-        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying.",
-        "unpair_succeeded": "Registration and Bluetooth pairing removed.",
-        "unpair_not_owned": "Registration deleted. Pairing created outside Bluadio kept.",
-        "unpair_shared_preserved": "Registration deleted. Pairing kept because it may be shared.",
-        "unpair_failed": "Registration deleted. Pairing removal failed. Check Bluetooth settings on the proxy.",
-        "unpair_unknown": "Registration deleted. Check Bluetooth settings on the proxy before pairing again."
+        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying."
       },
       "error": {
         "select_controls": "Select at least one control to enable HID input.",
@@ -556,7 +551,7 @@
           "submit": "Continue"
         },
         "hid_controls": {
-          "title": "Input exclusions and additions",
+          "title": "Keys and buttons",
           "description": "Review inputs for {device}. Saving enables the selected controls. To stop input, exclude all controls, turn off movement and clear additional inputs. Allowed key and button presses are logged in HA Activity. Do not use keyboards used for passwords.",
           "data": {
             "excluded": "Inputs to exclude",
@@ -606,7 +601,7 @@
         },
         "reconfigure": {
           "title": "Configure input device",
-          "description": "Select a device to configure or delete. Remove linked players from their device page.",
+          "description": "Choose a device to configure. Select **Delete** on its device page to remove the registration and pairing created by Bluadio.",
           "data": {
             "device": "Device"
           }
@@ -616,11 +611,11 @@
           "menu_options": {
             "roles": "Input settings",
             "connection": "Connection and battery",
-            "hid_controls": "Input exclusions and additions",
+            "hid_controls": "Keys and buttons",
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion",
-            "remove_device": "Delete device",
+            "remove_device": "Delete device but keep pairing",
             "reconfigure": "Back to device list"
           }
         },
@@ -640,12 +635,9 @@
           }
         },
         "remove_device": {
-          "title": "Delete device",
-          "description": "Delete **{device}** and its Bluadio settings? Removal may finish when the proxy reconnects. Removing the pairing requires pairing again for future use. Only pairings recorded as created by the proxy at registration are eligible. Leave unchecked if you paired again outside Bluadio. Shared pairings are kept.",
-          "data": {
-            "unpair": "Also remove Bluetooth pairing"
-          },
-          "submit": "Delete"
+          "title": "Delete device but keep pairing",
+          "description": "Remove only the Bluadio registration and settings for **{device}**? Bluetooth pairing will be kept. To also remove pairing, cancel and select **Delete** on the device page.",
+          "submit": "Delete device only"
         }
       },
       "progress": {
@@ -673,7 +665,7 @@
         "settings_saved": "Device settings saved.",
         "disable_queued": "Disable request saved. It will be applied when the proxy returns.",
         "hid_unavailable": "No HID device is available. Check the proxy and device connection.",
-        "learn_failed": "Learning failed. Check the connection and review Input exclusions and additions.",
+        "learn_failed": "Learning failed. Check the connection and review Keys and buttons.",
         "no_buttons": "No learned buttons are available.",
         "learn_media_conflict": "This media key is assigned to AVRCP. Choose another button or change the device's media button settings before learning.",
         "button_cleanup_pending": "The button is blocked locally, but proxy cleanup is pending. Restore the proxy, then choose Finish button deletion to check and complete it.",
@@ -681,12 +673,7 @@
         "assist_setup_needed": "Create an Assist pipeline and pin a separate output to one proxy, then try again.",
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only.",
         "device_removed": "Registration deleted. Pairing kept.",
-        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying.",
-        "unpair_succeeded": "Registration and Bluetooth pairing removed.",
-        "unpair_not_owned": "Registration deleted. Pairing created outside Bluadio kept.",
-        "unpair_shared_preserved": "Registration deleted. Pairing kept because it may be shared.",
-        "unpair_failed": "Registration deleted. Pairing removal failed. Check Bluetooth settings on the proxy.",
-        "unpair_unknown": "Registration deleted. Check Bluetooth settings on the proxy before pairing again."
+        "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying."
       },
       "error": {
         "select_controls": "Keep at least one input to finish registration.",
