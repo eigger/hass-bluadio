@@ -75,7 +75,46 @@ class AvrcpManager:
         sid = record.get("speaker_id")
         player = self.sessions.players.get(sid)
         owner = self.sessions.owners.get(record["device_key"])
-        if not player or not owner or owner.get("source") == "sendspin":
+        if not player:
+            return
+        if not owner:
+            if command not in ("play", "play_pause", "next", "previous"):
+                return
+            sendspin = getattr(self.sessions, "sendspin", None)
+            idle = sendspin.idle_controller(sid) if sendspin else None
+            if (
+                not idle
+                or idle[0] != bridge_id
+                or record["device_key"] in self.sessions.uncertain
+            ):
+                return
+            idle_route = idle[1]["route_id"]
+            idle_epoch = idle[1]["connection_epoch"]
+            received_at = self.sessions.hass.loop.time()
+
+            def idle_guard(*, reserved=False):
+                cur = sendspin.idle_controller(sid)
+                return bool(
+                    self.eligible(bridge_id, event, "control")
+                    and self.sessions.owners.get(record["device_key"]) is None
+                    and record["device_key"] not in self.sessions.uncertain
+                    and 0 <= self.sessions.hass.loop.time() - received_at <= 2
+                    and cur
+                    and cur[0] == bridge_id
+                    and cur[1]["route_id"] == idle_route
+                    and cur[1]["connection_epoch"] == idle_epoch
+                    and self.sessions.players.get(sid) is player
+                )
+
+            async def execute_idle():
+                try:
+                    await player.avrcp_command(command, idle_guard)
+                except BridgeError:
+                    return
+
+            self.sessions.entry.async_create_background_task(
+                self.sessions.hass, execute_idle(), "Bluadio media button"
+            )
             return
         received_at = self.sessions.hass.loop.time()
         lease_id, generation = owner.get("lease_id"), owner.get("generation")
@@ -161,7 +200,10 @@ class AvrcpManager:
                 and deadline[0] is owner
                 and self.sessions.hass.loop.time() < deadline[1]
                 and lease_ok
-                and player._reported()
+                and (
+                    player._reported()
+                    or (owner.get("source") == "sendspin" and player._sendspin_state())
+                )
                 and self.sessions.players.get(sid) is player
             )
 

@@ -206,27 +206,9 @@ async def test_sendspin_end_to_end_with_service(live_service):
     )
     assert vol["volume"] == 0.35
 
-    # Group handoff blocked while scope is unknown/group.
+    # Group handoff succeeds regardless of group_scope when opted in and playing.
     cbs["group_update"](
         {"group_id": "g1", "group_scope": "group", "playback_state": "playing"}
-    )
-    with pytest.raises(BridgeError) as err:
-        await client.request(
-            "POST",
-            f"leases/{lease['lease_id']}/handoff",
-            {
-                "request_id": str(uuid4()),
-                "controller_id": service.session.controller,
-                "device_key": module.KEY,
-                "generation": 50,
-                "target_source": "mpv",
-            },
-        )
-    assert err.value.code == "preemption_blocked"
-
-    # Single-scope handoff succeeds and preserves link.
-    cbs["group_update"](
-        {"group_id": "g1", "group_scope": "single", "playback_state": "playing"}
     )
     handoff = await client.request(
         "POST",

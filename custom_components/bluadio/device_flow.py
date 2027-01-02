@@ -1221,21 +1221,15 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         fields = {
             vol.Required("enabled", default=bool(current.get("enabled", False))): bool,
             vol.Required("route", default=default_route): vol.In(routes),
+            vol.Required(
+                "allow_ha_preempt_sendspin",
+                default=bool(current.get("allow_ha_preempt_sendspin", False)),
+            ): bool,
+            vol.Required(
+                "allow_sendspin_preempt_ha",
+                default=bool(current.get("allow_sendspin_preempt_ha", False)),
+            ): bool,
         }
-        if current.get("allow_ha_preempt_sendspin"):
-            fields[
-                vol.Required(
-                    "allow_ha_preempt_sendspin",
-                    default=True,
-                )
-            ] = bool
-        if current.get("allow_sendspin_preempt_ha"):
-            fields[
-                vol.Required(
-                    "allow_sendspin_preempt_ha",
-                    default=True,
-                )
-            ] = bool
         if current.get("ma_announce_entity_id"):
             fields[
                 vol.Optional(

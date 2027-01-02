@@ -146,11 +146,15 @@ async def test_sendspin_start_preemption_group_and_announce(
             return state
         if path == "sendspin/config":
             return _echo_config(body)
-        if path == f"sendspin/speakers/{SID}/commands" and body.get("idle"):
-            return {
-                "volume": body.get("volume", 0.5),
-                "muted": body.get("muted", False),
-            }
+        if path == f"sendspin/speakers/{SID}/commands":
+            if body.get("idle"):
+                return {
+                    "volume": body.get("volume", 0.5),
+                    "muted": body.get("muted", False),
+                    "status": "sent",
+                    "command": body.get("command"),
+                }
+            return {"status": "sent", "command": body.get("command")}
         if path.endswith("/commands"):
             return {"request_id": body["request_id"]}
         if path == "leases":
@@ -298,6 +302,20 @@ async def test_sendspin_start_preemption_group_and_announce(
         "speaker_id": SID,
         "state": "playing",
         "group_scope": "group",
+        "controller_active": True,
+        "supported_commands": [
+            "play",
+            "pause",
+            "stop",
+            "next",
+            "previous",
+            "seek",
+            "repeat_off",
+            "repeat_one",
+            "repeat_all",
+            "shuffle",
+            "unshuffle",
+        ],
         "volume": 0.4,
         "muted": False,
         "metadata": {"title": "Song", "artist": "Artist"},
@@ -308,10 +326,50 @@ async def test_sendspin_start_preemption_group_and_announce(
     assert player.extra_state_attributes["playback_source"] == "sendspin"
     assert player.extra_state_attributes["sendspin_group_scope"] == "group"
 
-    # Transport control blocked during Sendspin playback.
+    # Transport control forwarded during Sendspin playback even for group scope.
+    await player.async_media_stop()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "stop"},
+    )
+    await player.async_media_pause()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "pause"},
+    )
+    await player.async_media_play()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "play"},
+    )
+    await player.async_media_seek(12.5)
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "seek", "position_ms": 12500},
+    )
+    await player.async_set_repeat("all")
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "repeat_all"},
+    )
+    await player.async_set_shuffle(True)
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "shuffle"},
+    )
+
+    # Unsupported / inactive controller commands still raise sendspin_use_ma.
+    stream.speakers[SID]["controller_active"] = False
     with pytest.raises(BridgeError) as err:
         await player.async_media_stop()
     assert err.value.translation_key == "sendspin_use_ma"
+    stream.speakers[SID]["controller_active"] = True
 
     # Preemption disabled blocks HA play_media.
     with pytest.raises(BridgeError) as err:
@@ -378,17 +436,13 @@ async def test_sendspin_start_preemption_group_and_announce(
         allow_ha_preempt_sendspin=True,
         ma_announce_entity_id="media_player.ma_demo",
     )
-    with pytest.raises(BridgeError):
-        await player.async_play_media(
-            "audio/mpeg", "https://ha.example/tts.mp3", announce=True
-        )
-    stream.speakers[SID]["group_scope"] = "single"
     ma_calls = []
 
     async def fake_play_media(call):
         ma_calls.append(dict(call.data))
 
     hass.services.async_register("media_player", "play_media", fake_play_media)
+    # MA delegation works even when group_scope == "group".
     await player.async_play_media(
         "audio/mpeg", "https://ha.example/tts.mp3", announce=True
     )
@@ -462,10 +516,19 @@ async def test_sendspin_start_preemption_group_and_announce(
         )
     assert err.value.translation_key == "sendspin_announce_blocked"
 
-    # Test blocking next/previous/sound_mode/assist while Sendspin owns lease.
-    with pytest.raises(BridgeError) as err:
-        await player.async_media_next_track()
-    assert err.value.translation_key == "sendspin_use_ma"
+    # Test next/previous forwarded during Sendspin; sound_mode/assist remain blocked.
+    await player.async_media_next_track()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "next"},
+    )
+    await player.async_media_previous_track()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {"command": "previous"},
+    )
     with pytest.raises(BridgeError) as err:
         await player.async_select_sound_mode("Voice")
     assert err.value.translation_key == "sendspin_use_ma"
@@ -848,6 +911,8 @@ async def test_stop_race_with_sendspin_start_does_not_release_sendspin(
                 "status": "released",
                 "termination_confirmed": True,
             }
+        if path.startswith("sendspin/speakers/"):
+            released.append(f"{method} {path} {body}")
         return {}
 
     async def empty_events(self):
@@ -912,9 +977,7 @@ async def test_stop_race_with_sendspin_start_does_not_release_sendspin(
     # While stop is waiting on the lock, Sendspin takes over.
     rt.owners[dev_key] = ss_owner
     rt.locks[dev_key].release()
-    with pytest.raises(BridgeError) as err:
-        await stop_task
-    assert err.value.translation_key == "sendspin_use_ma"
+    await stop_task
     assert released == []
     assert rt.owners[dev_key] is ss_owner
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -1439,12 +1502,13 @@ async def test_set_speaker_config_atomic_migration_and_rollback(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
+async def test_sendspin_preempt_ha_allows_unknown_group_scope_when_opted_in(
     hass: HomeAssistant, monkeypatch
 ):
-    """S-R3 (HA side): Reject mpv -> Sendspin start request if group_scope != 'single'."""
+    """mpv -> Sendspin preemption works for unknown group_scope when opted in."""
     dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
     rejected = []
+    handoffs = []
 
     async def request(self, method, path, body=None, *args, **kwargs):
         if path == "state":
@@ -1457,6 +1521,23 @@ async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
             return _echo_config(body)
         if path == "leases":
             return {**body, "status": "active", "ttl_s": 15}
+        if path.startswith("leases/") and path.endswith("/handoff"):
+            handoffs.append((path, dict(body)))
+            return {
+                "lease_id": path.split("/")[1],
+                "request_id": body["request_id"],
+                "controller_id": body["controller_id"],
+                "bridge_id": BID,
+                "speaker_id": SID,
+                "adapter_id": "adapter-demo",
+                "device_key": body["device_key"],
+                "generation": body["generation"],
+                "target_source": body["target_source"],
+                "status": "released",
+                "termination_confirmed": True,
+                "link_preserved": True,
+                "error_code": None,
+            }
         if path.startswith("sendspin/requests/") and path.endswith("/reject"):
             rejected.append((path, body.get("reason")))
             return {"status": "rejected"}
@@ -1501,9 +1582,32 @@ async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
         BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
     )
     await ss.set_speaker_config(
-        SID, enabled=True, bridge_id=BID, route_id=ROUTE, allow_sendspin_preempt_ha=True
+        SID,
+        enabled=True,
+        bridge_id=BID,
+        route_id=ROUTE,
+        allow_sendspin_preempt_ha=False,
     )
     owner = await rt.acquire(dev_key, SID, BID, "adapter-demo", ROUTE)
+    await ss.handle_start_requested(
+        BID,
+        {
+            "request_id": "00000000-0000-4000-8000-0000000000g0",
+            "speaker_id": SID,
+            "route_id": ROUTE,
+            "adapter_id": "adapter-demo",
+            "device_key": dev_key,
+            "server_id": "ma-1",
+            "group_scope": "unknown",
+        },
+    )
+    assert rt.owners[dev_key] is owner
+    assert any(r == "preemption_disabled" for _, r in rejected)
+
+    rejected.clear()
+    await ss.set_speaker_config(
+        SID, enabled=True, bridge_id=BID, route_id=ROUTE, allow_sendspin_preempt_ha=True
+    )
     await ss.handle_start_requested(
         BID,
         {
@@ -1516,8 +1620,9 @@ async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
             "group_scope": "unknown",
         },
     )
-    assert rt.owners[dev_key] is owner
-    assert any(r == "preemption_blocked" for _, r in rejected)
+    assert len(handoffs) == 1
+    assert rt.owners[dev_key]["source"] == "sendspin"
+    assert not any(r == "preemption_blocked" for _, r in rejected)
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -3057,8 +3162,8 @@ async def test_sendspin_local_announce_artwork_and_delay_sensor(hass):
     assert not (player.supported_features & MediaPlayerEntityFeature.MEDIA_ANNOUNCE)
 
 
-async def test_sendspin_settings_hides_blocked_options_by_default(hass, monkeypatch):
-    """Protocol-blocked preemption and MA delegation options stay hidden when unset."""
+async def test_sendspin_settings_shows_preemption_options_by_default(hass, monkeypatch):
+    """Preemption options are shown in Sendspin settings even when unset."""
     state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
     state["capabilities"] = ["sendspin", "sendspin_local_announce"]
 
@@ -3110,7 +3215,12 @@ async def test_sendspin_settings_hides_blocked_options_by_default(hass, monkeypa
             menu["flow_id"], {"next_step_id": "sendspin_settings"}
         )
         keys = {str(k) for k in form["data_schema"].schema}
-        assert keys == {"enabled", "route"}
+        assert keys == {
+            "enabled",
+            "route",
+            "allow_ha_preempt_sendspin",
+            "allow_sendspin_preempt_ha",
+        }
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
 
@@ -3158,3 +3268,229 @@ async def test_client_get_bytes_guards():
     resp.content_length = len(png)
     await _feed(png)
     assert await client.get_bytes("x") == (png, "image/png")
+
+
+async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monkeypatch):
+    """Controller features, active AVRCP buttons, and idle Sendspin play/skip work."""
+    from homeassistant.components.media_player import (
+        MediaPlayerEntityFeature as Feature,
+    )
+
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    sent = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        sent.append((method, path, body))
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["capabilities"] = [
+                "self_update",
+                "sendspin",
+                "bluetooth_devices",
+                "avrcp",
+            ]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(connection="connected", keep_connected=True)
+            return state
+        if path == "sendspin/config":
+            return _echo_config(body)
+        if path == "leases":
+            return {**body, "status": "active", "ttl_s": 15}
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    ss: SendspinManager = rt.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+    stream: SendspinStream = ss.streams[BID]
+    stream.available = True
+    player: Player = rt.players[SID]
+
+    # Configure verified AVRCP device in control mode.
+    did = "d1"
+    key = f"{BID}/{did}"
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": BID,
+        "device_id": did,
+        "device_key": dev_key,
+        "adapter_id": "adapter-demo",
+        "speaker_id": SID,
+    }
+    rt.data.setdefault("avrcp_modes", {})[key] = "control"
+    dev_stream = rt.device_streams[BID]
+    dev_stream.available = True
+    dev_stream.stream_id = "s1"
+    dev_stream.devices[did] = {
+        "device_id": did,
+        "device_key": dev_key,
+        "adapter_id": "adapter-demo",
+        "connected": True,
+        "connection_epoch": "e1",
+        "input_attribution": "verified",
+        "media_input_source": "avrcp",
+        "capabilities": ["avrcp"],
+        "enabled_features": ["avrcp"],
+    }
+
+    # Idle Sendspin: play and AVRCP play/play_pause/next/previous use idle=True.
+    stream.speakers[SID] = {
+        "speaker_id": SID,
+        "state": "idle",
+        "route_id": ROUTE,
+        "ready": True,
+        "connected_to_server": True,
+        "connection_epoch": "epoch-1",
+        "volume_revision": 0,
+        "mute_revision": 0,
+        "controller_active": True,
+        "supported_commands": ["play", "pause", "stop", "next", "previous"],
+    }
+    await player.async_media_play()
+    assert sent[-1] == (
+        "POST",
+        f"sendspin/speakers/{SID}/commands",
+        {
+            "command": "play",
+            "idle": True,
+            "route_id": ROUTE,
+            "connection_epoch": "epoch-1",
+        },
+    )
+    for btn, expected in (
+        ("play", "play"),
+        ("play_pause", "play"),
+        ("next", "next"),
+        ("previous", "previous"),
+    ):
+        sent.clear()
+        await rt.avrcp.handle(
+            BID,
+            {
+                "stream_id": "s1",
+                "device_id": did,
+                "data": {
+                    "command": btn,
+                    "connection_epoch": "e1",
+                    "input_attribution": "verified",
+                },
+            },
+        )
+        await hass.async_block_till_done()
+        assert sent[-1] == (
+            "POST",
+            f"sendspin/speakers/{SID}/commands",
+            {
+                "command": expected,
+                "idle": True,
+                "route_id": ROUTE,
+                "connection_epoch": "epoch-1",
+            },
+        )
+
+    # Active Sendspin (group_scope="group"): supported_features + AVRCP buttons.
+    owner = await rt.acquire(
+        dev_key,
+        SID,
+        BID,
+        "adapter-demo",
+        ROUTE,
+        source="sendspin",
+        source_request_id="00000000-0000-4000-8000-0000000000d1",
+    )
+    rt.bridges[BID].data["leases"] = [{**owner, "status": "active", "ttl_s": 15}]
+    stream.speakers[SID] = {
+        "speaker_id": SID,
+        "state": "playing",
+        "group_scope": "group",
+        "controller_active": True,
+        "supported_commands": [
+            "play",
+            "pause",
+            "stop",
+            "next",
+            "previous",
+            "seek",
+            "repeat_off",
+            "repeat_one",
+            "repeat_all",
+            "shuffle",
+            "unshuffle",
+        ],
+    }
+    feats = player.supported_features
+    for flag in (
+        Feature.PLAY,
+        Feature.PAUSE,
+        Feature.STOP,
+        Feature.NEXT_TRACK,
+        Feature.PREVIOUS_TRACK,
+        Feature.SEEK,
+        Feature.REPEAT_SET,
+        Feature.SHUFFLE_SET,
+    ):
+        assert feats & flag
+
+    for btn, expected in (
+        ("play", "play"),
+        ("pause", "pause"),
+        ("play_pause", "pause"),
+        ("stop", "stop"),
+        ("next", "next"),
+        ("previous", "previous"),
+    ):
+        sent.clear()
+        await rt.avrcp.handle(
+            BID,
+            {
+                "stream_id": "s1",
+                "device_id": did,
+                "data": {
+                    "command": btn,
+                    "connection_epoch": "e1",
+                    "input_attribution": "verified",
+                },
+            },
+        )
+        await hass.async_block_till_done()
+        assert sent[-1] == (
+            "POST",
+            f"sendspin/speakers/{SID}/commands",
+            {"command": expected},
+        )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

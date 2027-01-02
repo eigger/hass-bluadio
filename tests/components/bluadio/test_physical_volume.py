@@ -1,6 +1,5 @@
 """Physical volume observations never alter the active playback gain."""
 
-import asyncio
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
@@ -254,15 +253,20 @@ def test_identical_device_ids_on_two_proxies_keep_separate_volume():
 
 
 async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
-    import pytest
     from homeassistant.helpers import issue_registry as ir
 
-    from custom_components.bluadio.api import BridgeError
-    from custom_components.bluadio.repairs import async_create_fix_flow
-
     entry = old.entry
+    ir.async_create_issue(
+        hass,
+        "bluadio",
+        "volume_consent_stale",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="volume_consent",
+    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
+    assert not ir.async_get(hass).async_get_issue("bluadio", "volume_consent_stale")
     rt = entry.runtime_data
     bridge = rt.bridges[old.bid]
     bridge.data["capabilities"] = [
@@ -297,11 +301,12 @@ async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
     await hass.async_block_till_done()
     registry = er.async_get(hass)
     uid = key + "-device-restore-output"
+    sync_uid = key + "-physical-volume-sync"
     assert not registry.async_get_entity_id("button", "bluadio", uid)
     assert not registry.async_get_entity_id(
         "switch", "bluadio", key + "-physical-volume-verified"
     )
-    assert key not in rt.volume_switches
+    assert not registry.async_get_entity_id("switch", "bluadio", sync_uid)
     owner = {"lease_id": "old"}
     target = ({}, rt.players[SID], owner, {"connection_epoch": "one"})
     monkeypatch.setattr(
@@ -309,19 +314,13 @@ async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
     )
     rt.device_changed()
     await hass.async_block_till_done()
-    switch = rt.volume_switches[key]
-    assert switch.available and not switch.is_on
-    with pytest.raises(BridgeError, match=".*") as exc:
-        await switch.async_turn_on()
-    assert exc.value.translation_key == "volume_consent"
-    issue = ir.async_get(hass).async_get_issue("bluadio", switch.issue_id)
-    flow = await async_create_fix_flow(hass, switch.issue_id, issue.data)
-    flow.hass, flow.handler, flow.issue_id = hass, "bluadio", switch.issue_id
-    assert (await flow.async_step_init())["step_id"] == "confirm"
-    target[3]["connection_epoch"] = "two"
-    assert (await flow.async_step_confirm({}))["reason"] == "volume_changed"
-    assert not rt.data.get("volume_verified", {}).get(key)
-    assert not ir.async_get(hass).async_get_issue("bluadio", switch.issue_id)
+    sync_entity = registry.async_get_entity_id("switch", "bluadio", sync_uid)
+    assert sync_entity and hass.states.get(sync_entity).state == "off"
+    assert not [
+        iid
+        for domain, iid in ir.async_get(hass).issues
+        if domain == "bluadio" and iid.startswith("volume_consent_")
+    ]
     current = stream.devices[device["device_id"]]
     current["profile_transition"] = "restore_failed"
     stream.capture_states[device["device_id"]] = (False, None)
@@ -333,27 +332,12 @@ async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
     rt.device_changed()
     await hass.async_block_till_done()
     assert registry.async_get(button) is None
-    with pytest.raises(BridgeError):
-        await switch.async_turn_on()
-    issue_id = switch.issue_id
-    issue = ir.async_get(hass).async_get_issue("bluadio", issue_id)
-    flow = await async_create_fix_flow(hass, issue_id, issue.data)
-    flow.hass, flow.handler, flow.issue_id = hass, "bluadio", issue_id
-    async with rt.locks[target[1].key]:
-        confirming = asyncio.create_task(flow.async_step_confirm({}))
-        await asyncio.sleep(0)
-        assert not confirming.done()
-        monkeypatch.setattr(
-            "custom_components.bluadio.volume.available_target", lambda *_: None
-        )
-        rt.device_changed()
-        await hass.async_block_till_done()
-    assert (await confirming)["reason"] == "volume_changed"
-    assert not ir.async_get(hass).async_get_issue("bluadio", issue_id)
-    assert key not in rt.volume_switches
-    assert not registry.async_get_entity_id(
-        "switch", "bluadio", key + "-physical-volume-sync"
+    monkeypatch.setattr(
+        "custom_components.bluadio.volume.available_target", lambda *_: None
     )
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get_entity_id("switch", "bluadio", sync_uid) is None
     current["profile_transition"] = "restore_failed"
     rt.device_changed()
     await hass.async_block_till_done()

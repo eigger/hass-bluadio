@@ -32,20 +32,6 @@
     }
   },
   "issues": {
-    "volume_consent": {
-      "title": "Confirm physical volume sync for {device}",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm physical volume sync for {device}",
-            "description": "The device itself may become loud. Lower the volume first. Submit to enable sync for this playback session and remember consent for this device."
-          }
-        },
-        "abort": {
-          "volume_changed": "Cannot confirm the output. Stop playback and start a new session before retrying."
-        }
-      }
-    },
     "download_failed": {
       "title": "Service update failed on {proxy}",
       "description": "The previous download failed ({code}). Check the proxy network and stop playback. Check for updates and confirm the displayed version before installing."
@@ -56,12 +42,6 @@
     }
   },
   "exceptions": {
-    "volume_consent": {
-      "message": "Confirm physical volume sync in Settings → System → Repairs."
-    },
-    "volume_changed": {
-      "message": "Cannot confirm the output. Stop playback and start a new session before retrying."
-    },
     "update_blocked": {
       "message": "Run the media_player.media_stop action, wait for maintenance to finish and check installed versions and API compatibility."
     },
@@ -425,11 +405,11 @@
         },
         "sendspin_settings": {
           "title": "Sendspin automatic switching",
-          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Preemption and Music Assistant delegation stay hidden until the Sendspin protocol can prove single-speaker scope.",
+          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Playback controls and AVRCP media buttons control the active Sendspin session (including groups).",
           "data": {
             "enabled": "Enable Sendspin for this speaker",
             "route": "Approved receiver proxy (single route)",
-            "allow_ha_preempt_sendspin": "Allow HA playback to preempt single-speaker Sendspin",
+            "allow_ha_preempt_sendspin": "Allow HA playback to preempt Sendspin",
             "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
             "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
           }
