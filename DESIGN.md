@@ -84,8 +84,8 @@
 | 그룹 | unique_id | 소속 기기와 엔티티 | 설정 |
 |---|---|---|---|
 | proxy | group:proxy | 프록시 기기별 지원되는 update, 업데이트 확인 button(`EntityCategory.CONFIG`)과 아래 진단 센서 | 추가·재등록. 같은 호스트는 포트로 구분한다. |
-| audio | group:audio | 승인된 스피커·헤드셋·마이크·유선 출력 기기와 각 media_player, 코덱 또는 유선 형식 선택 select(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 연결된 Bluetooth 기능(배터리·AVRCP·HID·Assist·원래 출력 복구), 아래 진단 센서 | 프록시 선택 후 유선 출력과 Bluetooth 기기 통합 검색·승인(스피커/연결 유지/기능/PIN)·역할 선택(마이크·물리 음량 동기화·HID·AVRCP)·이전 등록 확인·재구성(출력/연결 유지·역할·HID·버튼·Assist·연결). 동명 기기는 짧은 ID로 구분한다. |
-| input | group:input | 독립 HID·미디어 제어 장치와 연결 상태·배터리·AVRCP·HID 엔티티(마이크·Assist·원래 출력 복구 제외) | 실시간 검색·승인(PIN)·역할 선택·이전 등록 확인·재구성(역할·HID·버튼·연결). |
+| audio | group:audio | 승인된 스피커·헤드셋·마이크·유선 출력 기기와 각 media_player, 코덱 또는 유선 형식 선택 select(`EntityCategory.CONFIG`), 경로가 둘 이상일 때 프록시 선택 select(`EntityCategory.CONFIG`), 연결된 Bluetooth 기능(배터리·AVRCP·HID·Assist·원래 출력 복구), 아래 진단 센서 | 프록시 선택 후 유선 출력과 Bluetooth 기기 통합 검색·승인(스피커/연결 유지/기능/PIN)·역할 선택·이전 등록 확인·재구성(통합 `기기 설정` 폼의 오디오 출력·연결 및 배터리·음량/버튼/입력·Sendspin·오프라인 해제 구획; 전용 UI가 필요한 페어링·HID·버튼·Assist만 별도 메뉴). 동명 기기는 짧은 ID로 구분한다. |
+| input | group:input | 독립 HID·미디어 제어 장치와 연결 상태·배터리·AVRCP·HID 엔티티(마이크·Assist·원래 출력 복구 제외) | 실시간 검색·승인(PIN)·역할 선택·이전 등록 확인·재구성(통합 `기기 설정` 폼의 연결 및 배터리·미디어 버튼·오프라인 해제 구획; HID·버튼·장치만 삭제만 별도 메뉴). |
 
 기존 `0.12.x`의 `group:speaker` 및 `group:bluetooth_device` 하위 항목은 설정 시 기기와 모든 엔티티(`MEMBERS` 및 `DEVICE_MEMBERS`)를 먼저 옮긴 뒤 제거한다. `group` 기록이 없는 단독 마이크·Assist 장치는 `audio` 그룹으로 유지한다. 마이크나 Bluetooth 기능을 먼저 등록하고 나중에 출력을 추가해도 예약된 `speaker_id`로 같은 HA 기기와 엔티티에 합친다.
 
@@ -134,7 +134,7 @@
 - **정리** — 기기 잠금 안에서 미확정 페어링을 취소하고, 임대가 있으면 해제와 재생 종료를 확인한 뒤 모든 경로를 `DELETE /v1/speakers/{speaker_id}?unpair=true`로 삭제한다(서비스는 HA가 만든 페어링만 해제하고 기존 OS 페어링은 보존한다). 기존 synchronize의 조건을 그대로 쓴다. 프록시가 응답하지 않으면 deleting과 임대 기록을 유지하고 복귀할 때 이어서 처리한다. 경로가 모두 정리된 뒤에만 등록 기록을 지운다.
 - **정리 중 다시 추가** — 거절하고 정리를 기다리는 프록시를 알려 준다. 새 speaker_id로 우회 등록하지 않는다.
 - **이름** — 스피커 그룹 설정에서 기기를 고른 뒤 이름을 바꾸면 revision을 올리고 각 경로에 보낸다. 값이 같으면 쓰지 않아 반복되지 않게 한다.
-- **재구성** — 오디오 장치의 **재구성**(⚙)은 이름, `keep_connected`(기본 켜짐, 유선 출력 제외), 고정 프록시, 선호 프록시와 경로 제거를 다룬다. 코덱과 유선 형식은 select에서만 바꾼다. `keep_connected`, 마이크 수음 허용(`audio_input`), 물리 음량 동기화(`physical_volume_sync`) 스위치 엔티티는 제공하지 않고 이전 설치에 남은 엔티티는 설정 시 레지스트리에서 정리한다. 세 설정은 모두 기기 등록 흐름(`approve`·`roles`)과 기기 구성(`output`·`roles`·`offline_settings`)에서 관리한다. 단일 프록시이거나 다중 프록시에서 한 프록시로 고정한 경우에만 `keep_connected: true`를 보내며, 삭제 시에는 `disconnect=true`로 강제 연결 해제 후 언페어한다.
+- **재구성** — 오디오·입력 장치의 **재구성**(⚙)은 단순 옵션을 구획(`section`)으로 묶은 단일 **기기 설정** 화면(오디오 출력·연결 및 배터리·음량/버튼/입력·Sendspin 자동 전환·오프라인 기능 해제)으로 제공한다. 전용 UI·단계가 있는 작업(Sendspin 페어링, 키 및 버튼 설정, 버튼 학습/편집/정리, Assist 설정, 페어링 유지하고 장치만 삭제)만 별도 메뉴로 남기며, 해당 항목이 없으면 메뉴 없이 바로 **기기 설정** 화면을 연다. `장치 목록으로 돌아가기` 메뉴는 제공하지 않는다. 변경된 영역만 API로 전송한다. 코덱과 유선 형식은 select에서만 바꾼다. `keep_connected`, 마이크 수음 허용(`audio_input`), 물리 음량 동기화(`physical_volume_sync`) 스위치 엔티티는 제공하지 않고 이전 설치에 남은 엔티티는 설정 시 레지스트리에서 정리한다. 단일 프록시이거나 다중 프록시에서 한 프록시로 고정한 경우에만 `keep_connected: true`를 보내며, 삭제 시에는 `disconnect=true`로 강제 연결 해제 후 언페어한다.
 - **프록시 제거** — 그 프록시의 경로만 정리한다. 마지막 경로였던 스피커는 routes가 빈 채로 남고 unavailable이 된다.
 - **현재 연결** — 설정이 아니라 상태다. 재생 중인 프록시를 플레이어 속성으로 보여 준다.
 

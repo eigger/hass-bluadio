@@ -292,10 +292,10 @@ async def test_input_scan_pin_configuration_and_device_removal(
         if kind == "input":
             fid = form["flow_id"]
             menu = await flow.async_configure(fid, {"device": key})
+            assert "device_settings" in menu["menu_options"]
             assert "roles" not in menu["menu_options"]
-            back = await flow.async_configure(fid, {"next_step_id": "reconfigure"})
-            assert back["step_id"] == "reconfigure"
-            await flow.async_configure(fid, {"device": key})
+            assert "connection" not in menu["menu_options"]
+            assert "reconfigure" not in menu["menu_options"]
             controls = await flow.async_configure(fid, {"next_step_id": "hid_controls"})
             assert controls["data_schema"]({}) == {
                 "excluded": initial,
@@ -435,9 +435,7 @@ def test_input_flow_translation_keys_present():
     root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
     tree = ast.parse((root / "device_flow.py").read_text(encoding="utf-8"))
     audio_only_steps = {
-        "output",
         "assist_settings",
-        "sendspin_settings",
         "sendspin_pair",
         "sendspin_code",
     }
@@ -960,27 +958,39 @@ async def test_physical_volume_sync_roles_and_offline_settings(
     sub = group(entry, "audio")
     flow_mgr = hass.config_entries.subentries
 
-    # Enabling physical_volume_sync in roles auto-enables AVRCP as event mode.
+    # Enabling physical_volume_sync in device_settings auto-enables AVRCP as event mode.
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    roles_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "roles"}
+    menu = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert menu["step_id"] == "manage"
+    assert "device_settings" in menu["menu_options"]
+    assert "roles" not in menu["menu_options"]
+    assert "connection" not in menu["menu_options"]
+    assert "output" not in menu["menu_options"]
+    assert "reconfigure" not in menu["menu_options"]
+    ds_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "device_settings"}
     )
-    assert roles_form["step_id"] == "roles"
-    assert "physical_volume_sync" in {str(k) for k in roles_form["data_schema"].schema}
+    assert ds_form["step_id"] == "device_settings"
+    assert {"output", "connection", "controls"} <= {
+        str(k) for k in ds_form["data_schema"].schema
+    }
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is True
     assert rt.data["avrcp_modes"][key] == "event"
     assert writes and "avrcp" in writes[-1]["enabled_features"]
 
-    # Disabling only physical_volume_sync does not call configure PATCH.
+    # Disabling only physical_volume_sync does not call configure PUT.
     before_writes = len(writes)
     rt.device_streams[old.bid].snapshot({"devices": [device]})
     form = await flow_mgr.async_init(
@@ -988,36 +998,42 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": True, "physical_volume_sync": False},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"physical_volume_sync": False},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is False
     assert len(writes) == before_writes
 
-    # Offline settings allow revoking audio_input and disabling physical_volume_sync locally.
+    # Offline device_settings skips menu (no extra actions) and allows local disable.
     rt.data["volume_sync_enabled"][key] = True
     rt.device_streams[old.bid].invalidate()
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    off_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "connection"}
-    )
-    assert off_form["step_id"] == "offline_settings"
-    off_keys = {str(k) for k in off_form["data_schema"].schema}
-    assert {"audio_input", "physical_volume_sync"} <= off_keys
+    off_form = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert off_form["step_id"] == "device_settings"
+    off_sections = {str(k) for k in off_form["data_schema"].schema}
+    assert {"output", "connection", "offline_disable"} <= off_sections
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"physical_volume_sync": True}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "offline_disable": {"physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is False
 
-    # Simultaneous avrcp=False + physical_volume_sync=True (when sync was False)
+    # Simultaneous avrcp_mode="off" + physical_volume_sync=True (when sync was False)
     # must leave BOTH disabled rather than saving sync=True with AVRCP off.
     rt.data["avrcp_modes"][key] = "event"
     rt.data["volume_sync_enabled"][key] = False
@@ -1028,16 +1044,20 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"avrcp_mode": "off", "physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["avrcp_modes"][key] == "off"
     assert rt.data["volume_sync_enabled"][key] is False
 
-    # Connection settings switching avrcp_mode to off disables sync and rolls back on failure.
+    # Switching avrcp_mode to off disables sync and rolls back on PUT failure.
     from custom_components.bluadio.api import BridgeError
 
     rt.data["avrcp_modes"][key] = "event"
@@ -1058,28 +1078,591 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    settings_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "connection"}
-    )
-    assert settings_form["step_id"] == "settings"
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"reconnect": False, "avrcp_mode": "off"}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"avrcp_mode": "off"},
+        },
     )
     assert res["reason"] == "settings_unknown"
     assert rt.data["volume_sync_enabled"][key] is True
 
-    # Offline settings revoking avrcp and audio_input clears volume_sync_enabled too.
+    # Offline disable revoking avrcp and audio_input clears volume_sync_enabled too.
     rt.device_streams[old.bid].invalidate()
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "connection"})
+    off_form = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert off_form["step_id"] == "device_settings"
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"avrcp": True, "audio_input": True}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "offline_disable": {"avrcp": True, "audio_input": True},
+        },
     )
     assert res["reason"] == "disable_queued"
     assert rt.data["volume_sync_enabled"][key] is False
     assert rt.data["device_disable"][key]["audio_input"] is True
     assert rt.data["device_disable"][key]["avrcp"] is True
+
+
+async def test_device_settings_dirty_check_and_input_flow_unification(
+    hass, old, contract, monkeypatch
+):
+    """Unchanged submit skips all writes; InputFlow excludes audio-only sections."""
+    from types import SimpleNamespace
+
+    from custom_components.bluadio.registry import group
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = [
+        "bluetooth_devices",
+        "avrcp",
+        "device_volume",
+        "audio_input",
+        "hid_input",
+    ]
+    bridge.data["scopes"] = ["control"]
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
+
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        speaker_id=SID,
+        capabilities=["battery", "avrcp", "audio_input", "hid_input"],
+        enabled_features=["battery"],
+        reconnect_policy="off",
+        config_revision=1,
+    )
+    key = old.bid + "/" + device["device_id"]
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+        "speaker_id": SID,
+        "group": "audio",
+        "name": "Headset",
+    }
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+
+    ss_cfg = {
+        "enabled": False,
+        "bridge_id": old.bid,
+        "allow_ha_preempt_sendspin": False,
+        "allow_sendspin_preempt_ha": False,
+    }
+    ss_calls = []
+
+    async def set_ss(sid, **payload):
+        ss_calls.append((sid, payload))
+        return True
+
+    monkeypatch.setattr(
+        rt,
+        "sendspin",
+        SimpleNamespace(
+            any_supported=lambda sid: True,
+            supported=lambda bid: bid == old.bid,
+            speaker_config=lambda sid: dict(ss_cfg),
+            speaker_paired=lambda sid: False,
+            speaker_stream_state=lambda sid: None,
+            pairing_target=lambda sid: None,
+            set_speaker_config=set_ss,
+        ),
+    )
+    patch_calls = []
+    configure_calls = []
+    queue_calls = []
+
+    orig_request = bridge.client.request
+
+    async def fake_request(method, path, body=None, **kwargs):
+        if method == "PATCH" and path.startswith("speakers/"):
+            patch_calls.append((path, body))
+            return {}
+        if method == "PUT" and path.endswith("/config"):
+            configure_calls.append(dict(body))
+            device.update(
+                config_revision=device["config_revision"] + 1,
+                enabled_features=body["enabled_features"],
+                reconnect_policy=body["reconnect_policy"],
+            )
+            return deepcopy(device)
+        if method == "GET" and path.startswith("devices/"):
+            return deepcopy(device)
+        return await orig_request(method, path, body, **kwargs)
+
+    orig_queue = rt.device_registrations.queue_disable
+
+    async def tracked_queue(*args, **kwargs):
+        queue_calls.append((args, kwargs))
+        return await orig_queue(*args, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", fake_request)
+    monkeypatch.setattr(rt.device_registrations, "queue_disable", tracked_queue)
+
+    flow_mgr = hass.config_entries.subentries
+    audio_sub = group(entry, "audio")
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": audio_sub.subentry_id},
+    )
+    menu = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert menu["step_id"] == "manage"
+    ds_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "device_settings"}
+    )
+    payload = {str(k): {} for k in ds_form["data_schema"].schema}
+    res = await flow_mgr.async_configure(form["flow_id"], payload)
+    assert res["reason"] == "settings_saved"
+    assert not patch_calls
+    assert not ss_calls
+    assert not configure_calls
+    assert not queue_calls
+
+    # InputFlow unified device_settings excludes audio-only sections/fields.
+    in_dev = deepcopy(device)
+    in_dev.update(
+        device_id="in-dev-1",
+        device_key="99" * 32,
+        speaker_id=None,
+        capabilities=["battery", "hid_input"],
+        enabled_features=["battery"],
+        reconnect_policy="off",
+        config_revision=3,
+    )
+    in_key = old.bid + "/in-dev-1"
+    rt.data["bluetooth_devices"][in_key] = {
+        "bridge_id": old.bid,
+        "device_id": "in-dev-1",
+        "device_key": in_dev["device_key"],
+        "adapter_id": in_dev["adapter_id"],
+        "speaker_id": None,
+        "group": "input",
+        "name": "Keypad",
+    }
+    rt.device_streams[old.bid].snapshot({"devices": [device, in_dev]})
+    in_sub = group(entry, "input")
+
+    async def in_request(method, path, body=None, **kwargs):
+        if method == "PUT" and path.endswith("/config"):
+            configure_calls.append(dict(body))
+            in_dev.update(
+                config_revision=in_dev["config_revision"] + 1,
+                enabled_features=body["enabled_features"],
+                reconnect_policy=body["reconnect_policy"],
+            )
+            return deepcopy(in_dev)
+        if method == "GET" and path.startswith("devices/"):
+            return deepcopy(in_dev)
+        return {}
+
+    monkeypatch.setattr(bridge.client, "request", in_request)
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "input"),
+        context={"source": "reconfigure", "subentry_id": in_sub.subentry_id},
+    )
+    menu = await flow_mgr.async_configure(form["flow_id"], {"device": in_key})
+    assert menu["step_id"] == "manage"
+    assert "reconfigure" not in menu["menu_options"]
+    in_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "device_settings"}
+    )
+    in_sections = {str(k) for k in in_form["data_schema"].schema}
+    assert "output" not in in_sections
+    assert "sendspin" not in in_sections
+    assert "connection" in in_sections
+    assert "controls" not in in_sections
+    res = await flow_mgr.async_configure(
+        form["flow_id"],
+        {"connection": {"reconnect": True, "battery": False}},
+    )
+    assert res["reason"] == "settings_saved"
+    assert configure_calls and configure_calls[-1]["reconnect_policy"] == "auto"
+    assert "battery" not in configure_calls[-1]["enabled_features"]
+
+    # InputFlow offline disable omits audio_input and physical_volume_sync.
+    rt.device_streams[old.bid].invalidate()
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "input"),
+        context={"source": "reconfigure", "subentry_id": in_sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": in_key})
+    off_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "device_settings"}
+    )
+    off_schema = off_form["data_schema"].schema
+    off_section = next(
+        v.schema for k, v in off_schema.items() if str(k) == "offline_disable"
+    )
+    off_fields = {str(k) for k in off_section.schema}
+    assert off_fields == {"battery", "reconnect", "avrcp"}
+    res = await flow_mgr.async_configure(
+        form["flow_id"], {"offline_disable": {"reconnect": True}}
+    )
+    assert res["reason"] == "disable_queued"
+    assert rt.data["device_disable"][in_key]["reconnect"] is True
+
+
+async def test_device_settings_multi_section_errors_retries_and_chaining(
+    hass, old, contract, monkeypatch
+):
+    """Test multi-section validation, partial-commit retry, dialog_closed, and HID+Sendspin chaining."""
+    import asyncio
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.registry import group
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    second_bid = "second-bridge"
+    base_bridge = dict(entry.data["bridges"][old.bid])
+    speakers = deepcopy(entry.data["speakers"])
+    speakers[SID]["routes"][second_bid] = "route-2"
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "bridges": {
+                **entry.data["bridges"],
+                second_bid: {**base_bridge, "address": "https://10.0.0.2:8787"},
+            },
+            "speakers": speakers,
+        },
+    )
+    rt.bridges[second_bid] = rt.bridges[old.bid]
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = [
+        "bluetooth_devices",
+        "avrcp",
+        "device_volume",
+        "audio_input",
+        "hid_input",
+    ]
+    bridge.data["scopes"] = ["control"]
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
+
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        speaker_id=SID,
+        capabilities=["battery", "avrcp", "audio_input", "hid_input"],
+        enabled_features=[],
+        reconnect_policy="off",
+        config_revision=1,
+    )
+    key = old.bid + "/" + device["device_id"]
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+        "speaker_id": SID,
+        "group": "audio",
+        "name": "Headset",
+    }
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+
+    ss_cfg = {
+        "enabled": False,
+        "bridge_id": old.bid,
+        "allow_ha_preempt_sendspin": False,
+        "allow_sendspin_preempt_ha": False,
+    }
+    ss_mode = {"fail": False, "pair_target": None}
+    ss_calls = []
+    pair_calls = []
+    patch_calls = []
+    configure_calls = []
+
+    async def set_ss(sid, **payload):
+        ss_calls.append(dict(payload))
+        if ss_mode["fail"]:
+            err = BridgeError("ss down")
+            err.status = 500
+            raise err
+        ss_cfg.update(payload)
+        return True
+
+    async def fake_pairing(sid, target, flow_id, action):
+        pair_calls.append((sid, target, action))
+        return {"status": "paired"}
+
+    monkeypatch.setattr(rt.sendspin, "any_supported", lambda sid: True)
+    monkeypatch.setattr(
+        rt.sendspin, "supported", lambda bid: bid in (old.bid, second_bid)
+    )
+    monkeypatch.setattr(rt.sendspin, "speaker_config", lambda sid: dict(ss_cfg))
+    monkeypatch.setattr(rt.sendspin, "speaker_paired", lambda sid: False)
+    monkeypatch.setattr(
+        rt.sendspin, "pairing_target", lambda sid: ss_mode["pair_target"]
+    )
+    monkeypatch.setattr(rt.sendspin, "set_speaker_config", set_ss)
+    monkeypatch.setattr(rt.sendspin, "pairing", fake_pairing)
+
+    async def fake_request(method, path, body=None, **kwargs):
+        if method == "PATCH" and path.startswith("speakers/"):
+            patch_calls.append(dict(body or {}))
+            return {}
+        if method == "PUT" and path.endswith("/config"):
+            configure_calls.append(dict(body))
+            device.update(
+                config_revision=device["config_revision"] + 1,
+                enabled_features=body["enabled_features"],
+                reconnect_policy=body["reconnect_policy"],
+            )
+            return deepcopy(device)
+        if method == "GET" and path.startswith("devices/"):
+            return deepcopy(device)
+        return {}
+
+    monkeypatch.setattr(bridge.client, "request", fake_request)
+    flow_mgr = hass.config_entries.subentries
+    sub = group(entry, "audio")
+
+    async def open_settings():
+        form = await flow_mgr.async_init(
+            (entry.entry_id, "audio"),
+            context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+        )
+        res = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+        if res["type"] == "menu":
+            res = await flow_mgr.async_configure(
+                form["flow_id"], {"next_step_id": "device_settings"}
+            )
+        return form["flow_id"], res
+
+    # 1. Removing a route while enabling Sendspin on that same route is rejected before Group 1.
+    fid, _ = await open_settings()
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": "Renamed", "remove_route": second_bid},
+            "connection": {},
+            "controls": {},
+            "sendspin": {"enabled": True, "route": second_bid},
+        },
+    )
+    assert res["type"] == "form"
+    assert res["errors"]["base"] == "sendspin_not_supported"
+    assert not patch_calls
+    assert not ss_calls
+    flow_mgr.async_abort(fid)
+
+    # 2. Stale BT config_revision aborts before Group 1 or Group 2 mutate anything.
+    fid, _ = await open_settings()
+    device["config_revision"] = 2
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": "ShouldNotSave"},
+            "connection": {"battery": True},
+            "controls": {},
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert res["reason"] == "settings_unavailable"
+    assert not patch_calls
+    assert not ss_calls
+
+    # 3. Group 1 success + Group 2 BridgeError refreshes snapshot so retry avoids "changed" & re-PATCH.
+    ss_mode["fail"] = True
+    fid, _ = await open_settings()
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": "FirstName"},
+            "connection": {},
+            "controls": {},
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert res["type"] == "form"
+    assert res["errors"]["base"] == "sendspin_apply_failed"
+    assert len(patch_calls) == 1
+    assert entry.data["speakers"][SID]["name"] == "FirstName"
+    ss_mode["fail"] = False
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": "FirstName"},
+            "connection": {},
+            "controls": {},
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert res["reason"] == "settings_saved"
+    assert len(patch_calls) == 1
+    assert ss_cfg["enabled"] is True
+
+    # 4. Group 1 "changed" retry refreshes snapshot so resubmitting the prior value succeeds.
+    ss_cfg["enabled"] = False
+    fid, _ = await open_settings()
+    prior_name = entry.data["speakers"][SID]["name"]
+    updated_speakers = deepcopy(entry.data["speakers"])
+    updated_speakers[SID]["name"] = "ExternalName"
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "speakers": updated_speakers}
+    )
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": "MyEdit"},
+            "connection": {},
+            "controls": {},
+            "sendspin": {},
+        },
+    )
+    assert res["type"] == "form"
+    assert res["errors"]["base"] == "changed"
+    res = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {"name": prior_name},
+            "connection": {},
+            "controls": {},
+            "sendspin": {},
+        },
+    )
+    # second_bid aliases old.bid's bridge, so synchronize() reports deferred.
+    assert res["reason"] == "deferred"
+    assert entry.data["speakers"][SID]["name"] == prior_name
+
+    # 5. dialog_closed during Group 1 edit() aborts early without running Group 2 or 3.
+    ss_calls.clear()
+    configure_calls.clear()
+    edit_started = asyncio.Event()
+    edit_release = asyncio.Event()
+
+    async def slow_patch(method, path, body=None, **kwargs):
+        if method == "PATCH" and path.startswith("speakers/"):
+            edit_started.set()
+            await edit_release.wait()
+            return {}
+        return await fake_request(method, path, body, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", slow_patch)
+    fid, _ = await open_settings()
+    task = asyncio.create_task(
+        flow_mgr.async_configure(
+            fid,
+            {
+                "output": {"name": "ClosedMidway"},
+                "connection": {"battery": True},
+                "controls": {},
+                "sendspin": {"enabled": True, "route": old.bid},
+            },
+        )
+    )
+    await asyncio.wait_for(edit_started.wait(), 2)
+    flow_mgr._progress[fid].dialog_closed = True
+    edit_release.set()
+    res = await task
+    assert res["type"] == "abort"
+    assert not ss_calls
+    assert not configure_calls
+
+    # 6. hid_input first-enable chaining forwards all bt_changed edits & chains Sendspin pairing.
+    monkeypatch.setattr(bridge.client, "request", fake_request)
+    ss_cfg["enabled"] = False
+    ss_mode["pair_target"] = (old.bid, "route-1", "ma-1")
+    pair_calls.clear()
+    configure_calls.clear()
+    fid, _ = await open_settings()
+    hid_form = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {},
+            "connection": {"battery": True, "reconnect": True},
+            "controls": {
+                "avrcp_mode": "control",
+                "physical_volume_sync": True,
+                "audio_input": True,
+                "hid_input": True,
+            },
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert hid_form["step_id"] == "hid_controls"
+    assert ss_cfg["enabled"] is True
+    done = await flow_mgr.async_configure(fid, {"controls": ["key_playpause"]})
+    assert done["reason"] == "settings_saved"
+    assert pair_calls and pair_calls[0][2] == "start"
+    assert configure_calls
+    last_cfg = configure_calls[-1]
+    assert "battery" in last_cfg["enabled_features"]
+    assert last_cfg["reconnect_policy"] == "auto"
+    assert rt.data["avrcp_modes"][key] == "control"
+    assert rt.data["volume_sync_enabled"][key] is True
+    assert rt.data["audio_input_enabled"][key] is True
+    assert rt.data["hid_enabled"][key] is True
+
+    # 7. dialog_closed before _start_sendspin_pair does not start pairing.
+    ss_cfg["enabled"] = False
+    pair_calls.clear()
+    fid, _ = await open_settings()
+    handler = flow_mgr._progress[fid]
+    orig_set_ss = rt.sendspin.set_speaker_config
+
+    async def closing_set_ss(sid, **payload):
+        res_ok = await orig_set_ss(sid, **payload)
+        handler.dialog_closed = True
+        return res_ok
+
+    rt.sendspin.set_speaker_config = closing_set_ss
+    done = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {},
+            "connection": {},
+            "controls": {},
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert done["type"] == "abort"
+    assert not pair_calls
+
+    # 8. dialog_closed before _start_sendspin_pair in save_roles() does not start pairing.
+    rt.sendspin.set_speaker_config = orig_set_ss
+    ss_cfg["enabled"] = False
+    pair_calls.clear()
+    rt.data["hid_enabled"][key] = False
+    rt.data.pop("hid_controls", None)
+    fid, _ = await open_settings()
+    hid_form = await flow_mgr.async_configure(
+        fid,
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"hid_input": True},
+            "sendspin": {"enabled": True, "route": old.bid},
+        },
+    )
+    assert hid_form["step_id"] == "hid_controls"
+    handler = flow_mgr._progress[fid]
+    orig_configure = rt.device_registrations.configure
+
+    async def closing_configure(*args, **kwargs):
+        await orig_configure(*args, **kwargs)
+        handler.dialog_closed = True
+
+    monkeypatch.setattr(rt.device_registrations, "configure", closing_configure)
+    done = await flow_mgr.async_configure(fid, {"controls": ["key_playpause"]})
+    assert done["type"] == "abort"
+    assert not pair_calls

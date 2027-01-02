@@ -8,6 +8,7 @@ from uuid import uuid4
 import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -76,6 +77,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.registered = None
         self.role_defaults = {}
         self.role_controls = None
+        self._settings_snapshot = None
+        self._post_hid_sendspin_pair = False
         self.learn_task = None
         self.learned_control = None
         self.learned_epoch = None
@@ -176,53 +179,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 step_id="pairing", progress_action="pair", progress_task=self.pair_task
             )
         return self.async_show_progress_done(next_step_id="finish_pair")
-
-    async def async_step_output(self, user_input=None):
-        if not self.loaded:
-            return self.async_abort(reason="not_loaded")
-        speaker = self.speakers.get(self.sid)
-        if not speaker or speaker.get("deleting"):
-            return self.async_abort(reason="gone")
-        reason = None
-        if user_input is None:
-            self.original = speaker
-        else:
-            async with self.runtime.locks[speaker["device_key"]]:
-                reason, synced = await self.edit(user_input)
-            if not reason:
-                return self.async_abort(
-                    reason="reconfigure_successful" if synced else "deferred"
-                )
-            speaker = self.original = self.speakers.get(self.sid)
-            if not speaker:
-                return self.async_abort(reason="gone")
-        fields = {
-            vol.Required("name", default=speaker["name"]): str,
-        }
-        if not speaker.get("output_type"):
-            fields[
-                vol.Required(
-                    "keep_connected", default=speaker.get("keep_connected", True)
-                )
-            ] = bool
-        if len(speaker["routes"]) > 1:
-            names = {bid: self.runtime.proxy_choice(bid) for bid in speaker["routes"]}
-            auto = {"auto": self.text("Automatic", "자동"), **names}
-            none = {"auto": self.text("No preference", "선호 없음"), **names}
-            fields |= {
-                vol.Required("proxy", default=speaker.get("fixed") or "auto"): vol.In(
-                    auto
-                ),
-                vol.Required(
-                    "preferred", default=speaker.get("preferred") or "auto"
-                ): vol.In(none),
-                vol.Optional("remove_route"): vol.In(names),
-            }
-        return self.async_show_form(
-            step_id="output",
-            data_schema=vol.Schema(fields),
-            errors={"base": reason} if reason else {},
-        )
 
     async def async_step_discover(self, user_input=None):
         if not self.loaded or self.runtime.closed or (self.rt and not self.current):
@@ -769,55 +725,61 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         key = user_input["device"]
         if key not in choices:
             return self.async_abort(reason="gone")
+        self.device_label = self.hid_label = choices[key]
         if key in self.speakers:
             self.sid = key
-            options = self._sendspin_options()
-            if options:
-                return self.async_show_menu(
-                    step_id="manage",
-                    menu_options=["output", *options, "reconfigure"],
-                    description_placeholders={"device": choices[key]},
-                )
-            return await self.async_step_output()
+            self.settings_key = None
+            return await self.async_step_manage()
         self.settings_key = key
-        self.device_label = self.hid_label = choices[key]
+        rec = self.runtime.data["bluetooth_devices"][key]
+        self.sid = rec["speaker_id"] if device_uses_speaker(self.runtime, rec) else None
         return await self.async_step_manage()
 
-    async def async_step_manage(self, user_input=None):
+    def _extra_actions(self):
+        actions = []
+        if self.sid and self._needs_sendspin_pair():
+            actions.append("sendspin_pair")
         key = self.settings_key
-        if not self.current or key not in self.runtime.data.get(
-            "bluetooth_devices", {}
-        ):
+        if key and key in self.runtime.data.get("bluetooth_devices", {}):
+            rec = self.runtime.data["bluetooth_devices"][key]
+            device = self.current_device()
+            if device:
+                self.settings_revision = device.get("config_revision")
+                caps = self.capabilities(device)
+                if "hid_input" in caps:
+                    actions.extend(["hid_controls", "learn_start"])
+                if self.family == AUDIO and "audio_input" in caps:
+                    actions.append("assist_settings")
+            if self.runtime.data.get("hid_buttons", {}).get(key):
+                actions.append("choose_button")
+            if key in self.runtime.data.get("hid_button_cleanup", {}):
+                actions.append("button_cleanup")
+            if not device_uses_speaker(self.runtime, rec):
+                actions.append("remove_device")
+        return actions
+
+    async def async_step_manage(self, user_input=None):
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if self.settings_key:
+            if self.settings_key not in self.runtime.data.get("bluetooth_devices", {}):
+                return self.async_abort(reason="gone")
+            rec = self.runtime.data["bluetooth_devices"][self.settings_key]
+            if device_uses_speaker(self.runtime, rec):
+                self.sid = rec["speaker_id"]
+        elif self.sid:
+            speaker = self.speakers.get(self.sid)
+            if not speaker or speaker.get("deleting"):
+                return self.async_abort(reason="gone")
+        else:
             return self.async_abort(reason="gone")
         self.hid_label = self.device_label
-        rec = self.runtime.data["bluetooth_devices"][key]
-        options = []
-        if device_uses_speaker(self.runtime, rec):
-            self.sid = rec["speaker_id"]
-            options.append("output")
-        device = self.current_device()
-        if device:
-            self.settings_revision = device.get("config_revision")
-            if self.role_fields(device):
-                options.append("roles")
-            caps = self.capabilities(device)
-            if "hid_input" in caps:
-                options.extend(["hid_controls", "learn_start"])
-            if self.family == AUDIO and "audio_input" in caps:
-                options.append("assist_settings")
-        if self.runtime.data.get("hid_buttons", {}).get(key):
-            options.append("choose_button")
-        if device_uses_speaker(self.runtime, rec):
-            options.extend(self._sendspin_options())
-        if key in self.runtime.data.get("hid_button_cleanup", {}):
-            options.append("button_cleanup")
-        options.append("connection")
-        if not device_uses_speaker(self.runtime, rec):
-            options.append("remove_device")
-        options.append("reconfigure")
+        extra = self._extra_actions()
+        if not extra:
+            return await self.async_step_device_settings()
         return self.async_show_menu(
             step_id="manage",
-            menu_options=options,
+            menu_options=["device_settings", *extra],
             description_placeholders={"device": self.hid_label},
         )
 
@@ -985,28 +947,42 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     async def save_roles(self, device, controls=None, interval=None):
         choices = self.role_choices
         key = self.settings_key
-        mode = None
         current_mode = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
         current_sync = self.runtime.data.get("volume_sync_enabled", {}).get(key) is True
-        new_sync = choices.get("physical_volume_sync")
-        if "avrcp" in choices:
+        mode = choices.get("avrcp_mode")
+        if "avrcp" in choices and mode is None:
             mode = (
                 ("control" if current_mode == "control" else "event")
                 if choices["avrcp"]
                 else "off"
             )
-        if choices.get("avrcp") is False:
+        new_sync = choices.get("physical_volume_sync")
+        if mode == "off" or choices.get("avrcp") is False:
             new_sync = False if current_sync else None
         elif new_sync is True and current_mode == "off" and mode is None:
             mode = "event"
+        battery = choices.get("battery", "battery" in device["enabled_features"])
+        reconnect = choices.get("reconnect", device.get("reconnect_policy") == "auto")
         needs_configure = (
-            any(k in choices for k in ("audio_input", "hid_input", "avrcp"))
+            any(
+                k in choices
+                for k in (
+                    "audio_input",
+                    "hid_input",
+                    "avrcp",
+                    "avrcp_mode",
+                    "battery",
+                    "reconnect",
+                )
+            )
             or mode is not None
             or controls is not None
             or interval is not None
         )
         disabled_sync_first = False
         volume_sync = getattr(self.runtime, "volume_sync", None)
+        chain_sendspin = self._post_hid_sendspin_pair
+        self._post_hid_sendspin_pair = False
         try:
             if new_sync is False and mode == "off" and volume_sync is not None:
                 await volume_sync.set_enabled(key, False)
@@ -1021,8 +997,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 await self.runtime.device_registrations.configure(
                     key,
                     self.settings_revision,
-                    "battery" in device["enabled_features"],
-                    device.get("reconnect_policy") == "auto",
+                    battery,
+                    reconnect,
                     mode,
                     hid_controls=controls,
                     hid_enabled=choices.get("hid_input"),
@@ -1035,119 +1011,588 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="settings_unknown")
         if new_sync is not None and not disabled_sync_first and volume_sync is not None:
             await volume_sync.set_enabled(key, new_sync)
+        if (
+            chain_sendspin
+            and not self.dialog_closed
+            and self.current
+            and self.sid
+            and self.runtime.sendspin.pairing_target(self.sid)
+        ):
+            return await self._start_sendspin_pair(from_settings=True)
         return self.async_abort(reason="settings_saved")
 
-    async def async_step_connection(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        records = self.runtime.data.get("bluetooth_devices", {})
-        if self.settings_key not in records:
-            return self.async_abort(reason="gone")
-        rec = records[self.settings_key]
-        if (
-            self.runtime.data.get("device_disable", {})
-            .get(self.settings_key, {})
-            .get("rejected")
-        ):
-            return await self.async_step_offline_settings()
-        stream = self.runtime.device_streams.get(rec["bridge_id"])
-        device = (
-            stream.devices.get(rec["device_id"])
-            if stream and stream.available
-            else None
-        )
-        if not device:
-            return await self.async_step_offline_settings()
-        self.settings_revision = device.get("config_revision")
-        return await self.async_step_settings()
-
-    async def async_step_settings(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        rec = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+    def _build_device_settings_schema(self):
+        """Build a single sectioned schema with only the options supported by this device."""
+        key = self.settings_key
+        speaker = self.speakers.get(self.sid) if self.sid else None
+        if speaker and speaker.get("deleting"):
+            speaker = None
+        rec = self.runtime.data.get("bluetooth_devices", {}).get(key) if key else None
         stream = self.runtime.device_streams.get(rec["bridge_id"]) if rec else None
+        rejected_disable = bool(
+            key
+            and self.runtime.data.get("device_disable", {}).get(key, {}).get("rejected")
+        )
         device = (
             stream.devices.get(rec["device_id"])
-            if stream and stream.available
+            if rec and stream and stream.available and not rejected_disable
             else None
         )
-        if not device or type(self.settings_revision) is not int:
-            return self.async_abort(reason="settings_unavailable")
-        if user_input is not None:
-            volume_sync = getattr(self.runtime, "volume_sync", None)
-            disable_sync = (
-                user_input.get("avrcp_mode") == "off"
-                and self.runtime.data.get("volume_sync_enabled", {}).get(
-                    self.settings_key
-                )
-                is True
-                and volume_sync is not None
-            )
-            try:
-                if disable_sync:
-                    await volume_sync.set_enabled(self.settings_key, False)
-                await self.runtime.device_registrations.configure(
-                    self.settings_key,
-                    self.settings_revision,
-                    user_input.get(
-                        "battery", "battery" in device.get("enabled_features", [])
-                    ),
-                    user_input["reconnect"],
-                    user_input.get("avrcp_mode"),
-                )
-            except BridgeError:
-                if disable_sync:
-                    await volume_sync.set_enabled(self.settings_key, True, apply=False)
-                return self.async_abort(reason="settings_unknown")
-            return self.async_abort(reason="settings_saved")
-        fields = {
-            vol.Required(
-                "reconnect", default=device.get("reconnect_policy") == "auto"
-            ): bool
+        bt_online = bool(
+            isinstance(device, dict) and type(device.get("config_revision")) is int
+        )
+        sections = {}
+        snapshot = {
+            "has_output": False,
+            "has_bt": bt_online,
+            "has_offline": False,
+            "has_sendspin": False,
+            "output_defaults": {},
+            "bt_defaults": {},
+            "sendspin_defaults": {},
+            "sendspin_routes": {},
         }
-        if "battery" in device.get("capabilities", []):
-            fields[
-                vol.Required(
-                    "battery", default="battery" in device.get("enabled_features", [])
-                )
-            ] = bool
-        if "avrcp" in device.get(
-            "capabilities", []
-        ) and "avrcp" in stream.bridge.data.get("capabilities", []):
-            fields[
-                vol.Required(
-                    "avrcp_mode",
-                    default=self.runtime.data.get("avrcp_modes", {}).get(
-                        self.settings_key, "off"
-                    ),
-                )
-            ] = vol.In(
-                {
-                    "off": "사용 안 함",
-                    "event": "이벤트만",
-                    "control": "재생 제어와 이벤트",
-                }
-                if self.hass.config.language == "ko"
-                else {
-                    "off": "Off",
-                    "event": "Events only",
-                    "control": "Playback control and events",
-                }
-            )
-        return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
+        output_fields = {}
+        connection_fields = {}
+        controls_fields = {}
 
-    def _sendspin_options(self):
+        if speaker:
+            snapshot["has_output"] = True
+            output_fields[vol.Required("name", default=speaker["name"])] = str
+            snapshot["output_defaults"]["name"] = speaker["name"]
+            if len(speaker["routes"]) > 1:
+                names = {
+                    bid: self.runtime.proxy_choice(bid) for bid in speaker["routes"]
+                }
+                auto = {"auto": self.text("Automatic", "자동"), **names}
+                none = {"auto": self.text("No preference", "선호 없음"), **names}
+                proxy_default = speaker.get("fixed") or "auto"
+                pref_default = speaker.get("preferred") or "auto"
+                output_fields |= {
+                    vol.Required("proxy", default=proxy_default): vol.In(auto),
+                    vol.Required("preferred", default=pref_default): vol.In(none),
+                    vol.Optional("remove_route"): vol.In(names),
+                }
+                snapshot["output_defaults"].update(
+                    proxy=proxy_default, preferred=pref_default
+                )
+            if not speaker.get("output_type"):
+                keep_default = speaker.get("keep_connected", True)
+                connection_fields[
+                    vol.Required("keep_connected", default=keep_default)
+                ] = bool
+                snapshot["output_defaults"]["keep_connected"] = keep_default
+
+        if bt_online:
+            caps = self.capabilities(device)
+            reconnect_default = device.get("reconnect_policy") == "auto"
+            connection_fields[vol.Required("reconnect", default=reconnect_default)] = (
+                bool
+            )
+            snapshot["bt_defaults"]["reconnect"] = reconnect_default
+            if "battery" in device.get("capabilities", []):
+                battery_default = "battery" in device.get("enabled_features", [])
+                connection_fields[vol.Required("battery", default=battery_default)] = (
+                    bool
+                )
+                snapshot["bt_defaults"]["battery"] = battery_default
+            if "avrcp" in device.get(
+                "capabilities", []
+            ) and "avrcp" in stream.bridge.data.get("capabilities", []):
+                avrcp_default = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
+                controls_fields[vol.Required("avrcp_mode", default=avrcp_default)] = (
+                    vol.In(
+                        {
+                            "off": "사용 안 함",
+                            "event": "이벤트만",
+                            "control": "재생 제어와 이벤트",
+                        }
+                        if self.hass.config.language == "ko"
+                        else {
+                            "off": "Off",
+                            "event": "Events only",
+                            "control": "Playback control and events",
+                        }
+                    )
+                )
+                snapshot["bt_defaults"]["avrcp_mode"] = avrcp_default
+            if (
+                self.family == AUDIO
+                and rec
+                and device_uses_speaker(self.runtime, rec)
+                and "avrcp" in caps
+                and "device_volume" in stream.bridge.data.get("capabilities", [])
+            ):
+                sync_default = (
+                    self.runtime.data.get("volume_sync_enabled", {}).get(key, False)
+                    is True
+                )
+                controls_fields[
+                    vol.Required("physical_volume_sync", default=sync_default)
+                ] = bool
+                snapshot["bt_defaults"]["physical_volume_sync"] = sync_default
+            for role, store in (
+                ("audio_input", "audio_input_enabled"),
+                ("hid_input", "hid_enabled"),
+            ):
+                if role in caps and self.family == AUDIO:
+                    role_default = self.runtime.data.get(store, {}).get(key, False)
+                    controls_fields[vol.Required(role, default=role_default)] = bool
+                    snapshot["bt_defaults"][role] = role_default
+
+        if output_fields:
+            sections[vol.Required("output")] = section(
+                vol.Schema(output_fields), {"collapsed": False}
+            )
+        if connection_fields:
+            sections[vol.Required("connection")] = section(
+                vol.Schema(connection_fields), {"collapsed": False}
+            )
+        if controls_fields:
+            sections[vol.Required("controls")] = section(
+                vol.Schema(controls_fields), {"collapsed": False}
+            )
+
         ss = getattr(self.runtime, "sendspin", None)
         if (
-            self.family != AUDIO
-            or not ss
-            or not (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
+            self.family == AUDIO
+            and speaker
+            and ss
+            and (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
         ):
-            return []
-        options = ["sendspin_settings"]
-        if ss.pairing_target(self.sid) and ss.speaker_paired(self.sid) is not True:
-            options.append("sendspin_pair")
-        return options
+            current = ss.speaker_config(self.sid)
+            routes = {
+                bid: self.runtime.proxy_choice(bid)
+                for bid in speaker.get("routes", {})
+                if ss.supported(bid) or bid == current.get("bridge_id")
+            }
+            if routes:
+                default_route = (
+                    current.get("bridge_id")
+                    if current.get("bridge_id") in routes
+                    else next(iter(routes))
+                )
+                enabled_default = bool(current.get("enabled", False))
+                ha_preempt_default = bool(
+                    current.get("allow_ha_preempt_sendspin", False)
+                )
+                ss_preempt_default = bool(
+                    current.get("allow_sendspin_preempt_ha", False)
+                )
+                sendspin_fields = {
+                    vol.Required("enabled", default=enabled_default): bool,
+                    vol.Required("route", default=default_route): vol.In(routes),
+                    vol.Required(
+                        "allow_ha_preempt_sendspin", default=ha_preempt_default
+                    ): bool,
+                    vol.Required(
+                        "allow_sendspin_preempt_ha", default=ss_preempt_default
+                    ): bool,
+                }
+                sendspin_defaults = {
+                    "enabled": enabled_default,
+                    "route": default_route,
+                    "allow_ha_preempt_sendspin": ha_preempt_default,
+                    "allow_sendspin_preempt_ha": ss_preempt_default,
+                }
+                if current.get("ma_announce_entity_id"):
+                    ma_default = current.get("ma_announce_entity_id") or ""
+                    sendspin_fields[
+                        vol.Optional("ma_announce_entity_id", default=ma_default)
+                    ] = str
+                    sendspin_defaults["ma_announce_entity_id"] = ma_default
+                sections[vol.Required("sendspin")] = section(
+                    vol.Schema(sendspin_fields),
+                    {"collapsed": not enabled_default},
+                )
+                snapshot["has_sendspin"] = True
+                snapshot["sendspin_defaults"] = sendspin_defaults
+                snapshot["sendspin_routes"] = routes
+
+        if rec and not bt_online:
+            sync_on = (
+                self.family == AUDIO
+                and self.runtime.data.get("volume_sync_enabled", {}).get(key) is True
+            )
+            offline_fields = {
+                vol.Optional("battery", default=False): bool,
+                vol.Optional("reconnect", default=False): bool,
+                vol.Optional("avrcp", default=False): bool,
+            }
+            if self.family == AUDIO:
+                offline_fields[vol.Optional("audio_input", default=False)] = bool
+            if sync_on:
+                offline_fields[vol.Optional("physical_volume_sync", default=False)] = (
+                    bool
+                )
+            sections[vol.Required("offline_disable")] = section(
+                vol.Schema(offline_fields), {"collapsed": False}
+            )
+            snapshot["has_offline"] = True
+
+        return vol.Schema(sections), snapshot, speaker, device
+
+    async def async_step_device_settings(self, user_input=None):
+        """Show and apply all simple options for an audio or input device in one form."""
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if self.settings_key and self.settings_key not in self.runtime.data.get(
+            "bluetooth_devices", {}
+        ):
+            return self.async_abort(reason="gone")
+        speaker = self.speakers.get(self.sid) if self.sid else None
+        if self.sid and (not speaker or speaker.get("deleting")):
+            return self.async_abort(reason="gone")
+        schema, snapshot, speaker, device = self._build_device_settings_schema()
+        if not schema.schema:
+            return self.async_abort(reason="settings_unavailable")
+        if user_input is None:
+            self.original = speaker
+            if device is not None:
+                self.settings_revision = device.get("config_revision")
+            self._settings_snapshot = snapshot
+            return self.async_show_form(
+                step_id="device_settings",
+                data_schema=schema,
+                description_placeholders={"device": self.hid_label},
+            )
+
+        out_in = user_input.get("output") or {}
+        conn_in = user_input.get("connection") or {}
+        ctrl_in = user_input.get("controls") or {}
+        ss_in = user_input.get("sendspin") or {}
+        off_in = user_input.get("offline_disable") or {}
+        prev = self._settings_snapshot or snapshot
+        errors = {}
+
+        # Pre-validate before mutating any subsystem.
+        speaker_values = {}
+        speaker_dirty = False
+        if prev["has_output"] and speaker:
+            speaker_values = dict(out_in)
+            if "keep_connected" in conn_in:
+                speaker_values["keep_connected"] = conn_in["keep_connected"]
+            if "name" in speaker_values and not speaker_values["name"].strip():
+                errors["base"] = "name"
+            else:
+                fixed = speaker_values.get("proxy", speaker.get("fixed"))
+                fixed = None if fixed == "auto" else fixed
+                drop = speaker_values.get("remove_route")
+                if drop and drop == fixed:
+                    errors["base"] = "pinned"
+            for field, default in prev["output_defaults"].items():
+                if field == "keep_connected":
+                    if conn_in.get("keep_connected", default) != default:
+                        speaker_dirty = True
+                elif out_in.get(field, default) != default:
+                    speaker_dirty = True
+            if out_in.get("remove_route"):
+                speaker_dirty = True
+
+        ss = getattr(self.runtime, "sendspin", None)
+        ss_dirty = False
+        ss_payload = None
+        drop_route = (
+            out_in.get("remove_route") if prev["has_output"] and speaker else None
+        )
+        if prev["has_sendspin"] and ss and speaker:
+            defaults = prev["sendspin_defaults"]
+            for field, default in defaults.items():
+                if ss_in.get(field, default) != default:
+                    ss_dirty = True
+            if ss_dirty:
+                bid = ss_in.get("route", defaults["route"])
+                enabled = bool(ss_in.get("enabled", defaults["enabled"]))
+                if (
+                    bid not in prev["sendspin_routes"]
+                    or (enabled and not ss.supported(bid))
+                    or (drop_route and drop_route == bid)
+                ):
+                    errors.setdefault("base", "sendspin_not_supported")
+                else:
+                    ss_payload = {
+                        "enabled": enabled,
+                        "bridge_id": bid,
+                        "route_id": speaker["routes"][bid],
+                        "allow_ha_preempt_sendspin": bool(
+                            ss_in.get(
+                                "allow_ha_preempt_sendspin",
+                                defaults["allow_ha_preempt_sendspin"],
+                            )
+                        ),
+                        "allow_sendspin_preempt_ha": bool(
+                            ss_in.get(
+                                "allow_sendspin_preempt_ha",
+                                defaults["allow_sendspin_preempt_ha"],
+                            )
+                        ),
+                        "ma_announce_entity_id": (
+                            ss_in.get(
+                                "ma_announce_entity_id",
+                                defaults.get("ma_announce_entity_id", ""),
+                            )
+                            or ""
+                        ).strip()
+                        or None,
+                    }
+
+        bt_values = {}
+        bt_changed = {}
+        if prev["has_bt"]:
+            for field, default in prev["bt_defaults"].items():
+                value = (
+                    conn_in[field] if field in conn_in else ctrl_in.get(field, default)
+                )
+                bt_values[field] = value
+                if value != default:
+                    bt_changed[field] = value
+
+        if errors:
+            schema, new_snapshot, new_speaker, new_device = (
+                self._build_device_settings_schema()
+            )
+            if not schema.schema:
+                return self.async_abort(reason="gone")
+            self.original = new_speaker
+            self._settings_snapshot = new_snapshot
+            if new_device is not None:
+                self.settings_revision = new_device.get("config_revision")
+            return self.async_show_form(
+                step_id="device_settings",
+                data_schema=schema,
+                errors=errors,
+                description_placeholders={"device": self.hid_label},
+            )
+
+        if bt_changed:
+            pre_device = self.current_device()
+            if (
+                not pre_device
+                or type(self.settings_revision) is not int
+                or pre_device.get("config_revision") != self.settings_revision
+            ):
+                return self.async_abort(reason="settings_unavailable")
+
+        speaker_changed = False
+        bt_applied = False
+        sendspin_changed = False
+        offline_changed = False
+        disable_queued = False
+        deferred = False
+
+        # Group 1: Speaker output settings.
+        if speaker_dirty and speaker:
+            async with self.runtime.locks[speaker["device_key"]]:
+                reason, synced = await self.edit(speaker_values)
+            if reason:
+                self.original = self.speakers.get(self.sid)
+                if not self.original:
+                    return self.async_abort(reason="gone")
+                schema, new_snapshot, new_speaker, new_device = (
+                    self._build_device_settings_schema()
+                )
+                self.original = new_speaker
+                self._settings_snapshot = new_snapshot
+                if new_device is not None:
+                    self.settings_revision = new_device.get("config_revision")
+                return self.async_show_form(
+                    step_id="device_settings",
+                    data_schema=schema,
+                    errors={"base": reason},
+                    description_placeholders={"device": self.hid_label},
+                )
+            speaker_changed = True
+            deferred |= not synced
+            if self.dialog_closed or not self.current:
+                return self.async_abort(
+                    reason="reconfigure_successful" if synced else "deferred"
+                )
+            _, new_snapshot, speaker, _ = self._build_device_settings_schema()
+            self.original = speaker
+            self._settings_snapshot = new_snapshot
+
+        # Group 2: Sendspin (apply before potential HID chaining so edits aren't lost).
+        need_hid_chain = bool(
+            bt_changed.get("hid_input")
+            and not self.runtime.data.get("hid_controls", {}).get(self.settings_key)
+        )
+        chain_sendspin_pair = False
+        if ss_payload is not None and ss:
+            try:
+                applied = await ss.set_speaker_config(self.sid, **ss_payload)
+            except BridgeError as err:
+                err_key = (
+                    err.translation_key
+                    if err.translation_key
+                    in ("sendspin_announce_blocked", "sendspin_not_supported")
+                    else "sendspin_apply_failed"
+                )
+                schema, new_snapshot, new_speaker, new_device = (
+                    self._build_device_settings_schema()
+                )
+                if not schema.schema:
+                    return self.async_abort(reason="gone")
+                self.original = new_speaker
+                self._settings_snapshot = new_snapshot
+                if new_device is not None:
+                    self.settings_revision = new_device.get("config_revision")
+                return self.async_show_form(
+                    step_id="device_settings",
+                    data_schema=schema,
+                    errors={"base": err_key},
+                    description_placeholders={"device": self.hid_label},
+                )
+            if self.dialog_closed or not self.current:
+                return self.async_abort(
+                    reason="settings_saved"
+                    if (applied and not deferred)
+                    else "deferred"
+                )
+            sendspin_changed = True
+            deferred |= not applied
+            if applied and ss_payload["enabled"] and ss.pairing_target(self.sid):
+                chain_sendspin_pair = True
+
+        # Group 3: Online Bluetooth device settings.
+        if bt_changed:
+            key = self.settings_key
+            current_device = self.current_device()
+            if (
+                not current_device
+                or type(self.settings_revision) is not int
+                or current_device.get("config_revision") != self.settings_revision
+            ):
+                return self.async_abort(reason="settings_unavailable")
+            if need_hid_chain:
+                self.role_choices = dict(bt_changed)
+                self._post_hid_sendspin_pair = chain_sendspin_pair
+                self.hid_label = (
+                    current_device.get("display_name")
+                    or current_device.get("name")
+                    or "Bluetooth"
+                )
+                return await self.async_step_hid_controls()
+            current_mode = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
+            current_sync = (
+                self.runtime.data.get("volume_sync_enabled", {}).get(key) is True
+            )
+            mode = bt_changed.get("avrcp_mode")
+            new_sync = bt_changed.get("physical_volume_sync")
+            if mode == "off":
+                new_sync = False if current_sync else None
+            elif new_sync is True and current_mode == "off" and mode is None:
+                mode = "event"
+            needs_configure = (
+                any(
+                    k in bt_changed
+                    for k in (
+                        "battery",
+                        "reconnect",
+                        "avrcp_mode",
+                        "audio_input",
+                        "hid_input",
+                    )
+                )
+                or mode is not None
+            )
+            disabled_sync_first = False
+            volume_sync = getattr(self.runtime, "volume_sync", None)
+            try:
+                if new_sync is False and mode == "off" and volume_sync is not None:
+                    await volume_sync.set_enabled(key, False)
+                    disabled_sync_first = True
+                if needs_configure:
+                    if bt_changed.get("audio_input") is False:
+                        await self.runtime.audio_input.stop(key)
+                    if bt_changed.get("hid_input") is False and (
+                        task := getattr(self.runtime, "hid_learning_tasks", {}).get(key)
+                    ):
+                        task.cancel()
+                    await self.runtime.device_registrations.configure(
+                        key,
+                        self.settings_revision,
+                        bt_values.get(
+                            "battery",
+                            "battery" in current_device.get("enabled_features", []),
+                        ),
+                        bt_values.get(
+                            "reconnect",
+                            current_device.get("reconnect_policy") == "auto",
+                        ),
+                        mode,
+                        hid_enabled=bt_changed.get("hid_input"),
+                        audio_input_enabled=bt_changed.get("audio_input"),
+                    )
+            except BridgeError:
+                if disabled_sync_first and current_sync and volume_sync is not None:
+                    await volume_sync.set_enabled(key, True, apply=False)
+                return self.async_abort(reason="settings_unknown")
+            if (
+                new_sync is not None
+                and not disabled_sync_first
+                and volume_sync is not None
+            ):
+                await volume_sync.set_enabled(key, new_sync)
+            bt_applied = True
+
+        # Group 4: Offline Bluetooth disable requests.
+        if prev["has_offline"] and off_in:
+            key = self.settings_key
+            disable_sync = bool(off_in.get("physical_volume_sync", False))
+            remote_fields = (
+                off_in.get("battery", False),
+                off_in.get("reconnect", False),
+                off_in.get("avrcp", False),
+                off_in.get("audio_input", False),
+            )
+            if disable_sync and not any(remote_fields):
+                if volume_sync := getattr(self.runtime, "volume_sync", None):
+                    await volume_sync.set_enabled(key, False, apply=False)
+                offline_changed = True
+            elif any(remote_fields):
+                try:
+                    await self.runtime.device_registrations.queue_disable(
+                        key,
+                        off_in.get("battery", False),
+                        off_in.get("reconnect", False),
+                        off_in.get("avrcp", False),
+                        audio_input=off_in.get("audio_input", False),
+                    )
+                except BridgeError:
+                    return self.async_abort(reason="settings_unknown")
+                if (
+                    disable_sync
+                    and not off_in.get("avrcp", False)
+                    and (volume_sync := getattr(self.runtime, "volume_sync", None))
+                ):
+                    await volume_sync.set_enabled(key, False, apply=False)
+                offline_changed = True
+                disable_queued = True
+
+        if chain_sendspin_pair and not self.dialog_closed and self.current:
+            return await self._start_sendspin_pair(from_settings=True)
+        if disable_queued:
+            return self.async_abort(reason="disable_queued")
+        if deferred:
+            return self.async_abort(reason="deferred")
+        if (
+            speaker_changed
+            and not bt_applied
+            and not sendspin_changed
+            and not offline_changed
+        ):
+            return self.async_abort(reason="reconfigure_successful")
+        return self.async_abort(reason="settings_saved")
+
+    def _needs_sendspin_pair(self):
+        ss = getattr(self.runtime, "sendspin", None)
+        return bool(
+            self.family == AUDIO
+            and ss
+            and (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
+            and ss.pairing_target(self.sid)
+            and ss.speaker_paired(self.sid) is not True
+        )
 
     async def async_step_sendspin_pair(self, user_input=None):
         """Show a progress step for one-time token pairing or start one."""
@@ -1356,156 +1801,6 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             await self.rt.sendspin.pairing(sid, target, flow, "cancel")
         except BridgeError:
             pass
-
-    async def async_step_sendspin_settings(self, user_input=None):
-        """Configure single-route Sendspin switching for an audio speaker."""
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        ss = getattr(self.runtime, "sendspin", None)
-        speaker = self.speakers.get(self.sid)
-        if (
-            not ss
-            or not speaker
-            or speaker.get("deleting")
-            or not (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
-        ):
-            return self.async_abort(reason="sendspin_not_supported")
-        current = ss.speaker_config(self.sid)
-        routes = {
-            bid: self.runtime.proxy_choice(bid)
-            for bid in speaker.get("routes", {})
-            if ss.supported(bid) or bid == current.get("bridge_id")
-        }
-        if not routes:
-            return self.async_abort(reason="sendspin_not_supported")
-        default_route = (
-            current.get("bridge_id")
-            if current.get("bridge_id") in routes
-            else next(iter(routes))
-        )
-        errors = {}
-        if user_input is not None:
-            bid = user_input["route"]
-            if bid not in routes or (
-                user_input.get("enabled") and not ss.supported(bid)
-            ):
-                errors["base"] = "sendspin_not_supported"
-            else:
-                ma_entity = (
-                    user_input.get("ma_announce_entity_id") or ""
-                ).strip() or None
-                try:
-                    enabled = bool(user_input.get("enabled", False))
-                    applied = await ss.set_speaker_config(
-                        self.sid,
-                        enabled=enabled,
-                        bridge_id=bid,
-                        route_id=speaker["routes"][bid],
-                        allow_ha_preempt_sendspin=bool(
-                            user_input.get("allow_ha_preempt_sendspin", False)
-                        ),
-                        allow_sendspin_preempt_ha=bool(
-                            user_input.get("allow_sendspin_preempt_ha", False)
-                        ),
-                        ma_announce_entity_id=ma_entity,
-                    )
-                    if self.dialog_closed or not self.current:
-                        return self.async_abort(
-                            reason="settings_saved" if applied else "deferred"
-                        )
-                    if applied and enabled and ss.pairing_target(self.sid):
-                        return await self._start_sendspin_pair(from_settings=True)
-                    return self.async_abort(
-                        reason="settings_saved" if applied else "deferred"
-                    )
-                except BridgeError as err:
-                    errors["base"] = (
-                        err.translation_key
-                        if err.translation_key
-                        in ("sendspin_announce_blocked", "sendspin_not_supported")
-                        else "sendspin_apply_failed"
-                    )
-        keep = (
-            "on"
-            if (not speaker.get("output_type") and speaker.get("keep_connected", True))
-            else "off"
-        )
-        fields = {
-            vol.Required("enabled", default=bool(current.get("enabled", False))): bool,
-            vol.Required("route", default=default_route): vol.In(routes),
-            vol.Required(
-                "allow_ha_preempt_sendspin",
-                default=bool(current.get("allow_ha_preempt_sendspin", False)),
-            ): bool,
-            vol.Required(
-                "allow_sendspin_preempt_ha",
-                default=bool(current.get("allow_sendspin_preempt_ha", False)),
-            ): bool,
-        }
-        if current.get("ma_announce_entity_id"):
-            fields[
-                vol.Optional(
-                    "ma_announce_entity_id",
-                    default=current.get("ma_announce_entity_id") or "",
-                )
-            ] = str
-        return self.async_show_form(
-            step_id="sendspin_settings",
-            description_placeholders={"keep_connected": keep},
-            data_schema=vol.Schema(fields),
-            errors=errors,
-        )
-
-    async def async_step_offline_settings(self, user_input=None):
-        if not self.current:
-            return self.async_abort(reason="not_loaded")
-        sync_on = (
-            self.family == AUDIO
-            and self.runtime.data.get("volume_sync_enabled", {}).get(self.settings_key)
-            is True
-        )
-        if user_input is None:
-            fields = {
-                vol.Optional("battery", default=False): bool,
-                vol.Optional("reconnect", default=False): bool,
-                vol.Optional("avrcp", default=False): bool,
-            }
-            if self.family == AUDIO:
-                fields[vol.Optional("audio_input", default=False)] = bool
-            if sync_on:
-                fields[vol.Optional("physical_volume_sync", default=False)] = bool
-            return self.async_show_form(
-                step_id="offline_settings",
-                data_schema=vol.Schema(fields),
-            )
-        disable_sync = bool(user_input.get("physical_volume_sync", False))
-        remote_fields = (
-            user_input.get("battery", False),
-            user_input.get("reconnect", False),
-            user_input.get("avrcp", False),
-            user_input.get("audio_input", False),
-        )
-        if disable_sync and not any(remote_fields):
-            if volume_sync := getattr(self.runtime, "volume_sync", None):
-                await volume_sync.set_enabled(self.settings_key, False, apply=False)
-            return self.async_abort(reason="settings_saved")
-        try:
-            await self.runtime.device_registrations.queue_disable(
-                self.settings_key,
-                user_input.get("battery", False),
-                user_input.get("reconnect", False),
-                user_input.get("avrcp", False),
-                audio_input=user_input.get("audio_input", False),
-            )
-        except BridgeError:
-            return self.async_abort(reason="settings_unknown")
-        if (
-            disable_sync
-            and not user_input.get("avrcp", False)
-            and (volume_sync := getattr(self.runtime, "volume_sync", None))
-        ):
-            await volume_sync.set_enabled(self.settings_key, False, apply=False)
-        return self.async_abort(reason="disable_queued")
 
     async def async_step_assist_settings(self, user_input=None):
         from . import setup_assist_platform

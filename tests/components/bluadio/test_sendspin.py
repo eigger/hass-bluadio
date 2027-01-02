@@ -2574,15 +2574,23 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
         assert done["reason"] == "sendspin_pair_failed"
         assert actions == ["start", "status"]
 
-        # 4. Enabling Sendspin from sendspin_settings immediately enters token pairing
+        # 4. Enabling Sendspin from device_settings immediately enters token pairing
         #    when unpaired, and auto-advances on pairing success.
         actions.clear()
         status_seq.clear()
         status_gate.clear()
+        rt.data["sendspin"]["speakers"][SID]["enabled"] = False
         result = await menu()
         fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
-        prog = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        assert result["step_id"] == "device_settings"
+        prog = await flow.async_configure(
+            fid,
+            {
+                "output": {},
+                "connection": {},
+                "sendspin": {"route": BID, "enabled": True},
+            },
+        )
         assert prog["type"] == "progress"
         assert prog["step_id"] == "sendspin_pair"
         assert prog["description_placeholders"]["code"] == token
@@ -2596,10 +2604,17 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
         # 5. Already paired returns settings_saved immediately.
         actions.clear()
         start_reply = {"status": "paired"}
+        rt.data["sendspin"]["speakers"][SID]["enabled"] = False
         result = await menu()
         fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
-        done = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        done = await flow.async_configure(
+            fid,
+            {
+                "output": {},
+                "connection": {},
+                "sendspin": {"route": BID, "enabled": True},
+            },
+        )
         assert done["type"] == "abort"
         assert done["reason"] == "settings_saved"
         assert actions == ["start"]
@@ -2608,10 +2623,17 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
         actions.clear()
         start_reply = {"status": "token", "token": token, "expires_in": 300}
         start_error = BridgeError("sendspin_not_ready")
+        rt.data["sendspin"]["speakers"][SID]["enabled"] = False
         result = await menu()
         fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
-        done = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        done = await flow.async_configure(
+            fid,
+            {
+                "output": {},
+                "connection": {},
+                "sendspin": {"route": BID, "enabled": True},
+            },
+        )
         assert done["type"] == "abort"
         assert done["reason"] == "sendspin_saved_pair_failed"
         assert ss.speaker_config(SID)["enabled"] is True
@@ -2742,7 +2764,8 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
         diag = await async_get_config_entry_diagnostics(hass, entry)
         assert token not in json.dumps(diag)
         result = await menu()
-        assert "sendspin_pair" not in result["menu_options"]
+        assert result["type"] == "form"
+        assert result["step_id"] == "device_settings"
         flow.async_abort(result["flow_id"])
 
         # Matching server_id disconnecting during wait aborts early.
@@ -2804,11 +2827,18 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
 
         ss.set_speaker_config = slow_set_speaker_config
         try:
+            rt.data["sendspin"]["speakers"][SID]["enabled"] = False
             result = await menu()
             fid = result["flow_id"]
-            await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
             submit_task = asyncio.create_task(
-                flow.async_configure(fid, {"route": BID, "enabled": True})
+                flow.async_configure(
+                    fid,
+                    {
+                        "output": {},
+                        "connection": {},
+                        "sendspin": {"route": BID, "enabled": True},
+                    },
+                )
             )
             await asyncio.wait_for(cfg_started.wait(), 2)
             flow.async_abort(fid)
@@ -2829,15 +2859,24 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
         rt.bridges[BID].last_update_success = not offline
         before = len(posted)
         result = await menu()
-        assert ("sendspin_pair" in result["menu_options"]) is not offline
-        fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+        if not offline:
+            assert result["type"] == "menu"
+            assert "sendspin_pair" in result["menu_options"]
+            fid = result["flow_id"]
+            await flow.async_configure(fid, {"next_step_id": "device_settings"})
+        else:
+            assert result["step_id"] == "device_settings"
+            fid = result["flow_id"]
         done = await flow.async_configure(
             fid,
             {
-                "route": BID,
-                "enabled": False,
-                "ma_announce_entity_id": "media_player.removed",
+                "output": {},
+                "connection": {},
+                "sendspin": {
+                    "route": BID,
+                    "enabled": False,
+                    "ma_announce_entity_id": "media_player.removed",
+                },
             },
         )
         assert done["reason"] == ("deferred" if offline else "settings_saved")
@@ -3284,11 +3323,16 @@ async def test_sendspin_settings_shows_preemption_options_by_default(hass, monke
             (entry.entry_id, "audio"),
             context={"source": "reconfigure", "subentry_id": sub.subentry_id},
         )
-        menu = await flow.async_configure(first["flow_id"], {"device": SID})
-        form = await flow.async_configure(
-            menu["flow_id"], {"next_step_id": "sendspin_settings"}
+        form = await flow.async_configure(first["flow_id"], {"device": SID})
+        if form["type"] == "menu":
+            form = await flow.async_configure(
+                form["flow_id"], {"next_step_id": "device_settings"}
+            )
+        assert form["step_id"] == "device_settings"
+        sendspin_section = next(
+            v for k, v in form["data_schema"].schema.items() if str(k) == "sendspin"
         )
-        keys = {str(k) for k in form["data_schema"].schema}
+        keys = {str(k) for k in sendspin_section.schema.schema}
         assert keys == {
             "enabled",
             "route",
