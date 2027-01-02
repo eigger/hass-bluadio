@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.20.2 · 2027-01-03
+
+Consolidates simple device configuration options into a single **Device settings** form grouped by Home Assistant `section`s, including **Sendspin automatic switching** (collapsed by default when disabled), and applies the same unified layout to **Input devices** (`connection`, `controls`, `offline_disable` without audio-only options).
+
+Dedicated multi-step or confirmation actions (`sendspin_pair`, `hid_controls`, `learn_start`, `assist_settings`, `choose_button`, `button_cleanup`, `remove_device`) remain in the device menu. When none apply, the intermediate menu is skipped and **Device settings** opens directly. **Back to device list** has been removed from the menu, and connection descriptions now clearly distinguish **Keep Bluetooth connected** (idle retention after playback) from **Automatic reconnection** (reconnecting after a drop).
+
+단순 기기 설정 항목을 Home Assistant 구획(`section`)으로 묶은 단일 **기기 설정** 폼으로 통합하고, **Sendspin 자동 전환** 설정도 포함했습니다(꺼져 있을 때는 기본 접힘). **입력 장치**도 오디오 전용 항목을 제외한 동일한 구조(`connection`, `controls`, `offline_disable`)로 통일했습니다.
+
+별도 단계나 확인 화면이 필요한 전용 작업(Sendspin 페어링, 키 및 버튼 설정, 버튼 학습, Assist 설정, 학습한 버튼 편집, 버튼 삭제 마무리, 장치 제거)만 메뉴에 남기며, 해당 항목이 없으면 중간 메뉴를 건너뛰고 바로 **기기 설정**으로 진입합니다. **장치 목록으로 돌아가기**를 제거했으며, **블루투스 연결 유지**(재생 종료 후 대기 유지)와 **자동 재연결**(연결 끊김 후 재연결)의 차이를 설명에 명확히 구분했습니다.
+
+Back up Home Assistant first. To roll back, reinstall `0.20.1` in HACS and restart HA. Automated tests used simulated devices and the companion service test suite; real Home Assistant web UI rendering of collapsible sections and physical hardware interaction remain unverified.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 `0.20.1`을 다시 설치하고 HA를 재시작하세요. 자동 검사는 모의 장치와 상대 서비스 시험 모음으로 수행했으며, 실제 HA 웹 UI의 접힘 구획 렌더링과 실기기 상호작용은 아직 검증 전입니다.
+
 ## 0.20.1 · 2027-01-03
 
 Removes the **Keep Bluetooth connected**, **Allow microphone capture**, and **Sync physical volume** switch entities and cleans up legacy entries from the entity registry on setup (the **Allow HID input** switch on audio devices is kept). All three settings are now managed during device registration and under **Audio devices → Configure → device** (`output`, `roles`, and `offline_settings` revocation).
