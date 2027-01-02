@@ -185,6 +185,10 @@ On a supported connected device, **Allow microphone capture** is off by default.
 
 ## Compatibility and diagnostics
 
+Proxy options use IDs to distinguish names that overlap another proxy’s former default or adapter label. Long labels are shortened. If an automation rejects an old name, verify the proxy and adapter in speaker settings and select the current option again.
+
+If a microphone request loses its connection, reconnect the original proxy. With `audio_input_cancel_missing`, the integration blocks late execution of an unreceived request before clearing it. Requests in progress remain under observation. If recovery stalls on an older service, update the service first. Avoid repeating capture requests or deleting stored data.
+
 | Feature | Recommended pairing |
 |---|---|
 | BLE scanning and slots | Integration 0.11.0 and service 0.12.0 or later |
