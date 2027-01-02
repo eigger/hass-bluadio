@@ -156,6 +156,7 @@ class SendspinStatus(SensorEntity):
         self.sid = sid
         self._attr_options = [
             "disabled",
+            "pending_apply",
             "pending_disable",
             "not_ready",
             "ready",

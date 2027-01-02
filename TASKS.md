@@ -715,3 +715,13 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 5개 파일), `pytest -q tests/components/bluadio` **611 passed in 50.73s**.
   - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **611 passed in 47.48s**.
 - **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.
+
+### PR #80 2차 독립 리뷰 조치 (H-R5, H-R6)
+
+- **H-R5 (실제 프로토콜 Client ID 및 서버 증명):** `_validate_ma_target()`이 내부 SQLite UUID(`client_id`)가 아닌 실제 Sendspin wire ID(`protocol_client_id`, `identity.peer_id`)만 허용하고 `connected_to_server is True`를 요구한다. 또한 MA 엔티티 속성 또는 config entry(`data`/`options`/`unique_id`)에서 승인 서버 `server_id`의 긍정적 일치가 확인되지 않으면 위임을 차단한다.
+- **H-R6 (응답 유실 시 설정 정합성 복구):** `set_server_config()`/`set_speaker_config()`에서 4xx 외 불확정 실패 시 `GET /v1/sendspin/config`로 실제 상태를 조회한다. 이미 적용된 경우 롤백하지 않고 완료로 처리하며, 확인 불가 시 `pending_apply`(또는 `pending_disable`)를 기록해 `SendspinStatus` 센서(EN/KO 번역 동기화)에 `pending_apply`(`적용 대기`)를 표시하고 `sync_bridge()`에서 재정합한다. 경로 이전 중 기존 프록시 비활성화가 불확정하면 새 프록시를 활성화하지 않는다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **612 passed in 51.85s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **612 passed in 51.08s**.
+- **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.

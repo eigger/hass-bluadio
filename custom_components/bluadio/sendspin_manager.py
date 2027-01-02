@@ -162,6 +162,7 @@ class SendspinManager:
         cfg.setdefault("servers", {})
         cfg.setdefault("speakers", {})
         cfg.setdefault("pending_disable", {})
+        cfg.setdefault("pending_apply", {})
         return cfg
 
     def supported(self, bridge_id):
@@ -200,11 +201,21 @@ class SendspinManager:
         if not self.supported(bridge_id):
             return
         cfg = self._config()
-        if bridge_id in cfg["pending_disable"]:
+        if bridge_id in cfg["pending_disable"] or bridge_id in cfg["pending_apply"]:
+            expected = self._build_proxy_payload(bridge_id)
+            outcome = await self._reconcile_bridge_config(bridge_id, expected)
+            if outcome == "applied":
+                cfg["pending_disable"].pop(bridge_id, None)
+                cfg["pending_apply"].pop(bridge_id, None)
+                await self.sessions.save()
+                self._notify()
+                return
             try:
                 await self._push_bridge_config(bridge_id)
                 cfg["pending_disable"].pop(bridge_id, None)
+                cfg["pending_apply"].pop(bridge_id, None)
                 await self.sessions.save()
+                self._notify()
             except BridgeError:
                 pass
 
@@ -242,6 +253,8 @@ class SendspinManager:
             if bid and bid in self._config().get("pending_disable", {}):
                 return "pending_disable"
             return "disabled"
+        if bid and bid in self._config().get("pending_apply", {}):
+            return "pending_apply"
         if not self.supported(bid):
             return "not_ready"
         state = self.speaker_stream_state(speaker_id)
@@ -318,24 +331,91 @@ class SendspinManager:
             "Bluadio Sendspin start",
         )
 
+    @staticmethod
+    def _is_explicit_reject(err):
+        return err.status is not None and 400 <= err.status < 500
+
+    @staticmethod
+    def _config_matches_payload(actual, payload):
+        if not isinstance(actual, dict) or not isinstance(payload, dict):
+            return False
+        if bool(actual.get("enabled")) != bool(payload.get("enabled")):
+            return False
+        actual_srv = actual.get("server")
+        payload_srv = payload.get("server")
+        actual_sid = (
+            actual_srv.get("server_id") if isinstance(actual_srv, dict) else None
+        )
+        payload_sid = (
+            payload_srv.get("server_id") if isinstance(payload_srv, dict) else None
+        )
+        if actual_sid != payload_sid:
+            return False
+        actual_speakers = actual.get("speakers")
+        payload_speakers = payload.get("speakers")
+        if not isinstance(actual_speakers, dict) or not isinstance(
+            payload_speakers, dict
+        ):
+            return False
+        return actual_speakers == payload_speakers
+
+    async def _reconcile_bridge_config(
+        self, bridge_id, expected_payload, prev_payload=None
+    ):
+        bridge = self.sessions.bridges.get(bridge_id)
+        if not bridge or not self.supported(bridge_id):
+            return "unknown"
+        try:
+            actual = await bridge.client.request("GET", "sendspin/config")
+        except BridgeError:
+            return "unknown"
+        if self._config_matches_payload(actual, expected_payload):
+            return "applied"
+        if prev_payload is not None and self._config_matches_payload(
+            actual, prev_payload
+        ):
+            return "unchanged"
+        return "unknown"
+
     async def set_server_config(self, bridge_id, *, enabled, url="", server_id=""):
         if not self.supported(bridge_id):
             raise BridgeError.translated("sendspin_not_supported")
         cfg = self._config()
         prev_server = cfg["servers"].get(bridge_id)
+        prev_payload = self._build_proxy_payload(bridge_id)
         candidate = {
             "enabled": bool(enabled),
             "url": url.strip() or (prev_server or {}).get("url", ""),
             "server_id": server_id.strip() or (prev_server or {}).get("server_id", ""),
         }
         cfg["servers"][bridge_id] = candidate
+        expected_payload = self._build_proxy_payload(bridge_id)
         try:
             await self._push_bridge_config(bridge_id)
             cfg["pending_disable"].pop(bridge_id, None)
+            cfg["pending_apply"].pop(bridge_id, None)
             await self.sessions.save()
-        except BridgeError:
+        except BridgeError as err:
+            if not self._is_explicit_reject(err):
+                outcome = await self._reconcile_bridge_config(
+                    bridge_id, expected_payload, prev_payload
+                )
+                if outcome == "applied":
+                    cfg["pending_disable"].pop(bridge_id, None)
+                    cfg["pending_apply"].pop(bridge_id, None)
+                    await self.sessions.save()
+                    self._notify()
+                    return
+                if outcome == "unknown":
+                    if enabled:
+                        cfg["pending_apply"][bridge_id] = True
+                    else:
+                        cfg["pending_disable"][bridge_id] = True
+                    await self.sessions.save()
+                    self._notify()
+                    raise
             if enabled:
-                # Never persist an unconfirmed enable config on rejection/failure.
+                # Never persist an unconfirmed enable config on rejection/unchanged state.
                 if prev_server is None:
                     cfg["servers"].pop(bridge_id, None)
                 else:
@@ -375,6 +455,8 @@ class SendspinManager:
             "ma_announce_entity_id": ma_announce_entity_id or None,
             "ma_announce_binding": binding,
         }
+        prev_payload_old = self._build_proxy_payload(old_bid) if old_bid else None
+        prev_payload_new = self._build_proxy_payload(bridge_id)
         old_disabled = False
         # Phase 1: Confirm deactivation on the previous proxy before activating the new one.
         if old_bid and old_cfg.get("enabled") and old_bid != bridge_id:
@@ -387,6 +469,7 @@ class SendspinManager:
                 "ma_announce_entity_id": None,
                 "ma_announce_binding": None,
             }
+            disable_payload = self._build_proxy_payload(old_bid)
             if not self.supported(old_bid):
                 if enabled:
                     self._restore_speaker_entry(cfg, speaker_id, prev_entry)
@@ -399,19 +482,44 @@ class SendspinManager:
             try:
                 await self._push_bridge_config(old_bid)
                 cfg["pending_disable"].pop(old_bid, None)
+                cfg["pending_apply"].pop(old_bid, None)
                 old_disabled = True
-            except BridgeError:
-                if enabled:
-                    self._restore_speaker_entry(cfg, speaker_id, prev_entry)
-                    raise
-                cfg["speakers"][speaker_id] = new_entry
-                cfg["pending_disable"][old_bid] = True
-                await self.sessions.save()
-                self._notify()
-                return False
+            except BridgeError as err:
+                outcome = "unchanged"
+                if not self._is_explicit_reject(err):
+                    outcome = await self._reconcile_bridge_config(
+                        old_bid, disable_payload, prev_payload_old
+                    )
+                if outcome == "applied":
+                    cfg["pending_disable"].pop(old_bid, None)
+                    cfg["pending_apply"].pop(old_bid, None)
+                    old_disabled = True
+                elif outcome == "unknown":
+                    if enabled:
+                        # Keep previous speaker entry and NEVER activate new bridge.
+                        self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                        cfg["pending_apply"][old_bid] = True
+                        await self.sessions.save()
+                        self._notify()
+                        raise
+                    cfg["speakers"][speaker_id] = new_entry
+                    cfg["pending_disable"][old_bid] = True
+                    await self.sessions.save()
+                    self._notify()
+                    return False
+                else:
+                    if enabled:
+                        self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                        raise
+                    cfg["speakers"][speaker_id] = new_entry
+                    cfg["pending_disable"][old_bid] = True
+                    await self.sessions.save()
+                    self._notify()
+                    return False
 
         # Phase 2: Apply the target proxy config.
         cfg["speakers"][speaker_id] = new_entry
+        target_payload = self._build_proxy_payload(bridge_id)
         if not self.supported(bridge_id):
             if enabled:
                 if old_disabled:
@@ -428,8 +536,28 @@ class SendspinManager:
         try:
             await self._push_bridge_config(bridge_id)
             cfg["pending_disable"].pop(bridge_id, None)
+            cfg["pending_apply"].pop(bridge_id, None)
             await self.sessions.save()
-        except BridgeError:
+        except BridgeError as err:
+            outcome = "unchanged"
+            if not self._is_explicit_reject(err):
+                outcome = await self._reconcile_bridge_config(
+                    bridge_id, target_payload, prev_payload_new
+                )
+            if outcome == "applied":
+                cfg["pending_disable"].pop(bridge_id, None)
+                cfg["pending_apply"].pop(bridge_id, None)
+                await self.sessions.save()
+                self._notify()
+                return True
+            if outcome == "unknown":
+                if enabled:
+                    cfg["pending_apply"][bridge_id] = True
+                else:
+                    cfg["pending_disable"][bridge_id] = True
+                await self.sessions.save()
+                self._notify()
+                return False
             if enabled:
                 if old_disabled:
                     new_entry["enabled"] = False
@@ -476,7 +604,12 @@ class SendspinManager:
         ss_state = (
             stream.speakers.get(speaker_id) if stream and stream.available else None
         )
-        client_id = ss_state.get("client_id") if isinstance(ss_state, dict) else None
+        protocol_client_id = (
+            ss_state.get("protocol_client_id") if isinstance(ss_state, dict) else None
+        )
+        connected = (
+            ss_state.get("connected_to_server") if isinstance(ss_state, dict) else False
+        )
         server_id = srv.get("server_id")
         if (
             not srv.get("enabled")
@@ -485,45 +618,52 @@ class SendspinManager:
             or not stream
             or not stream.available
             or stream.server_id != server_id
-            or not isinstance(client_id, str)
-            or not client_id
+            or connected is not True
+            or not isinstance(protocol_client_id, str)
+            or not protocol_client_id
         ):
             raise BridgeError.translated("sendspin_announce_blocked")
-        # Require stable MA unique_id to match this speaker's Sendspin client_id.
+        # Match ONLY the real Sendspin wire protocol ID (identity.peer_id), never SQLite UUID.
         if not (
-            entry.unique_id == client_id
-            or entry.unique_id.endswith(f"_{client_id}")
-            or entry.unique_id.endswith(f":{client_id}")
+            entry.unique_id == protocol_client_id
+            or entry.unique_id.endswith(f"_{protocol_client_id}")
+            or entry.unique_id.endswith(f":{protocol_client_id}")
         ):
             raise BridgeError.translated("sendspin_announce_blocked")
         if expected_binding is not None and (
             not isinstance(expected_binding, dict)
             or entry.platform != expected_binding.get("platform")
             or entry.unique_id != expected_binding.get("unique_id")
-            or client_id != expected_binding.get("client_id")
+            or protocol_client_id != expected_binding.get("protocol_client_id")
             or server_id != expected_binding.get("server_id")
         ):
             raise BridgeError.translated("sendspin_announce_blocked")
         state = self.sessions.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
             raise BridgeError.translated("sendspin_announce_blocked")
-        # Check optional exposed server_id on entity attributes or MA config entry.
-        attr_server_id = state.attributes.get("server_id") or state.attributes.get(
-            "mass_server_id"
-        )
-        if attr_server_id is not None and attr_server_id != server_id:
-            raise BridgeError.translated("sendspin_announce_blocked")
+        # Require positive server_id proof matching the approved server.
+        observed_servers = []
+        for raw_sid in (
+            state.attributes.get("server_id"),
+            state.attributes.get("mass_server_id"),
+        ):
+            if isinstance(raw_sid, str) and raw_sid:
+                observed_servers.append(raw_sid)
         ma_cfg = (
             self.sessions.hass.config_entries.async_get_entry(entry.config_entry_id)
             if entry.config_entry_id
             else None
         )
         if ma_cfg is not None:
-            entry_server_id = ma_cfg.data.get("server_id") or ma_cfg.options.get(
-                "server_id"
-            )
-            if entry_server_id is not None and entry_server_id != server_id:
-                raise BridgeError.translated("sendspin_announce_blocked")
+            for raw_sid in (
+                ma_cfg.data.get("server_id"),
+                ma_cfg.options.get("server_id"),
+                ma_cfg.unique_id,
+            ):
+                if isinstance(raw_sid, str) and raw_sid:
+                    observed_servers.append(raw_sid)
+        if not observed_servers or any(sid != server_id for sid in observed_servers):
+            raise BridgeError.translated("sendspin_announce_blocked")
         if state.attributes.get("active_group"):
             raise BridgeError.translated("sendspin_announce_blocked")
         if isinstance(state.attributes.get("entity_id"), (list, tuple)):
@@ -542,7 +682,7 @@ class SendspinManager:
         return {
             "platform": entry.platform,
             "unique_id": entry.unique_id,
-            "client_id": client_id,
+            "protocol_client_id": protocol_client_id,
             "server_id": server_id,
         }
 
@@ -786,6 +926,7 @@ class SendspinManager:
         cfg = self._config()
         changed = bool(cfg["servers"].pop(bridge_id, None))
         cfg["pending_disable"].pop(bridge_id, None)
+        cfg["pending_apply"].pop(bridge_id, None)
         for sid in [
             k for k, v in cfg["speakers"].items() if v.get("bridge_id") == bridge_id
         ]:

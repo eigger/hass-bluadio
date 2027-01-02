@@ -896,6 +896,7 @@
         "name": "Sendspin status",
         "state": {
           "disabled": "Off",
+          "pending_apply": "Pending apply",
           "pending_disable": "Pending disable",
           "not_ready": "Not ready",
           "ready": "Ready",
