@@ -174,7 +174,25 @@ async def edit(hass, entry, sid, **values):
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
     form = await flow.async_configure(form["flow_id"], {"device": sid})
-    return await flow.async_configure(form["flow_id"], values)
+    if form["type"] == "menu":
+        form = await flow.async_configure(
+            form["flow_id"], {"next_step_id": "device_settings"}
+        )
+    section_names = {str(k) for k in form["data_schema"].schema}
+    payload = {name: {} for name in section_names}
+    for key, val in values.items():
+        if key in section_names and isinstance(val, dict):
+            payload[key] = val
+        elif (
+            key in ("name", "proxy", "preferred", "remove_route")
+            and "output" in payload
+        ):
+            payload["output"][key] = val
+        elif key == "keep_connected" and "connection" in payload:
+            payload["connection"][key] = val
+        else:
+            payload[key] = val
+    return await flow.async_configure(form["flow_id"], payload)
 
 
 def delete(hass, entry, sid):

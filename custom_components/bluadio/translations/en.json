@@ -232,32 +232,73 @@
             "acknowledge": "Acknowledge result"
           }
         },
-        "settings": {
-          "title": "Bluetooth device settings",
-          "description": "Enabling automatic reconnection allows the proxy to reconnect this device. Other approved features are preserved.",
-          "data": {
-            "battery": "Battery observation",
-            "reconnect": "Automatic reconnection",
-            "avrcp_mode": "Media button mode"
+        "device_settings": {
+          "title": "{device}",
+          "sections": {
+            "output": {
+              "name": "Audio output",
+              "data": {
+                "name": "Name",
+                "proxy": "Play through",
+                "preferred": "Preferred proxy when automatic",
+                "remove_route": "Remove the connection through this proxy"
+              },
+              "data_description": {
+                "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
+                "remove_route": "The speaker stays connected through its other proxies."
+              }
+            },
+            "connection": {
+              "name": "Connection and battery",
+              "data": {
+                "keep_connected": "Keep Bluetooth connected",
+                "reconnect": "Automatic reconnection",
+                "battery": "Battery observation"
+              },
+              "data_description": {
+                "keep_connected": "Stay connected after playback so idle speakers respond faster. Turn off to disconnect after playback for other devices.",
+                "reconnect": "Proactively reconnect after a drop. After manual disconnection, press Connect to resume.",
+                "battery": "Show the battery level when the device reports it."
+              }
+            },
+            "controls": {
+              "name": "Volume, buttons and inputs",
+              "data": {
+                "avrcp_mode": "Media button mode",
+                "physical_volume_sync": "Sync physical volume",
+                "audio_input": "Allow microphone capture",
+                "hid_input": "Allow approved buttons and keys"
+              },
+              "data_description": {
+                "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
+                "physical_volume_sync": "Automatically synchronize playback volume with the speaker's hardware volume whenever connected and playing. Enabling this also enables media button events if they are off.",
+                "hid_input": "Only enable trusted inputs. Allowed key and button presses are logged in HA Activity."
+              }
+            },
+            "sendspin": {
+              "name": "Sendspin automatic switching",
+              "description": "Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Playback controls and AVRCP media buttons control the active Sendspin session (including groups).",
+              "data": {
+                "enabled": "Enable Sendspin for this speaker",
+                "route": "Approved receiver proxy (single route)",
+                "allow_ha_preempt_sendspin": "Allow HA playback to preempt Sendspin",
+                "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
+                "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
+              }
+            },
+            "offline_disable": {
+              "name": "Disable features while offline",
+              "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
+              "data": {
+                "battery": "Disable battery observation",
+                "reconnect": "Disable automatic reconnection",
+                "avrcp": "Disable media buttons",
+                "audio_input": "Disable microphone capture",
+                "physical_volume_sync": "Disable physical volume sync"
+              }
+            }
           },
-          "data_description": {
-            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
-            "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
-            "battery": "Show the battery level when the device reports it."
-          },
-          "submit": "Continue"
-        },
-        "offline_settings": {
-          "title": "Disable features while offline",
-          "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
-          "data": {
-            "battery": "Disable battery observation",
-            "reconnect": "Disable automatic reconnection",
-            "avrcp": "Disable media buttons",
-            "audio_input": "Disable microphone capture",
-            "physical_volume_sync": "Disable physical volume sync"
-          },
-          "submit": "Continue"
+          "submit": "Save"
         },
         "assist_settings": {
           "title": "Configure Assist",
@@ -341,22 +382,6 @@
           },
           "submit": "Register"
         },
-        "output": {
-          "title": "Speaker settings",
-          "data": {
-            "name": "Name",
-            "keep_connected": "Keep Bluetooth connected",
-            "proxy": "Play through",
-            "preferred": "Preferred proxy when automatic",
-            "remove_route": "Remove the connection through this proxy"
-          },
-          "data_description": {
-            "keep_connected": "Stay connected while idle for faster playback. Turn off to disconnect after playback so other devices can connect.",
-            "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
-            "remove_route": "The speaker stays connected through its other proxies."
-          },
-          "submit": "Continue"
-        },
         "pin": {
           "title": "Pairing code",
           "description": "Type **{pin}** on the Bluetooth device, then continue. Close to request cancellation.",
@@ -372,17 +397,13 @@
         "manage": {
           "title": "{device}",
           "menu_options": {
-            "roles": "Roles and permissions",
-            "connection": "Connection and battery",
+            "device_settings": "Device settings",
             "hid_controls": "Keys and buttons",
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion",
-            "output": "Audio output",
             "assist_settings": "Configure Assist",
             "remove_device": "Delete device but keep pairing",
-            "reconfigure": "Back to device list",
-            "sendspin_settings": "Sendspin automatic switching",
             "sendspin_pair": "Pair with Sendspin server"
           }
         },
@@ -404,17 +425,6 @@
           "title": "Delete device but keep pairing",
           "description": "Remove only the Bluadio registration and settings for **{device}**? Bluetooth pairing will be kept. To also remove pairing, cancel and select **Delete** on the device page.",
           "submit": "Delete device only"
-        },
-        "sendspin_settings": {
-          "title": "Sendspin automatic switching",
-          "description": "Keep connected is currently {keep_connected}. Proxies with local announcement support mix TTS and chimes over Sendspin audio with automatic ducking. Playback controls and AVRCP media buttons control the active Sendspin session (including groups).",
-          "data": {
-            "enabled": "Enable Sendspin for this speaker",
-            "route": "Approved receiver proxy (single route)",
-            "allow_ha_preempt_sendspin": "Allow HA playback to preempt Sendspin",
-            "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
-            "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
-          }
         },
         "sendspin_pair": {
           "title": "Pair with Sendspin server"
@@ -521,30 +531,40 @@
             "acknowledge": "Acknowledge result"
           }
         },
-        "settings": {
-          "title": "Bluetooth device settings",
-          "description": "Enabling automatic reconnection allows the proxy to reconnect this device. Other approved features are preserved.",
-          "data": {
-            "battery": "Battery observation",
-            "reconnect": "Automatic reconnection",
-            "avrcp_mode": "Media button mode"
+        "device_settings": {
+          "title": "{device}",
+          "sections": {
+            "connection": {
+              "name": "Connection and battery",
+              "data": {
+                "reconnect": "Automatic reconnection",
+                "battery": "Battery observation"
+              },
+              "data_description": {
+                "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
+                "battery": "Show the battery level when the device reports it."
+              }
+            },
+            "controls": {
+              "name": "Media buttons",
+              "data": {
+                "avrcp_mode": "Media button mode"
+              },
+              "data_description": {
+                "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled."
+              }
+            },
+            "offline_disable": {
+              "name": "Disable features while offline",
+              "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
+              "data": {
+                "battery": "Disable battery observation",
+                "reconnect": "Disable automatic reconnection",
+                "avrcp": "Disable media buttons"
+              }
+            }
           },
-          "data_description": {
-            "avrcp_mode": "Use events only to handle buttons in automations. Avoid triggering the same action from an automation when playback control is enabled.",
-            "reconnect": "Reconnect after a drop. After manual disconnection, press Connect to resume.",
-            "battery": "Show the battery level when the device reports it."
-          },
-          "submit": "Continue"
-        },
-        "offline_settings": {
-          "title": "Disable features while offline",
-          "description": "Selected features will be disabled when the proxy returns, before new device actions or removal. Enabling features requires the proxy to be online.",
-          "data": {
-            "battery": "Disable battery observation",
-            "reconnect": "Disable automatic reconnection",
-            "avrcp": "Disable media buttons"
-          },
-          "submit": "Continue"
+          "submit": "Save"
         },
         "choose_button": {
           "title": "Choose a learned button",
@@ -641,14 +661,12 @@
         "manage": {
           "title": "{device}",
           "menu_options": {
-            "roles": "Input settings",
-            "connection": "Connection and battery",
+            "device_settings": "Device settings",
             "hid_controls": "Keys and buttons",
             "learn_start": "Learn a button",
             "choose_button": "Edit learned buttons",
             "button_cleanup": "Finish button deletion",
-            "remove_device": "Delete device but keep pairing",
-            "reconfigure": "Back to device list"
+            "remove_device": "Delete device but keep pairing"
           }
         },
         "roles": {

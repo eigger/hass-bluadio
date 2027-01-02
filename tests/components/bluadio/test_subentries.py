@@ -648,7 +648,9 @@ async def test_settings_open_while_the_speaker_is_deleted(hass, old):
     form = await flow.async_configure(form["flow_id"], {"device": SID})
     delete(hass, entry, SID)
     await settled(hass, entry)
-    result = await flow.async_configure(form["flow_id"], {"name": "Late"})
+    payload = {str(k): {} for k in form["data_schema"].schema}
+    payload["output"] = {"name": "Late"}
+    result = await flow.async_configure(form["flow_id"], payload)
     assert result["reason"] == "gone"
 
 

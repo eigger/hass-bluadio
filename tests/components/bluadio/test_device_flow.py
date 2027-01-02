@@ -292,10 +292,10 @@ async def test_input_scan_pin_configuration_and_device_removal(
         if kind == "input":
             fid = form["flow_id"]
             menu = await flow.async_configure(fid, {"device": key})
+            assert "device_settings" in menu["menu_options"]
             assert "roles" not in menu["menu_options"]
-            back = await flow.async_configure(fid, {"next_step_id": "reconfigure"})
-            assert back["step_id"] == "reconfigure"
-            await flow.async_configure(fid, {"device": key})
+            assert "connection" not in menu["menu_options"]
+            assert "reconfigure" not in menu["menu_options"]
             controls = await flow.async_configure(fid, {"next_step_id": "hid_controls"})
             assert controls["data_schema"]({}) == {
                 "excluded": initial,
@@ -435,9 +435,7 @@ def test_input_flow_translation_keys_present():
     root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
     tree = ast.parse((root / "device_flow.py").read_text(encoding="utf-8"))
     audio_only_steps = {
-        "output",
         "assist_settings",
-        "sendspin_settings",
         "sendspin_pair",
         "sendspin_code",
     }
@@ -960,27 +958,39 @@ async def test_physical_volume_sync_roles_and_offline_settings(
     sub = group(entry, "audio")
     flow_mgr = hass.config_entries.subentries
 
-    # Enabling physical_volume_sync in roles auto-enables AVRCP as event mode.
+    # Enabling physical_volume_sync in device_settings auto-enables AVRCP as event mode.
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    roles_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "roles"}
+    menu = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert menu["step_id"] == "manage"
+    assert "device_settings" in menu["menu_options"]
+    assert "roles" not in menu["menu_options"]
+    assert "connection" not in menu["menu_options"]
+    assert "output" not in menu["menu_options"]
+    assert "reconfigure" not in menu["menu_options"]
+    ds_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "device_settings"}
     )
-    assert roles_form["step_id"] == "roles"
-    assert "physical_volume_sync" in {str(k) for k in roles_form["data_schema"].schema}
+    assert ds_form["step_id"] == "device_settings"
+    assert {"output", "connection", "controls"} <= {
+        str(k) for k in ds_form["data_schema"].schema
+    }
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is True
     assert rt.data["avrcp_modes"][key] == "event"
     assert writes and "avrcp" in writes[-1]["enabled_features"]
 
-    # Disabling only physical_volume_sync does not call configure PATCH.
+    # Disabling only physical_volume_sync does not call configure PUT.
     before_writes = len(writes)
     rt.device_streams[old.bid].snapshot({"devices": [device]})
     form = await flow_mgr.async_init(
@@ -988,36 +998,42 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": True, "physical_volume_sync": False},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"physical_volume_sync": False},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is False
     assert len(writes) == before_writes
 
-    # Offline settings allow revoking audio_input and disabling physical_volume_sync locally.
+    # Offline device_settings skips menu (no extra actions) and allows local disable.
     rt.data["volume_sync_enabled"][key] = True
     rt.device_streams[old.bid].invalidate()
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    off_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "connection"}
-    )
-    assert off_form["step_id"] == "offline_settings"
-    off_keys = {str(k) for k in off_form["data_schema"].schema}
-    assert {"audio_input", "physical_volume_sync"} <= off_keys
+    off_form = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert off_form["step_id"] == "device_settings"
+    off_sections = {str(k) for k in off_form["data_schema"].schema}
+    assert {"output", "connection", "offline_disable"} <= off_sections
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"physical_volume_sync": True}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "offline_disable": {"physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is False
 
-    # Simultaneous avrcp=False + physical_volume_sync=True (when sync was False)
+    # Simultaneous avrcp_mode="off" + physical_volume_sync=True (when sync was False)
     # must leave BOTH disabled rather than saving sync=True with AVRCP off.
     rt.data["avrcp_modes"][key] = "event"
     rt.data["volume_sync_enabled"][key] = False
@@ -1028,16 +1044,20 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
         form["flow_id"],
-        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"avrcp_mode": "off", "physical_volume_sync": True},
+        },
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["avrcp_modes"][key] == "off"
     assert rt.data["volume_sync_enabled"][key] is False
 
-    # Connection settings switching avrcp_mode to off disables sync and rolls back on failure.
+    # Switching avrcp_mode to off disables sync and rolls back on PUT failure.
     from custom_components.bluadio.api import BridgeError
 
     rt.data["avrcp_modes"][key] = "event"
@@ -1058,26 +1078,33 @@ async def test_physical_volume_sync_roles_and_offline_settings(
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
     await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    settings_form = await flow_mgr.async_configure(
-        form["flow_id"], {"next_step_id": "connection"}
-    )
-    assert settings_form["step_id"] == "settings"
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "device_settings"})
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"reconnect": False, "avrcp_mode": "off"}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "controls": {"avrcp_mode": "off"},
+        },
     )
     assert res["reason"] == "settings_unknown"
     assert rt.data["volume_sync_enabled"][key] is True
 
-    # Offline settings revoking avrcp and audio_input clears volume_sync_enabled too.
+    # Offline disable revoking avrcp and audio_input clears volume_sync_enabled too.
     rt.device_streams[old.bid].invalidate()
     form = await flow_mgr.async_init(
         (entry.entry_id, "audio"),
         context={"source": "reconfigure", "subentry_id": sub.subentry_id},
     )
-    await flow_mgr.async_configure(form["flow_id"], {"device": key})
-    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "connection"})
+    off_form = await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    assert off_form["step_id"] == "device_settings"
     res = await flow_mgr.async_configure(
-        form["flow_id"], {"avrcp": True, "audio_input": True}
+        form["flow_id"],
+        {
+            "output": {},
+            "connection": {},
+            "offline_disable": {"avrcp": True, "audio_input": True},
+        },
     )
     assert res["reason"] == "disable_queued"
     assert rt.data["volume_sync_enabled"][key] is False
