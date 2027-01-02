@@ -1,7 +1,7 @@
 """Exercise device approval through the real Home Assistant subentry flow."""
 
 from copy import deepcopy
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -217,7 +217,7 @@ async def test_input_scan_pin_configuration_and_device_removal(
         if path == "devices/" + device["device_id"]:
             if method == "DELETE":
                 assert kwargs["params"]["unpair"] == ("true" if status else "false")
-                device["unpair_status"] = status
+                device["unpair_status"] = status or "not_requested"
                 sent.append("delete")
             return device
         raise AssertionError((method, path))
@@ -369,7 +369,9 @@ async def test_input_scan_pin_configuration_and_device_removal(
             device["hid"]["subtype"] = None
             continue
         flow.async_abort(form["flow_id"])
-    if status:
+    notify = Mock()
+    monkeypatch.setattr(rt, "_notify_unpair", notify)
+    if not status:
         form = await flow.async_init(
             (entry.entry_id, "input"),
             context={
@@ -380,13 +382,13 @@ async def test_input_scan_pin_configuration_and_device_removal(
         fid = form["flow_id"]
         await flow.async_configure(fid, {"device": key})
         confirm = await flow.async_configure(fid, {"next_step_id": "remove_device"})
-        assert confirm["data_schema"]({}) == {"unpair": False}
+        assert confirm["data_schema"]({}) == {}
         assert len(sent) == 1
-        assert (await flow.async_configure(fid, {"unpair": True}))[
-            "reason"
-        ] == "unpair_" + status
+        assert (await flow.async_configure(fid, {}))["reason"] == "device_removed"
+        notify.assert_not_called()
     else:
         assert (await remove(hass, entry, "bluetooth:" + key))["success"]
+        notify.assert_called_once_with(status)
     assert sent[1:] == ["delete"]
     assert key not in rt.data["bluetooth_devices"]
     assert SID in entry.data["speakers"] and len(entry.subentries) == 3
@@ -408,6 +410,12 @@ async def test_pending_registration_blocks_shared_delete_before_cleanup(
             "device_key": old.record["device_key"],
         }
     }
+    from custom_components.bluadio import BridgeError, async_remove_config_entry_device
+
+    stale = Mock(identifiers={("bluadio", "bluetooth:" + key)})
+    with pytest.raises(BridgeError) as exc:
+        await async_remove_config_entry_device(hass, entry, stale)
+    assert exc.value.translation_key == "linked_player"
     rt.data["device_registrations"] = {
         "pending": {"body": {"device_key": old.record["device_key"]}}
     }
@@ -449,6 +457,26 @@ def test_input_flow_translation_keys_present():
         ]["input"]
         assert (steps - audio_only_steps) <= set(section["step"]), filename
         assert aborts <= set(section["abort"]), filename
+
+
+def test_standalone_removal_menu_is_consistent():
+    """Audio and input share one explicit keep-pairing action without a toggle."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
+    for filename in ("strings.json", "translations/en.json", "translations/ko.json"):
+        groups = json.loads((root / filename).read_text(encoding="utf-8"))[
+            "config_subentries"
+        ]
+        audio, inputs = (groups[name]["step"] for name in ("audio", "input"))
+        confirmation = audio["remove_device"]
+        assert confirmation == inputs["remove_device"]
+        assert "data" not in confirmation
+        for steps in (audio, inputs):
+            menu = steps["manage"]["menu_options"]
+            assert menu["remove_device"] == confirmation["title"]
+            assert menu["hid_controls"] == audio["hid_controls"]["title"]
 
 
 def test_hid_defaults_and_labels():

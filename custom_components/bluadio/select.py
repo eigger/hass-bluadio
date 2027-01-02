@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import AUDIO, change, group, save_speaker, speaker_device
+from .registry import AUDIO, change, default_name, group, save_speaker, speaker_device
 
 AUTO = "auto"
 CODECS = ("quality", "ldac", "aptx_hd", "aptx", "aac", "sbc_xq", "sbc")
@@ -93,7 +93,9 @@ class ProxyChoice(SelectEntity):
     def names(self):
         """Option text by proxy. Equal names are told apart by the proxy's ID."""
         routes = self.speaker["routes"] if self.speaker else ()
-        names = {bid: self.sessions.proxy_name(bid) for bid in routes}
+        names = {
+            bid: self.sessions.proxy_name(bid, include_adapters=True) for bid in routes
+        }
         counts = Counter([AUTO, *names.values()])
         return {
             bid: name if counts[name] == 1 else f"{name} ({bid[:8]})"
@@ -125,10 +127,27 @@ class ProxyChoice(SelectEntity):
         if self.hass and self.entity_id and self.speaker is not None:
             self.async_write_ha_state()
 
+    async def async_handle_select_option(self, option):
+        """Accept an unambiguous old default name from existing automations."""
+        names = self.names
+        if option != AUTO and option not in names.values():
+            matches = [
+                name
+                for bid, name in names.items()
+                if default_name(bid) == option
+                and name.startswith(option + " - ")
+                and self.sessions.proxy_name(bid) == option
+            ]
+            if len(matches) == 1:
+                option = matches[0]
+        await super().async_handle_select_option(option)
+
     async def async_select_option(self, option):
         bid = next((b for b, name in self.names.items() if name == option), None)
         if not self.available:
             return
+        if bid is None and option != AUTO:
+            raise BridgeError.translated("proxy_changed")
         key = self.speaker["device_key"]
 
         def refuse_busy():

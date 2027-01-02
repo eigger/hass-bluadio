@@ -48,7 +48,7 @@ Devices are grouped under **Proxies**, **Audio devices** and **Input devices**.
 - **Audio devices** — Select **Add audio device** for speakers, headsets, microphones and wired outputs (USB DAC, AUX or HDMI). Put Bluetooth devices in pairing mode, select a device from the live scan list, and confirm **Use as speaker**, **Add Bluetooth features**, or both. Wired outputs and audio-only proxies register immediately after confirmation. If a wired output is missing, check **Audio → Sinks** in `wpctl status` on the proxy.
 - **Input devices** — Select **Add input device** for mice, trackballs, keyboards, remotes, gamepads and media controls. After pairing, review exclusions before saving. Keyboard input may include passwords. Relative movement is off by default.
 
-If a previous registration is still pending, reopen the matching flow and choose **Check a previous registration**. Configure roles, HID approvals, learned buttons and Assist from the gear icon (**Configure**) on **Audio devices** or **Input devices**. To remove a device, open its device page and select **Delete**.
+If a previous registration is still pending, reopen the matching flow and choose **Check a previous registration**. Configure roles, HID approvals, learned buttons and Assist from the gear icon (**Configure**) on **Audio devices** or **Input devices**. On the device page, **Delete** also removes the pairing created by Bluadio. For standalone Bluetooth devices, use **Configure → device → Delete device but keep pairing** to keep it.
 
 ## Play
 

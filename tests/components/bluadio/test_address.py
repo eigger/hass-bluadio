@@ -194,12 +194,39 @@ async def test_name_does_not_depend_on_the_address(
     assert await hass.config_entries.async_setup(entry.entry_id)
     name = f"Bluadio {bid[:8]}"
     device = find_device(entry.runtime_data, bid)
-    assert device.name == name
+    assert device.name == name + " - Demo adapter"
     assert entry.runtime_data.proxy_name(bid) == name
-    assert proxy_choice(hass, entry, bid) == f"{name} (192.0.2.1)"
+    assert proxy_choice(hass, entry, bid) == f"{name} - Demo adapter (192.0.2.1)"
     dr.async_get(hass).async_update_device(device.id, name_by_user="Living room")
     assert entry.runtime_data.proxy_name(bid) == "Living room"
     assert proxy_choice(hass, entry, bid) == "Living room (192.0.2.1)"
+
+
+async def test_proxy_radio_name_changes(hass, mock_config_entry, bid, network):
+    entry = mock_config_entry
+    register(hass, entry, bid)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    rt = entry.runtime_data
+    bridge = rt.bridges[bid]
+    device = find_device(rt, bid)
+    base = f"Bluadio {bid[:8]}"
+    radio = bridge.data["adapters"][0]
+    pi = dict(radio, name="pi")
+    local = dict(radio, adapter_id="wired", transport="local", name="HDMI")
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[local, pi]))
+    assert find_device(rt, bid).name == base + " - pi"
+    assert rt.proxy_choice(bid) == base + " - pi (192.0.2.1)"
+    assert rt.proxy_choice(bid, adapter="pi") == base + " (192.0.2.1) · pi"
+    dr.async_get(hass).async_update_device(device.id, name_by_user="Living room")
+    other = dict(pi, adapter_id="second", name="homeassistant")
+    bridge.async_set_updated_data(
+        dict(bridge.data, adapters=[other, pi, dict(pi, adapter_id="third")])
+    )
+    assert find_device(rt, bid).name == base + " - homeassistant, pi"
+    assert rt.proxy_name(bid) == "Living room"
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[local]))
+    assert find_device(rt, bid).name == base
+    assert find_device(rt, bid).id == device.id
 
 
 def hold(monkeypatch, address):
@@ -360,7 +387,9 @@ async def test_existing_device_gets_the_new_name(hass, mock_config_entry, bid, n
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert find_device(entry.runtime_data, bid).id == device.id
-    assert find_device(entry.runtime_data, bid).name == f"Bluadio {bid[:8]}"
+    assert (
+        find_device(entry.runtime_data, bid).name == f"Bluadio {bid[:8]} - Demo adapter"
+    )
     assert hass.states.get(sensor.entity_id).state == "192.0.2.1"
 
 

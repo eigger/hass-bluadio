@@ -234,7 +234,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     paths[bid + "/" + aid] = (
                         bid,
                         aid,
-                        f"{self.runtime.proxy_choice(bid)} · {label}",
+                        self.runtime.proxy_choice(bid, adapter=label),
                         radio,
                     )
             if len(paths) > 1 and user_input is None:
@@ -667,19 +667,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_show_form(
                 step_id="remove_device",
                 description_placeholders={"device": self.hid_label},
-                data_schema=vol.Schema({vol.Optional("unpair", default=False): bool}),
+                data_schema=vol.Schema({}),
             )
-        if user_input.get("unpair") and not self.current_device():
-            return self.async_abort(reason="settings_unavailable")
         try:
-            status = await remove_device_registration(
-                self.runtime, key, unpair=user_input.get("unpair", False)
-            )
+            await remove_device_registration(self.runtime, key, unpair=False)
         except BridgeError:
             return self.async_abort(reason="removal_pending")
-        return self.async_abort(
-            reason="unpair_" + status if status else "device_removed"
-        )
+        return self.async_abort(reason="device_removed")
 
     def current_device(self):
         rec = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)

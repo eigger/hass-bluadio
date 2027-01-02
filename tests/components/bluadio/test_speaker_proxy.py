@@ -96,7 +96,9 @@ async def test_group_removal_restores_link_and_entities(hass, old, two, kind):
     hass.config_entries.async_remove_subentry(entry, group(entry, kind).subentry_id)
     await settled(hass, entry)
     assert via(hass, entry) == old.bid
-    assert source(hass).state == entry.runtime_data.proxy_name(old.bid)
+    assert source(hass).state == entry.runtime_data.proxy_name(
+        old.bid, include_adapters=True
+    )
     assert bluetooth(hass)
     assert state_of(hass, "binary_sensor", old.bid + "-status").state == "on"
     assert state_of(hass, "sensor", old.bid + "-address").state == "bridge:443"

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.2 · 2027-01-02
+
+- Show Bluetooth adapter names on proxy devices and in proxy settings, re-registration and speaker proxy lists. User-defined names take precedence. Update automations that compare the selector state with an old label.
+- Deleting a standalone Bluetooth device from its Home Assistant page now also requests removal of the pairing created by Bluadio. To keep it, choose **Delete device but keep pairing** in device configuration. External and potentially shared pairings are preserved.
+
 ## 0.16.1 · 2027-01-01
 
 - Skip the action picker when editing devices. New input devices accept all standard inputs by default. Select only the ones to exclude.
