@@ -745,3 +745,12 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **616 passed in 50.01s**.
   - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **616 passed in 49.45s**.
 - **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.
+
+### PR #80 5차 독립 리뷰 조치 (H-R10)
+
+- **H-R10 (설정 적용 응답 계약 강화):** `_config_matches_payload()`에서 `config_status == "applied"`, `enabled`, `config_revision` 필드를 모두 필수 검사하고, `_push_bridge_config()`가 빈 `{}` 또는 불완전한 PUT 응답을 `sendspin_apply_failed`로 거절하도록 수정했다. 회귀 시험 `test_incomplete_put_and_get_config_responses_rejected`를 추가하고 기존 모의 PUT 응답 2건도 `_echo_config(body)`로 맞췄다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 2개 파일), `pytest -q tests/components/bluadio` **617 passed in 52.20s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **617 passed in 47.99s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측. 원격 `Bluadio cross tests`는 서비스 PR #71(`main`) 병합 후 재실행해야 한다.

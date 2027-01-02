@@ -24,6 +24,23 @@ ROUTE = "00000000-0000-4000-8000-000000000004"
 KEY = "ab" * 32
 
 
+def _echo_config(body):
+    body = body or {}
+    srv = body.get("server")
+    return {
+        "enabled": bool(body.get("enabled")),
+        "server": (
+            {"server_id": srv["server_id"], "configured": True}
+            if isinstance(srv, dict) and srv.get("server_id")
+            else None
+        ),
+        "config_revision": body.get("config_revision"),
+        "requested_revision": body.get("config_revision"),
+        "config_status": "applied",
+        "speakers": json.loads(json.dumps(body.get("speakers", {}))),
+    }
+
+
 @pytest.mark.parametrize(("endpoint", "case"), V1["sendspin"]["http"].items())
 async def test_sendspin_transport_contract(endpoint, case):
     session = MagicMock()
@@ -111,11 +128,7 @@ async def test_sendspin_start_preemption_group_and_announce(
             state["speakers"][0].update(connection="connected", keep_connected=True)
             return state
         if path == "sendspin/config":
-            return {
-                "enabled": bool(body.get("enabled")),
-                "server": None,
-                "speakers": {},
-            }
+            return _echo_config(body)
         if path.endswith("/commands"):
             return {"request_id": body["request_id"]}
         if path == "leases":
@@ -438,11 +451,7 @@ async def test_bidirectional_preemption_and_handoff_failure(
             state["speakers"][0].update(connection="connected", keep_connected=True)
             return state
         if path == "sendspin/config":
-            return {
-                "enabled": bool(body.get("enabled")),
-                "server": None,
-                "speakers": {},
-            }
+            return _echo_config(body)
         if path.endswith("/commands"):
             return {"request_id": body["request_id"]}
         if path == "leases":
@@ -610,11 +619,7 @@ async def test_options_flow_shows_proxy_menu_only_when_sendspin_supported(
             state["capabilities"] = ["self_update", "sendspin"]
             return state
         if path == "sendspin/config":
-            return {
-                "enabled": bool(body.get("enabled")) if body else False,
-                "server": None,
-                "speakers": {},
-            }
+            return _echo_config(body)
         return {}
 
     async def empty_events(self):
@@ -764,7 +769,7 @@ async def test_stop_race_with_sendspin_start_does_not_release_sendspin(
             state["speakers"][0].update(connection="connected", keep_connected=True)
             return state
         if path == "sendspin/config":
-            return {"enabled": True, "server": None, "speakers": {}}
+            return _echo_config(body)
         if path == "leases":
             return {**body, "status": "active", "ttl_s": 15}
         if method == "DELETE" and path.startswith("leases/"):
@@ -867,7 +872,7 @@ async def test_ma_announce_target_validation_strict(hass: HomeAssistant, monkeyp
             state["speakers"][0].update(connection="connected", keep_connected=True)
             return state
         if path == "sendspin/config":
-            return {"enabled": True, "server": None, "speakers": {}}
+            return _echo_config(body)
         return {}
 
     async def empty_events(self):
@@ -1109,7 +1114,7 @@ async def test_ha_preempt_validates_url_before_handoff_and_pins_exact_proxy(
             )
             return state
         if path == "sendspin/config":
-            return {"enabled": True, "server": None, "speakers": {}}
+            return _echo_config(body)
         if path.endswith("/handoff"):
             handoff_calls.append(cur_bid)
             return {
@@ -1269,11 +1274,7 @@ async def test_set_speaker_config_atomic_migration_and_rollback(
                 err = BridgeError("apply_failed")
                 err.status = 422
                 raise err
-            return {
-                "enabled": bool(body.get("enabled")),
-                "server": None,
-                "speakers": {},
-            }
+            return _echo_config(body)
         return {}
 
     async def empty_events(self):
@@ -1378,7 +1379,7 @@ async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
             state["speakers"][0].update(connection="connected", keep_connected=True)
             return state
         if path == "sendspin/config":
-            return {"enabled": True, "server": None, "speakers": {}}
+            return _echo_config(body)
         if path == "leases":
             return {**body, "status": "active", "ttl_s": 15}
         if path.startswith("sendspin/requests/") and path.endswith("/reject"):
@@ -1478,11 +1479,11 @@ async def test_set_speaker_config_reconciles_lost_response_and_pending_apply(
         if path == "sendspin/config" and method == "PUT":
             put_bids.append(cur_bid)
             if mode.get(cur_bid) == "lost_after_apply":
-                actual_cfg[cur_bid] = json.loads(json.dumps(body))
+                actual_cfg[cur_bid] = _echo_config(body)
                 raise BridgeError("response_lost")
             if mode.get(cur_bid) == "lost_and_get_fails":
                 raise BridgeError("response_lost")
-            actual_cfg[cur_bid] = json.loads(json.dumps(body))
+            actual_cfg[cur_bid] = _echo_config(body)
             return json.loads(json.dumps(actual_cfg[cur_bid]))
         return {}
 
@@ -1582,12 +1583,16 @@ async def test_unconfirmed_disable_blocks_enabling_other_proxy_across_steps(
             "enabled": False,
             "server": None,
             "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
             "speakers": {},
         },
         bid2: {
             "enabled": False,
             "server": None,
             "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
             "speakers": {},
         },
     }
@@ -1614,14 +1619,7 @@ async def test_unconfirmed_disable_blocks_enabling_other_proxy_across_steps(
             put_bids.append(cur_bid)
             if cur_bid in offline:
                 raise BridgeError("offline")
-            actual_cfg[cur_bid] = {
-                "enabled": bool(body.get("enabled")),
-                "server": {"server_id": body["server"]["server_id"], "configured": True}
-                if body.get("server")
-                else None,
-                "config_revision": body.get("config_revision"),
-                "speakers": json.loads(json.dumps(body.get("speakers", {}))),
-            }
+            actual_cfg[cur_bid] = _echo_config(body)
             return json.loads(json.dumps(actual_cfg[cur_bid]))
         return {}
 
@@ -1713,6 +1711,8 @@ async def test_url_only_server_update_lost_response_not_falsely_confirmed(
         "enabled": False,
         "server": None,
         "config_revision": None,
+        "requested_revision": None,
+        "config_status": "applied",
         "speakers": {},
     }
     mode = [None]  # None | "drop_before_apply" | "drop_and_offline"
@@ -1732,14 +1732,7 @@ async def test_url_only_server_update_lost_response_not_falsely_confirmed(
                 seen_urls.append(body["server"]["url"])
             if mode[0] in ("drop_before_apply", "drop_and_offline"):
                 raise BridgeError("response_lost")
-            actual_cfg.update(
-                enabled=bool(body.get("enabled")),
-                server={"server_id": body["server"]["server_id"], "configured": True}
-                if body.get("server")
-                else None,
-                config_revision=body.get("config_revision"),
-                speakers=json.loads(json.dumps(body.get("speakers", {}))),
-            )
+            actual_cfg.update(_echo_config(body))
             return json.loads(json.dumps(actual_cfg))
         return {}
 
@@ -2093,4 +2086,93 @@ async def test_reconcile_rejects_draining_status_during_teardown(
         await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
         is True
     )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_incomplete_put_and_get_config_responses_rejected(
+    hass: HomeAssistant, monkeypatch
+):
+    """H-R10: Empty PUT {} and GET missing config_status are never treated as applied."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    get_reply = [{}]
+    put_reply = [{}]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["capabilities"] = ["self_update", "sendspin"]
+            return state
+        if path == "sendspin/config" and method == "GET":
+            return json.loads(json.dumps(get_reply[0]))
+        if path == "sendspin/config" and method == "PUT":
+            if put_reply[0] == "echo":
+                return _echo_config(body)
+            return json.loads(json.dumps(put_reply[0]))
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ss: SendspinManager = entry.runtime_data.sendspin
+
+    # Enable server with valid response first.
+    put_reply[0] = "echo"
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+
+    # Empty {} PUT + {} GET MUST stay pending_apply (not confirmed).
+    put_reply[0] = {}
+    get_reply[0] = {}
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+        is False
+    )
+    assert BID in ss._config()["pending_apply"]
+
+    # GET missing config_status MUST return "unknown" even when revision matches.
+    expected = ss._build_proxy_payload(
+        BID, config_revision=ss._config()["revisions"][BID]
+    )
+    get_reply[0] = {
+        "enabled": expected["enabled"],
+        "server": {"server_id": "ma-1", "configured": True},
+        "config_revision": expected["config_revision"],
+        "speakers": expected["speakers"],
+    }
+    assert await ss._reconcile_bridge_config(BID, expected) == "unknown"
+
+    # Once config_status == "applied" is included, reconcile returns "applied".
+    get_reply[0]["config_status"] = "applied"
+    assert await ss._reconcile_bridge_config(BID, expected) == "applied"
     assert await hass.config_entries.async_unload(entry.entry_id)

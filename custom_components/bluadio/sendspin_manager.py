@@ -379,15 +379,8 @@ class SendspinManager:
                 config_revision=self._config()["revisions"].get(bridge_id),
             )
         resp = await bridge.client.request("PUT", "sendspin/config", payload)
-        if isinstance(resp, dict):
-            if "config_status" in resp and resp["config_status"] != "applied":
-                raise BridgeError.translated("sendspin_apply_failed")
-            if (
-                payload.get("config_revision") is not None
-                and "config_revision" in resp
-                and resp["config_revision"] != payload["config_revision"]
-            ):
-                raise BridgeError.translated("sendspin_apply_failed")
+        if not self._config_matches_payload(resp, payload):
+            raise BridgeError.translated("sendspin_apply_failed")
         return resp
 
     def _schedule_start_requested(self, bridge_id, event):
@@ -407,7 +400,11 @@ class SendspinManager:
     def _config_matches_payload(actual, payload):
         if not isinstance(actual, dict) or not isinstance(payload, dict):
             return False
-        if bool(actual.get("enabled")) != bool(payload.get("enabled")):
+        if actual.get("config_status") != "applied":
+            return False
+        if "enabled" not in actual or bool(actual["enabled"]) != bool(
+            payload.get("enabled")
+        ):
             return False
         actual_srv = actual.get("server")
         payload_srv = payload.get("server")
@@ -419,10 +416,7 @@ class SendspinManager:
         )
         if actual_sid != payload_sid:
             return False
-        if (
-            actual.get("config_status") is not None
-            and actual.get("config_status") != "applied"
-        ):
+        if "config_revision" not in actual:
             return False
         if payload.get("config_revision") is not None and actual.get(
             "config_revision"
