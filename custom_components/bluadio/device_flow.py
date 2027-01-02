@@ -49,6 +49,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     def __init__(self):
         super().__init__()
         self._sendspin_flow = None
+        self._sendspin_token_mode = False
         self.device_scan = False
         self.bridge_id = None
         self.adapter_id = None
@@ -936,18 +937,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         return options
 
     async def async_step_sendspin_pair(self, user_input=None):
-        """Ask before opening the display on the selected receiver."""
+        """Immediately issue a one-time pairing token for the selected receiver."""
+        del user_input
         if not self.current:
             return self.async_abort(reason="not_loaded")
-        if user_input is None:
-            self._sendspin_target = self.runtime.sendspin.pairing_target(self.sid)
-            if not self._sendspin_target:
-                return self.async_abort(reason="sendspin_not_supported")
-            return self.async_show_form(
-                step_id="sendspin_pair",
-                data_schema=vol.Schema({}),
-                description_placeholders={"device": self.speakers[self.sid]["name"]},
-            )
+        self._sendspin_target = self.runtime.sendspin.pairing_target(self.sid)
+        if not self._sendspin_target:
+            return self.async_abort(reason="sendspin_not_supported")
         self._sendspin_flow = str(uuid4())
         return await self._pairing_step("start")
 
@@ -968,9 +964,27 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         status = result.get("status")
         if status in ("paired", "cancelled"):
             self._sendspin_flow = None
+            self._sendspin_token_mode = False
             return self.async_abort(reason="sendspin_" + status)
+        if status == "token":
+            token = result.get("token")
+            if (
+                not isinstance(token, str)
+                or not token.isascii()
+                or not token.startswith("SP:")
+                or not (16 <= len(token) <= 200)
+                or not token[3:].isalnum()
+            ):
+                return self.async_abort(reason="sendspin_pair_failed")
+            self._sendspin_token_mode = True
+            return self.async_show_form(
+                step_id="sendspin_code",
+                description_placeholders={"code": token},
+                data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
+            )
         code = result.get("code")
         if status == "waiting":
+            self._sendspin_token_mode = False
             code = "\u2026"
         elif (
             status != "code"
@@ -980,6 +994,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             or len(code) > 16
         ):
             return self.async_abort(reason="sendspin_pair_failed")
+        else:
+            self._sendspin_token_mode = False
         return self.async_show_form(
             step_id="sendspin_code",
             description_placeholders={"code": code},
@@ -1411,6 +1427,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.dialog_closed = not self.hass.is_stopping
         if (
             self._sendspin_flow
+            and not self._sendspin_token_mode
             and self.rt
             and not self.rt.closed
             and self.dialog_closed

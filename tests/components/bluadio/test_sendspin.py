@@ -2255,11 +2255,13 @@ async def test_incomplete_put_and_get_config_responses_rejected(
 
 @pytest.mark.parametrize("offline", [False, True])
 async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
-    """An output without a Bluetooth registration can pair and disable offline."""
+    """An output without a Bluetooth registration gets a one-click token and can disable offline."""
     state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
     state["capabilities"] = ["sendspin", "sendspin_pairing"]
     posted = []
     actions = []
+    token = "SP:0DEMO1234567890"
+    status_seq = [{"status": "token", "token": token, "expires_in": 300}]
 
     async def request(self, method, path, body=None, *args, **kwargs):
         if path == "state":
@@ -2274,9 +2276,11 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             assert body["config_revision"] == posted[-1]["config_revision"]
             assert body["route_id"] == ROUTE and body["server_id"] == "ma-1"
             if body["action"] == "start":
-                return {"status": "waiting"}
-            if len(actions) == 2:
-                return {"status": "code", "code": "123-456"}
+                return {"status": "token", "token": token, "expires_in": 300}
+            if body["action"] == "cancel":
+                return {"status": "cancelled"}
+            if status_seq:
+                return status_seq.pop(0)
             return {"status": "paired"}
         return {}
 
@@ -2330,19 +2334,36 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             )
             return await flow.async_configure(first["flow_id"], {"device": SID})
 
+        # 1-click token issuance and closing dialog does NOT revoke the token.
         result = await menu()
         fid = result["flow_id"]
         assert "sendspin_pair" in result["menu_options"]
-        form = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
-        assert not actions and form["step_id"] == "sendspin_pair"
-        wait = await flow.async_configure(fid, {})
-        assert wait["step_id"] == "sendspin_code"
-        code = await flow.async_configure(fid, {})
-        assert code["description_placeholders"]["code"] == "123-456"
-        assert "123-456" not in str(rt.data)
+        code = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert code["step_id"] == "sendspin_code"
+        assert code["description_placeholders"]["code"] == token
+        assert token not in str(rt.data)
+        flow.async_abort(fid)
+        await hass.async_block_till_done()
+        assert actions == ["start"]
+
+        # Explicit cancel revokes the token immediately.
+        result = await menu()
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        cancelled = await flow.async_configure(fid, {"cancel": True})
+        assert cancelled["reason"] == "sendspin_cancelled"
+        assert actions == ["start", "start", "cancel"]
+
+        # Status check sees paired once completed in Music Assistant.
+        result = await menu()
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        still = await flow.async_configure(fid, {})
+        assert still["step_id"] == "sendspin_code"
+        assert still["description_placeholders"]["code"] == token
         done = await flow.async_configure(fid, {})
         assert done["reason"] == "sendspin_paired"
-        assert actions == ["start", "status", "status"]
+        assert actions == ["start", "start", "cancel", "start", "status", "status"]
         rt.data["sendspin"]["speakers"][SID]["ma_announce_entity_id"] = (
             "media_player.removed"
         )
@@ -2379,6 +2400,165 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             await ss.sync_bridge(BID)
             assert posted[-1]["enabled"] is False
             assert BID not in rt.data["sendspin"]["pending_disable"]
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sendspin_options_discovery_and_probe(hass, monkeypatch):
+    """Options flow supports mDNS server selection, rescan, URL probe+confirm, and fallback."""
+    state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+    state["capabilities"] = ["sendspin", "sendspin_discovery", "sendspin_pairing"]
+    posted = []
+    discover_calls = 0
+    probe_calls = []
+    fail_probe = False
+    discovered = [
+        {
+            "server_id": "ma-peer-1",
+            "url": "ws://192.0.2.10:8927/sendspin",
+            "name": "Music Assistant",
+            "host": "192.0.2.10",
+            "port": 8927,
+            "path": "/sendspin",
+        }
+    ]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        nonlocal discover_calls
+        if path == "state":
+            return state
+        if path == "sendspin/discover":
+            discover_calls += 1
+            return {"servers": discovered}
+        if path == "sendspin/probe":
+            probe_calls.append(body["url"])
+            if fail_probe:
+                raise BridgeError("sendspin_probe_failed")
+            return {
+                "server_id": "probed-peer-id",
+                "url": body["url"],
+                "name": "Probed MA",
+            }
+        if path == "sendspin/config":
+            if method == "PUT":
+                posted.append(body)
+                return _echo_config(body)
+            return _echo_config(posted[-1] if posted else {})
+        return {}
+
+    async def empty(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty)
+    monkeypatch.setattr(Client, "sendspin_events", empty)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {},
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    options = hass.config_entries.options
+    try:
+        # 1. Pick auto-discovered server in one submit without typing URL or ID.
+        init = await options.async_init(entry.entry_id)
+        form = await options.async_configure(
+            init["flow_id"], {"next_step_id": "sendspin"}
+        )
+        assert form["step_id"] == "sendspin"
+        assert discover_calls == 1
+        assert "server" in {str(k) for k in form["data_schema"].schema}
+        rescan = await options.async_configure(
+            init["flow_id"], {"enabled": True, "server": "0", "rescan": True}
+        )
+        assert rescan["step_id"] == "sendspin"
+        assert discover_calls == 2
+        assert not posted
+        done = await options.async_configure(
+            init["flow_id"], {"enabled": True, "server": "0", "rescan": False}
+        )
+        assert done["type"] == "create_entry"
+        assert posted[-1]["server"] == {
+            "url": "ws://192.0.2.10:8927/sendspin",
+            "server_id": "ma-peer-1",
+        }
+
+        # 2. Manual URL with empty server_id probes, shows confirmation, then saves.
+        init = await options.async_init(entry.entry_id)
+        await options.async_configure(init["flow_id"], {"next_step_id": "sendspin"})
+        confirm = await options.async_configure(
+            init["flow_id"],
+            {
+                "enabled": True,
+                "server": "__manual__",
+                "server_url": "ws://192.0.2.20:8929/sendspin",
+                "server_id": "",
+            },
+        )
+        assert confirm["step_id"] == "sendspin_confirm"
+        assert confirm["description_placeholders"] == {
+            "name": "Probed MA",
+            "url": "ws://192.0.2.20:8929/sendspin",
+            "server_id": "probed-peer-id",
+        }
+        assert probe_calls == ["ws://192.0.2.20:8929/sendspin"]
+        done = await options.async_configure(init["flow_id"], {})
+        assert done["type"] == "create_entry"
+        assert posted[-1]["server"] == {
+            "url": "ws://192.0.2.20:8929/sendspin",
+            "server_id": "probed-peer-id",
+        }
+
+        # 3. Probe failure surfaces sendspin_probe_failed without saving.
+        fail_probe = True
+        before = len(posted)
+        init = await options.async_init(entry.entry_id)
+        await options.async_configure(init["flow_id"], {"next_step_id": "sendspin"})
+        err_form = await options.async_configure(
+            init["flow_id"],
+            {
+                "enabled": True,
+                "server": "__manual__",
+                "server_url": "ws://192.0.2.99:8927/sendspin",
+                "server_id": "",
+            },
+        )
+        assert err_form["step_id"] == "sendspin"
+        assert err_form["errors"]["base"] == "sendspin_probe_failed"
+        assert len(posted) == before
+
+        # 4. Older proxy without sendspin_discovery never calls discover/probe.
+        state["capabilities"] = ["sendspin", "sendspin_pairing"]
+        disc_before, probe_before = discover_calls, len(probe_calls)
+        init = await options.async_init(entry.entry_id)
+        old_form = await options.async_configure(
+            init["flow_id"], {"next_step_id": "sendspin"}
+        )
+        assert discover_calls == disc_before
+        assert "server" not in {str(k) for k in old_form["data_schema"].schema}
+        invalid = await options.async_configure(
+            init["flow_id"],
+            {
+                "enabled": True,
+                "server_url": "ws://192.0.2.20:8927/sendspin",
+                "server_id": "",
+            },
+        )
+        assert invalid["errors"]["base"] == "sendspin_invalid"
+        assert len(probe_calls) == probe_before
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
 

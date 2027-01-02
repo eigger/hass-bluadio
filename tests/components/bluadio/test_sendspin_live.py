@@ -82,7 +82,20 @@ async def live_service(tmp_path, socket_enabled, mock_service_boot_id):
             )
             state = await client.state(enrollment["bridge_id"])
             assert "sendspin" in state["capabilities"]
+            assert "sendspin_discovery" in state["capabilities"]
             assert "sendspin_local_announce" not in state["capabilities"]
+            disc = await client.request("GET", "sendspin/discover")
+            assert disc == {"servers": []}
+            probed = await client.request(
+                "POST",
+                "sendspin/probe",
+                {"url": "ws://ma.local:8927/sendspin"},
+            )
+            assert probed == {
+                "server_id": "probed-server",
+                "url": "ws://ma.local:8927/sendspin",
+                "name": "Music Assistant",
+            }
             cfg = await client.request("GET", "sendspin/config")
             assert cfg["enabled"] is False
             assert cfg["config_revision"] is None

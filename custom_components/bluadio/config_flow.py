@@ -266,6 +266,8 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         self._index = 0
         self._enabled = False
         self._adapters_cfg = {}
+        self._discovered_sendspin = []
+        self._probed_sendspin = None
 
     def _bridges(self):
         return self.config_entry.data.get("bridges", {})
@@ -321,6 +323,21 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             menu_options=["ble_proxy", "sendspin"],
         )
 
+    @staticmethod
+    def _validate_ws_url(url):
+        try:
+            parsed = URL(url)
+            return (
+                parsed.scheme in ("ws", "wss")
+                and bool(parsed.host)
+                and parsed.user is None
+                and parsed.password is None
+                and not any(ch.isspace() or ord(ch) < 32 for ch in url)
+                and "#" not in url
+            )
+        except ValueError:
+            return False
+
     async def async_step_sendspin(self, user_input=None):
         bid = self._bridge_id
         rt = getattr(self.config_entry, "runtime_data", None)
@@ -330,49 +347,147 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         current = ss.server_config(bid)
         if not ss.supported(bid):
             return await self.async_step_sendspin_disable()
+        can_discover = ss.discovery_supported(bid)
+        if user_input is None:
+            self._discovered_sendspin = (
+                await ss.discover_servers(bid) if can_discover else []
+            )
+            self._probed_sendspin = None
         errors = {}
+        default_enabled = bool(current.get("enabled", False))
+        default_url = current.get("url", "")
+        default_server_id = current.get("server_id", "")
         if user_input is not None:
-            enabled = bool(user_input.get("enabled", False))
-            url = (user_input.get("server_url") or "").strip()
-            server_id = (user_input.get("server_id") or "").strip()
-            if enabled:
-                try:
-                    parsed = URL(url)
-                    url_ok = (
-                        parsed.scheme in ("ws", "wss")
-                        and bool(parsed.host)
-                        and parsed.user is None
-                        and parsed.password is None
-                        and not any(ch.isspace() or ord(ch) < 32 for ch in url)
-                        and "#" not in url
-                    )
-                except ValueError:
-                    url_ok = False
-            else:
-                url_ok = True
-            if enabled and (not url_ok or not server_id):
-                errors["base"] = "sendspin_invalid"
-            else:
+            default_enabled = bool(user_input.get("enabled", False))
+            default_url = (user_input.get("server_url") or "").strip()
+            default_server_id = (user_input.get("server_id") or "").strip()
+            if user_input.get("rescan") and can_discover:
+                self._discovered_sendspin = await ss.discover_servers(bid)
+                return self._show_sendspin_form(
+                    can_discover=can_discover,
+                    enabled=default_enabled,
+                    url=default_url,
+                    server_id=default_server_id,
+                    current=current,
+                    errors={},
+                )
+            choice = user_input.get("server")
+            selected = None
+            if isinstance(choice, str) and choice != "__manual__" and choice.isdigit():
+                idx = int(choice)
+                if 0 <= idx < len(self._discovered_sendspin):
+                    selected = self._discovered_sendspin[idx]
+            if selected is not None:
+                url = selected["url"]
+                server_id = selected["server_id"]
                 try:
                     await ss.set_server_config(
-                        bid, enabled=enabled, url=url, server_id=server_id
+                        bid,
+                        enabled=default_enabled,
+                        url=url,
+                        server_id=server_id,
                     )
                     return self.async_create_entry(data=dict(self.config_entry.options))
                 except BridgeError:
                     errors["base"] = "sendspin_apply_failed"
+            else:
+                url = default_url
+                server_id = default_server_id
+                url_ok = self._validate_ws_url(url) if default_enabled else True
+                if default_enabled and url_ok and not server_id and can_discover:
+                    try:
+                        self._probed_sendspin = await ss.probe_server(bid, url)
+                        return await self.async_step_sendspin_confirm()
+                    except BridgeError:
+                        errors["base"] = "sendspin_probe_failed"
+                elif default_enabled and (not url_ok or not server_id):
+                    errors["base"] = "sendspin_invalid"
+                else:
+                    try:
+                        await ss.set_server_config(
+                            bid,
+                            enabled=default_enabled,
+                            url=url,
+                            server_id=server_id,
+                        )
+                        return self.async_create_entry(
+                            data=dict(self.config_entry.options)
+                        )
+                    except BridgeError:
+                        errors["base"] = "sendspin_apply_failed"
+        return self._show_sendspin_form(
+            can_discover=can_discover,
+            enabled=default_enabled,
+            url=default_url,
+            server_id=default_server_id,
+            current=current,
+            errors=errors,
+        )
+
+    def _show_sendspin_form(
+        self, *, can_discover, enabled, url, server_id, current, errors
+    ):
+        fields = {vol.Required("enabled", default=enabled): bool}
+        if self._discovered_sendspin:
+            choices = {}
+            default_choice = None
+            for idx, srv in enumerate(self._discovered_sendspin):
+                key = str(idx)
+                if srv.get("host") and srv.get("port"):
+                    label = f"{srv['name']} ({srv['host']}:{srv['port']})"
+                else:
+                    label = f"{srv['name']} ({srv['url']})"
+                choices[key] = label
+                if (
+                    current.get("server_id")
+                    and srv["server_id"] == current["server_id"]
+                    and (not current.get("url") or srv["url"] == current["url"])
+                ):
+                    default_choice = key
+            choices["__manual__"] = (
+                "직접 입력" if self.hass.config.language == "ko" else "Enter manually"
+            )
+            if default_choice is None:
+                default_choice = "__manual__" if url else "0"
+            fields[vol.Optional("server", default=default_choice)] = vol.In(choices)
+        fields[vol.Optional("server_url", default=url)] = str
+        fields[vol.Optional("server_id", default=server_id)] = str
+        if can_discover:
+            fields[vol.Optional("rescan", default=False)] = bool
         return self.async_show_form(
             step_id="sendspin",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "enabled", default=bool(current.get("enabled", False))
-                    ): bool,
-                    vol.Optional("server_url", default=current.get("url", "")): str,
-                    vol.Optional(
-                        "server_id", default=current.get("server_id", "")
-                    ): str,
-                }
-            ),
+            data_schema=vol.Schema(fields),
+            errors=errors,
+        )
+
+    async def async_step_sendspin_confirm(self, user_input=None):
+        bid = self._bridge_id
+        probed = self._probed_sendspin
+        rt = getattr(self.config_entry, "runtime_data", None)
+        ss = getattr(rt, "sendspin", None) if rt else None
+        if not probed or not ss:
+            return await self.async_step_sendspin()
+        errors = {}
+        if user_input is not None:
+            try:
+                await ss.set_server_config(
+                    bid,
+                    enabled=True,
+                    url=probed["url"],
+                    server_id=probed["server_id"],
+                )
+                self._probed_sendspin = None
+                return self.async_create_entry(data=dict(self.config_entry.options))
+            except BridgeError:
+                errors["base"] = "sendspin_apply_failed"
+        return self.async_show_form(
+            step_id="sendspin_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "name": probed.get("name") or "Sendspin",
+                "url": probed["url"],
+                "server_id": probed["server_id"],
+            },
             errors=errors,
         )
 
