@@ -465,10 +465,16 @@ def test_input_flow_translation_keys_present():
         assert (steps - audio_only_steps) <= set(section["step"]), filename
         audio = groups["audio"]
         assert audio_only_steps <= set(audio["step"]), filename
-        assert {"sendspin_pair_failed", "sendspin_paired", "sendspin_cancelled"} <= set(
-            audio["abort"]
-        ), filename
-        assert aborts - {"sendspin_pair_failed"} <= set(section["abort"]), filename
+        assert "sendspin_pair" in audio["progress"], filename
+        assert "data" not in audio["step"]["sendspin_code"], filename
+        audio_only_aborts = {
+            "sendspin_pair_failed",
+            "sendspin_saved_pair_failed",
+            "sendspin_paired",
+            "sendspin_cancelled",
+        }
+        assert audio_only_aborts <= set(audio["abort"]), filename
+        assert aborts - audio_only_aborts <= set(section["abort"]), filename
 
 
 def test_standalone_removal_menu_is_consistent():

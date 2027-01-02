@@ -45,11 +45,16 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     """Shared device flow for audio endpoints, including headset controls."""
 
     family: str = AUDIO
+    sendspin_pair_poll = 1.5
 
     def __init__(self):
         super().__init__()
         self._sendspin_flow = None
+        self._sendspin_target = None
         self._sendspin_token_mode = False
+        self._sendspin_token = None
+        self._sendspin_from_settings = False
+        self._sendspin_wait_task = None
         self.device_scan = False
         self.bridge_id = None
         self.adapter_id = None
@@ -932,40 +937,169 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         ):
             return []
         options = ["sendspin_settings"]
-        if ss.pairing_target(self.sid):
+        if ss.pairing_target(self.sid) and ss.speaker_paired(self.sid) is not True:
             options.append("sendspin_pair")
         return options
 
     async def async_step_sendspin_pair(self, user_input=None):
-        """Immediately issue a one-time pairing token for the selected receiver."""
+        """Show a progress step for one-time token pairing or start one."""
         del user_input
+        if self._sendspin_wait_task is not None:
+            if not self._sendspin_wait_task.done() and self.current:
+                return self.async_show_progress(
+                    step_id="sendspin_pair",
+                    progress_action="sendspin_pair",
+                    progress_task=self._sendspin_wait_task,
+                    description_placeholders={"code": self._sendspin_token or ""},
+                )
+            return self.async_show_progress_done(next_step_id="sendspin_pair_finish")
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        return await self._start_sendspin_pair(from_settings=False)
+
+    async def _start_sendspin_pair(self, *, from_settings=False):
         if not self.current:
             return self.async_abort(reason="not_loaded")
         self._sendspin_target = self.runtime.sendspin.pairing_target(self.sid)
         if not self._sendspin_target:
-            return self.async_abort(reason="sendspin_not_supported")
+            return self.async_abort(
+                reason="settings_saved" if from_settings else "sendspin_not_supported"
+            )
         self._sendspin_flow = str(uuid4())
+        self._sendspin_from_settings = from_settings
         return await self._pairing_step("start")
 
+    def _clear_sendspin_pairing(self):
+        self._sendspin_flow = None
+        self._sendspin_token_mode = False
+        self._sendspin_token = None
+        self._sendspin_from_settings = False
+
+    async def async_step_sendspin_pair_finish(self, user_input=None):
+        del user_input
+        task = self._sendspin_wait_task
+        self._sendspin_wait_task = None
+        self._clear_sendspin_pairing()
+        if task is not None and not task.done():
+            task.cancel()
+        if not self.current or task is None or not task.done() or task.cancelled():
+            return self.async_abort(reason="not_loaded")
+        if task.exception() is not None:
+            return self.async_abort(reason="sendspin_pair_failed")
+        return self.async_abort(reason=task.result())
+
+    async def _watch_sendspin_pair(self):
+        flow_id = self._sendspin_flow
+        target = self._sendspin_target
+        if not flow_id or not target:
+            return "sendspin_pair_failed"
+        ss = self.runtime.sendspin
+        changed = asyncio.Event()
+
+        def _on_update():
+            changed.set()
+
+        def _disconnected():
+            stream = ss.streams.get(target[0])
+            state = (
+                stream.speakers.get(self.sid)
+                if stream and stream.available and stream.server_id == target[2]
+                else None
+            )
+            return (
+                isinstance(state, dict)
+                and state.get("route_id") == target[1]
+                and state.get("connected_to_server") is False
+            )
+
+        loop = asyncio.get_running_loop()
+        next_poll = loop.time() + self.sendspin_pair_poll
+        try:
+            ss.callbacks.append(_on_update)
+            while self.current and self._sendspin_flow == flow_id:
+                if ss.pairing_target(self.sid) != target:
+                    return "sendspin_pair_failed"
+                if ss.speaker_paired(self.sid) is True:
+                    return "sendspin_paired"
+                if _disconnected():
+                    return "sendspin_pair_failed"
+                changed.clear()
+                wait_s = max(0.0, next_poll - loop.time())
+                try:
+                    async with asyncio.timeout(wait_s):
+                        await changed.wait()
+                except TimeoutError:
+                    pass
+                if not self.current or self._sendspin_flow != flow_id:
+                    return "not_loaded"
+                if ss.pairing_target(self.sid) != target:
+                    return "sendspin_pair_failed"
+                if ss.speaker_paired(self.sid) is True:
+                    return "sendspin_paired"
+                if _disconnected():
+                    return "sendspin_pair_failed"
+                if changed.is_set() and loop.time() < next_poll:
+                    continue
+                next_poll = loop.time() + self.sendspin_pair_poll
+                try:
+                    result = await ss.pairing(self.sid, target, flow_id, "status")
+                except BridgeError:
+                    return "sendspin_pair_failed"
+                status = result.get("status")
+                if status == "paired":
+                    return "sendspin_paired"
+                if status == "cancelled":
+                    return "sendspin_cancelled"
+                if status == "token":
+                    continue
+                return "sendspin_pair_failed"
+            return "not_loaded"
+        finally:
+            if _on_update in ss.callbacks:
+                ss.callbacks.remove(_on_update)
+
     async def async_step_sendspin_code(self, user_input=None):
-        return await self._pairing_step(
-            "cancel" if (user_input or {}).get("cancel") else "status"
-        )
+        del user_input
+        return await self._pairing_step("status")
 
     async def _pairing_step(self, action):
-        if not self.current or not self._sendspin_flow:
+        flow_id = self._sendspin_flow
+        if not self.current or not flow_id:
             return self.async_abort(reason="not_loaded")
+        fail_reason = (
+            "sendspin_saved_pair_failed"
+            if self._sendspin_from_settings and action == "start"
+            else "sendspin_pair_failed"
+        )
         try:
             result = await self.runtime.sendspin.pairing(
-                self.sid, self._sendspin_target, self._sendspin_flow, action
+                self.sid, self._sendspin_target, flow_id, action
             )
         except BridgeError:
-            return self.async_abort(reason="sendspin_pair_failed")
+            self._clear_sendspin_pairing()
+            return self.async_abort(reason=fail_reason)
+        if self.dialog_closed or not self.current or self._sendspin_flow != flow_id:
+            self._clear_sendspin_pairing()
+            return self.async_abort(
+                reason="cancelled" if self.dialog_closed else "not_loaded"
+            )
         status = result.get("status")
-        if status in ("paired", "cancelled"):
-            self._sendspin_flow = None
-            self._sendspin_token_mode = False
-            return self.async_abort(reason="sendspin_" + status)
+        if status == "paired":
+            reason = (
+                "settings_saved"
+                if self._sendspin_from_settings and action == "start"
+                else "sendspin_paired"
+            )
+            self._clear_sendspin_pairing()
+            return self.async_abort(reason=reason)
+        if status == "cancelled":
+            reason = (
+                fail_reason
+                if self._sendspin_from_settings and action == "start"
+                else "sendspin_cancelled"
+            )
+            self._clear_sendspin_pairing()
+            return self.async_abort(reason=reason)
         if status == "token":
             token = result.get("token")
             if (
@@ -975,16 +1109,21 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 or not (16 <= len(token) <= 200)
                 or not token[3:].isalnum()
             ):
-                return self.async_abort(reason="sendspin_pair_failed")
+                self._clear_sendspin_pairing()
+                return self.async_abort(reason=fail_reason)
             self._sendspin_token_mode = True
-            return self.async_show_form(
-                step_id="sendspin_code",
-                description_placeholders={"code": token},
-                data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
+            self._sendspin_token = token
+            self._sendspin_wait_task = self.entry.async_create_background_task(
+                self.hass,
+                self._watch_sendspin_pair(),
+                "Bluadio Sendspin pairing",
+                eager_start=False,
             )
+            return await self.async_step_sendspin_pair()
         code = result.get("code")
         if status == "waiting":
             self._sendspin_token_mode = False
+            self._sendspin_token = None
             code = "\u2026"
         elif (
             status != "code"
@@ -993,13 +1132,15 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             or not code.replace("-", "").isdigit()
             or len(code) > 16
         ):
-            return self.async_abort(reason="sendspin_pair_failed")
+            self._clear_sendspin_pairing()
+            return self.async_abort(reason=fail_reason)
         else:
             self._sendspin_token_mode = False
+            self._sendspin_token = None
         return self.async_show_form(
             step_id="sendspin_code",
             description_placeholders={"code": code},
-            data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
+            data_schema=vol.Schema({}),
         )
 
     async def _cancel_sendspin(self, sid, target, flow):
@@ -1046,9 +1187,10 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     user_input.get("ma_announce_entity_id") or ""
                 ).strip() or None
                 try:
+                    enabled = bool(user_input.get("enabled", False))
                     applied = await ss.set_speaker_config(
                         self.sid,
-                        enabled=bool(user_input.get("enabled", False)),
+                        enabled=enabled,
                         bridge_id=bid,
                         route_id=speaker["routes"][bid],
                         allow_ha_preempt_sendspin=bool(
@@ -1059,6 +1201,12 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         ),
                         ma_announce_entity_id=ma_entity,
                     )
+                    if self.dialog_closed or not self.current:
+                        return self.async_abort(
+                            reason="settings_saved" if applied else "deferred"
+                        )
+                    if applied and enabled and ss.pairing_target(self.sid):
+                        return await self._start_sendspin_pair(from_settings=True)
                     return self.async_abort(
                         reason="settings_saved" if applied else "deferred"
                     )
@@ -1425,6 +1573,10 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         """Cancel the private stream when the flow is closed."""
         super().async_remove()
         self.dialog_closed = not self.hass.is_stopping
+        if self._sendspin_wait_task and not self._sendspin_wait_task.done():
+            self._sendspin_wait_task.cancel()
+        self._sendspin_wait_task = None
+        self._sendspin_token = None
         if (
             self._sendspin_flow
             and not self._sendspin_token_mode

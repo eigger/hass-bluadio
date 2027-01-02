@@ -588,3 +588,68 @@ async def test_live_idle_volume_bound_to_connection(live_service):
     state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
     assert state["muted"] and state["volume"] == 0.18
     assert state["volume_revision"] == state["mute_revision"] == 1
+
+
+async def test_live_paired_state_push_and_disconnect(hass, live_service):
+    """Verify paired boolean flows from live service push into HA SendspinManager."""
+    live = live_service
+    mod = live.module
+    bid = live.enrollment["bridge_id"]
+    entry = MockConfigEntry(
+        domain="bluadio",
+        data={
+            "controller_id": live.service.session.controller,
+            "speakers": {
+                mod.SID: {
+                    "name": "Demo",
+                    "device_key": mod.KEY,
+                    "routes": {bid: mod.ROUTE},
+                }
+            },
+            "bridges": {bid: {}},
+        },
+    )
+    entry.add_to_hass(hass)
+    bridge = SimpleNamespace(
+        async_update_listeners=lambda: None,
+        bridge_id=bid,
+        client=live.client,
+        last_update_success=True,
+        data=await live.client.state(bid),
+    )
+    rt = Sessions(hass, entry, {bid: bridge})
+    rt.data = {
+        "generations": {},
+        "held": [],
+        "owners": {},
+        "sendspin": {
+            "servers": {bid: {"enabled": True, "server_id": "ma-1"}},
+            "speakers": {
+                mod.SID: {"enabled": True, "bridge_id": bid, "route_id": mod.ROUTE}
+            },
+        },
+    }
+    rt.owners = rt.data["owners"]
+    rt.levels = {}
+    ss = SendspinManager(rt)
+    rt.sendspin = ss
+    stream = SendspinStream(bridge, ss._notify, lambda *_: None)
+    ss.streams[bid] = stream
+    assert await stream.process(live.first)
+    assert ss.speaker_paired(mod.SID) is None
+
+    live.cbs["pairing_changed"](True)
+    async with asyncio.timeout(3):
+        async for event in live.stream:
+            assert await stream.process(event)
+            if ss.speaker_paired(mod.SID) is True:
+                break
+    assert ss.speaker_paired(mod.SID) is True
+
+    live.cbs["disconnect"]()
+    async with asyncio.timeout(3):
+        async for event in live.stream:
+            assert await stream.process(event)
+            if ss.speaker_paired(mod.SID) is None:
+                break
+    assert ss.speaker_paired(mod.SID) is None
