@@ -1077,7 +1077,7 @@
       },
       "sendspin": {
         "title": "Sendspin server settings",
-        "description": "Connect only to an approved Sendspin server. Disabled by default; idle connections do not hold playback leases. Pick an auto-discovered server, or enter only ws://<IP>:8927/sendspin to look up the server ID automatically.",
+        "description": "Connect only to an approved Sendspin server. Disabled by default; idle connections do not hold playback leases. Pick an auto-discovered server, or enter only ws://host:8927/sendspin to look up the server ID automatically.",
         "data": {
           "enabled": "Enable Sendspin",
           "server": "Discovered Sendspin server",

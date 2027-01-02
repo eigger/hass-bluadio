@@ -1077,7 +1077,7 @@
       },
       "sendspin": {
         "title": "Sendspin 서버 설정",
-        "description": "승인한 Sendspin 서버만 연결합니다. 기본값은 꺼짐이며 대기 중에는 출력 임대를 잡지 않습니다. 자동 발견된 서버를 선택하거나, ws://<IP>:8927/sendspin 주소만 입력해 서버 ID를 자동으로 조회하세요.",
+        "description": "승인한 Sendspin 서버만 연결합니다. 기본값은 꺼짐이며 대기 중에는 출력 임대를 잡지 않습니다. 자동 발견된 서버를 선택하거나, ws://host:8927/sendspin 주소만 입력해 서버 ID를 자동으로 조회하세요.",
         "data": {
           "enabled": "Sendspin 사용",
           "server": "발견된 Sendspin 서버",
