@@ -435,21 +435,18 @@
           }
         },
         "sendspin_pair": {
-          "title": "Pair with Sendspin server",
-          "description": "Open a two-minute pairing window for {device}. Start pairing this speaker on the approved Sendspin server, then refresh the next screen."
+          "title": "Pair with Sendspin server"
         },
         "sendspin_code": {
           "title": "Pair with Sendspin server",
-          "description": "One-time pairing token (valid for 5 minutes):\n\n`{code}`\n\nCopy this token and paste it into the speaker's pairing prompt in Music Assistant. It is safe to close this window to navigate to Music Assistant. Submit checks whether pairing completed, or check **Cancel this attempt** to revoke the token immediately.",
-          "data": {
-            "cancel": "Cancel this attempt"
-          }
+          "description": "Pairing code: **{code}**\n\nEnter or confirm this code on your approved Sendspin server, then submit to refresh. Close this window to cancel."
         }
       },
       "progress": {
         "learn": "Press one button. Close this dialog to cancel.",
         "pair": "Registering the audio output. Close this window to cancel.",
-        "register": "Pairing in progress. Close to request cancellation. Completed registrations are kept."
+        "register": "Pairing in progress. Close to request cancellation. Completed registrations are kept.",
+        "sendspin_pair": "One-time pairing token (valid for 5 minutes):\n\n`{code}`\n\nCopy this token and paste it into the speaker's pairing prompt in Music Assistant. This screen advances automatically once pairing succeeds. You can also close this window to switch to Music Assistant in the same tab; the token stays valid for 5 minutes."
       },
       "abort": {
         "added": "Device added.",
@@ -484,7 +481,8 @@
         "sendspin_not_supported": "This proxy does not support Sendspin.",
         "sendspin_paired": "Paired with the approved server.",
         "sendspin_cancelled": "Pairing window closed.",
-        "sendspin_pair_failed": "Check the proxy and server connection, stop playback, and reopen pairing to generate a new one-time token."
+        "sendspin_pair_failed": "Check the proxy and server connection, stop playback, and reopen pairing to generate a new one-time token.",
+        "sendspin_saved_pair_failed": "Sendspin settings saved, but a pairing token could not be issued right now. Check the proxy and server connection, stop playback, and reopen pairing to try again."
       },
       "error": {
         "select_controls": "Select at least one control to enable HID input.",

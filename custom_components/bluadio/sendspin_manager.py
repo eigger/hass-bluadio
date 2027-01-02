@@ -490,6 +490,29 @@ class SendspinManager:
             return "ready"
         return "not_ready"
 
+    def speaker_paired(self, speaker_id):
+        """Return confirmed pairing bool for the approved connected route, else None."""
+        cfg = self.speaker_config(speaker_id)
+        bid = cfg.get("bridge_id")
+        if not cfg.get("enabled") or not bid:
+            return None
+        srv = self.server_config(bid)
+        server_id = srv.get("server_id")
+        if not srv.get("enabled") or not isinstance(server_id, str) or not server_id:
+            return None
+        stream = self.streams.get(bid)
+        if not stream or not stream.available or stream.server_id != server_id:
+            return None
+        state = stream.speakers.get(speaker_id)
+        if (
+            not isinstance(state, dict)
+            or state.get("route_id") != cfg.get("route_id")
+            or state.get("connected_to_server") is not True
+        ):
+            return None
+        paired = state.get("paired")
+        return paired if type(paired) is bool else None
+
     def group_scope(self, speaker_id):
         state = self.speaker_stream_state(speaker_id)
         if not state:

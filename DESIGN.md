@@ -518,4 +518,4 @@ PCM 16비트 스테레오의 수신 용량은 529,200바이트로 광고한다. 
 
 - `sendspin_discovery`를 지원하는 프록시는 `_sendspin-server._tcp.local.` mDNS 탐색(`GET /v1/sendspin/discover`)으로 IP·포트·경로·표시 이름과 `server_id`를 반환한다. 발견만으로 연결하거나 승인하지 않는다.
 - mDNS가 차단된 환경에서는 사용자가 `ws://<IP>:8927/sendspin` 주소만 입력하면 프록시가 `POST /v1/sendspin/probe`로 임시 키 핸드셰이크와 `server/hello`까지만 읽고 즉시 종료해(`client/hello` 미전송) `server_id`와 서버 이름을 확인받는다.
-- Sendspin 클라이언트는 `PairMethod.PAIRING_PSK`만 광고해 Music Assistant가 토큰 입력 화면을 바로 열게 한다. HA에서 페어링을 열면 즉시 5분 유효 일회용 `SP:0...` 토큰을 표시하며, 창을 닫아도 토큰을 유지해 같은 탭에서 붙여넣을 수 있다. 페어링 완료·만료·연결 해제·명시적 취소 시 프록시가 PSK를 즉시 폐기한다.
+- Sendspin 클라이언트는 `PairMethod.PAIRING_PSK`만 광고해 Music Assistant가 토큰 입력 화면을 바로 열게 한다. 스피커에서 Sendspin을 켜고 저장하면 미페어링 상태일 때 즉시 5분 유효 일회용 `SP:0...` 토큰 진행 화면으로 이동하며(이미 페어링됨이면 바로 저장 완료), 프록시가 `paired` 상태를 `sendspin.state_changed`로 푸시하거나 상태 조회에서 완료가 확인되면 확인을 누르지 않아도 자동으로 완료 화면으로 전환된다. 취소 체크박스는 두지 않고, 창을 닫아도 토큰을 유지해 같은 탭에서 붙여넣을 수 있다. 페어링 완료·만료·연결 해제 시 프록시가 PSK를 즉시 폐기한다. Sendspin 진단 센서는 연결된 승인 경로의 `paired` 속성을 표시하며, 이미 페어링된 스피커는 메뉴에서 페어링 항목을 숨긴다.

@@ -2256,12 +2256,18 @@ async def test_incomplete_put_and_get_config_responses_rejected(
 @pytest.mark.parametrize("offline", [False, True])
 async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
     """An output without a Bluetooth registration gets a one-click token and can disable offline."""
+    from custom_components.bluadio.device_flow import AudioFlow
+
+    monkeypatch.setattr(AudioFlow, "sendspin_pair_poll", 0)
     state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
     state["capabilities"] = ["sendspin", "sendspin_pairing"]
     posted = []
     actions = []
     token = "SP:0DEMO1234567890"
-    status_seq = [{"status": "token", "token": token, "expires_in": 300}]
+    start_reply = {"status": "token", "token": token, "expires_in": 300}
+    start_error = None
+    status_seq = []
+    status_gate = asyncio.Event()
 
     async def request(self, method, path, body=None, *args, **kwargs):
         if path == "state":
@@ -2276,9 +2282,12 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             assert body["config_revision"] == posted[-1]["config_revision"]
             assert body["route_id"] == ROUTE and body["server_id"] == "ma-1"
             if body["action"] == "start":
-                return {"status": "token", "token": token, "expires_in": 300}
+                if start_error is not None:
+                    raise start_error
+                return dict(start_reply)
             if body["action"] == "cancel":
                 return {"status": "cancelled"}
+            await status_gate.wait()
             if status_seq:
                 return status_seq.pop(0)
             return {"status": "paired"}
@@ -2334,36 +2343,307 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             )
             return await flow.async_configure(first["flow_id"], {"device": SID})
 
-        # 1-click token issuance and closing dialog does NOT revoke the token.
+        # 1. Direct menu opens progress step with token; closing does NOT revoke it.
         result = await menu()
         fid = result["flow_id"]
         assert "sendspin_pair" in result["menu_options"]
-        code = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
-        assert code["step_id"] == "sendspin_code"
-        assert code["description_placeholders"]["code"] == token
+        prog = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert prog["type"] == "progress"
+        assert prog["step_id"] == "sendspin_pair"
+        assert prog["progress_action"] == "sendspin_pair"
+        assert prog["description_placeholders"]["code"] == token
         assert token not in str(rt.data)
         flow.async_abort(fid)
         await hass.async_block_till_done()
         assert actions == ["start"]
 
-        # Explicit cancel revokes the token immediately.
-        result = await menu()
-        fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
-        cancelled = await flow.async_configure(fid, {"cancel": True})
-        assert cancelled["reason"] == "sendspin_cancelled"
-        assert actions == ["start", "start", "cancel"]
+        async def wait_progress_done(flow_id):
+            async with asyncio.timeout(2):
+                while True:
+                    cur = flow._progress[flow_id].cur_step
+                    if cur and cur["type"] == "progress_done":
+                        return
+                    await asyncio.sleep(0.01)
 
-        # Status check sees paired once completed in Music Assistant.
+        # 2. Auto-advance on pairing success without any user form submit.
+        actions.clear()
+        status_seq[:] = [{"status": "token", "token": token, "expires_in": 300}]
+        status_gate.clear()
         result = await menu()
         fid = result["flow_id"]
-        await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
-        still = await flow.async_configure(fid, {})
-        assert still["step_id"] == "sendspin_code"
-        assert still["description_placeholders"]["code"] == token
-        done = await flow.async_configure(fid, {})
+        prog = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert prog["type"] == "progress"
+        assert prog["step_id"] == "sendspin_pair"
+        status_gate.set()
+        await wait_progress_done(fid)
+        done = await flow.async_configure(fid, None)
+        assert done["type"] == "abort"
         assert done["reason"] == "sendspin_paired"
-        assert actions == ["start", "start", "cancel", "start", "status", "status"]
+        assert actions == ["start", "status", "status"]
+
+        # 3. Auto-advance on expiry.
+        actions.clear()
+        status_seq[:] = [{"status": "expired"}]
+        status_gate.set()
+        result = await menu()
+        fid = result["flow_id"]
+        prog = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert prog["type"] == "progress"
+        await wait_progress_done(fid)
+        done = await flow.async_configure(fid, None)
+        assert done["type"] == "abort"
+        assert done["reason"] == "sendspin_pair_failed"
+        assert actions == ["start", "status"]
+
+        # 4. Enabling Sendspin from sendspin_settings immediately enters token pairing
+        #    when unpaired, and auto-advances on pairing success.
+        actions.clear()
+        status_seq.clear()
+        status_gate.clear()
+        result = await menu()
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+        prog = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        assert prog["type"] == "progress"
+        assert prog["step_id"] == "sendspin_pair"
+        assert prog["description_placeholders"]["code"] == token
+        status_gate.set()
+        await wait_progress_done(fid)
+        done = await flow.async_configure(fid, None)
+        assert done["type"] == "abort"
+        assert done["reason"] == "sendspin_paired"
+        assert actions == ["start", "status"]
+
+        # 5. Already paired returns settings_saved immediately.
+        actions.clear()
+        start_reply = {"status": "paired"}
+        result = await menu()
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+        done = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        assert done["type"] == "abort"
+        assert done["reason"] == "settings_saved"
+        assert actions == ["start"]
+
+        # 6. Settings saved but pairing start fails -> sendspin_saved_pair_failed.
+        actions.clear()
+        start_reply = {"status": "token", "token": token, "expires_in": 300}
+        start_error = BridgeError("sendspin_not_ready")
+        result = await menu()
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+        done = await flow.async_configure(fid, {"route": BID, "enabled": True})
+        assert done["type"] == "abort"
+        assert done["reason"] == "sendspin_saved_pair_failed"
+        assert ss.speaker_config(SID)["enabled"] is True
+        assert actions == ["start"]
+
+        # 7. Legacy PIN fallback has no cancel checkbox and cancels on dialog close.
+        actions.clear()
+        start_error = None
+        start_reply = {"status": "code", "code": "123456"}
+        result = await menu()
+        fid = result["flow_id"]
+        pin_form = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert pin_form["type"] == "form"
+        assert pin_form["step_id"] == "sendspin_code"
+        assert pin_form["description_placeholders"]["code"] == "123456"
+        assert not pin_form["data_schema"].schema
+        flow.async_abort(fid)
+        await hass.async_block_till_done()
+        assert actions == ["start", "cancel"]
+
+        # 8. Push-driven pairing completion via stream.process(), stale-target guard,
+        #    callback cleanup, menu visibility, SendspinStatus paired attr, and diagnostics privacy.
+        from custom_components.bluadio.sensor import SendspinStatus
+
+        callbacks_base = len(ss.callbacks)
+        stream = ss.streams[BID]
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 1,
+                "type": "sendspin.snapshot",
+                "data": {
+                    "enabled": True,
+                    "server_id": "ma-old",
+                    "speakers": [
+                        {
+                            "speaker_id": SID,
+                            "route_id": ROUTE,
+                            "connected_to_server": False,
+                            "paired": False,
+                            "state": "idle",
+                            "ready": True,
+                        }
+                    ],
+                },
+            }
+        )
+        status_sensor = SendspinStatus(rt, SID)
+        assert "paired" not in status_sensor.extra_state_attributes
+        monkeypatch.setattr(AudioFlow, "sendspin_pair_poll", 60)
+        actions.clear()
+        start_error = None
+        start_reply = {"status": "token", "token": token, "expires_in": 300}
+        result = await menu()
+        assert "sendspin_pair" in result["menu_options"]
+        fid = result["flow_id"]
+        prog = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert prog["type"] == "progress"
+        assert actions == ["start"]
+        await asyncio.sleep(0)
+        assert len(ss.callbacks) == callbacks_base + 1
+
+        # Stale server_id with connected_to_server=False must NOT abort pairing early.
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 2,
+                "type": "sendspin.state_changed",
+                "data": {
+                    "speaker_id": SID,
+                    "route_id": ROUTE,
+                    "connected_to_server": False,
+                    "paired": False,
+                    "state": "idle",
+                    "ready": True,
+                },
+            }
+        )
+        await asyncio.sleep(0.05)
+        assert flow._progress[fid].cur_step["type"] == "progress"
+
+        # Matching server_id snapshot with paired=False surfaces paired attr;
+        # state_changed with paired=True finishes immediately with zero status polls.
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 3,
+                "type": "sendspin.snapshot",
+                "data": {
+                    "enabled": True,
+                    "server_id": "ma-1",
+                    "speakers": [
+                        {
+                            "speaker_id": SID,
+                            "route_id": ROUTE,
+                            "connected_to_server": True,
+                            "paired": False,
+                            "state": "idle",
+                            "ready": True,
+                        }
+                    ],
+                },
+            }
+        )
+        assert status_sensor.extra_state_attributes["paired"] is False
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 4,
+                "type": "sendspin.state_changed",
+                "data": {
+                    "speaker_id": SID,
+                    "route_id": ROUTE,
+                    "connected_to_server": True,
+                    "paired": True,
+                    "state": "idle",
+                    "ready": True,
+                },
+            }
+        )
+        await wait_progress_done(fid)
+        done = await flow.async_configure(fid, None)
+        assert done["type"] == "abort"
+        assert done["reason"] == "sendspin_paired"
+        assert actions == ["start"]
+        assert len(ss.callbacks) == callbacks_base
+        assert status_sensor.extra_state_attributes["paired"] is True
+        diag = await async_get_config_entry_diagnostics(hass, entry)
+        assert token not in json.dumps(diag)
+        result = await menu()
+        assert "sendspin_pair" not in result["menu_options"]
+        flow.async_abort(result["flow_id"])
+
+        # Matching server_id disconnecting during wait aborts early.
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 5,
+                "type": "sendspin.state_changed",
+                "data": {
+                    "speaker_id": SID,
+                    "route_id": ROUTE,
+                    "connected_to_server": True,
+                    "paired": False,
+                    "state": "idle",
+                    "ready": True,
+                },
+            }
+        )
+        result = await menu()
+        fid = result["flow_id"]
+        prog = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert prog["type"] == "progress"
+        assert await stream.process(
+            {
+                "epoch": "e-push",
+                "sequence": 6,
+                "type": "sendspin.state_changed",
+                "data": {
+                    "speaker_id": SID,
+                    "route_id": ROUTE,
+                    "connected_to_server": False,
+                    "paired": None,
+                    "state": "idle",
+                    "ready": False,
+                },
+            }
+        )
+        await wait_progress_done(fid)
+        done = await flow.async_configure(fid, None)
+        assert done["type"] == "abort"
+        assert done["reason"] == "sendspin_pair_failed"
+        assert len(ss.callbacks) == callbacks_base
+        assert "paired" not in status_sensor.extra_state_attributes
+
+        # Dialog closed while set_speaker_config is in flight must NOT call pairing.
+        from contextlib import suppress
+
+        from homeassistant.data_entry_flow import UnknownFlow
+
+        actions.clear()
+        orig_set_spk = ss.set_speaker_config
+        cfg_started = asyncio.Event()
+        cfg_release = asyncio.Event()
+
+        async def slow_set_speaker_config(*args, **kwargs):
+            cfg_started.set()
+            await cfg_release.wait()
+            return await orig_set_spk(*args, **kwargs)
+
+        ss.set_speaker_config = slow_set_speaker_config
+        try:
+            result = await menu()
+            fid = result["flow_id"]
+            await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+            submit_task = asyncio.create_task(
+                flow.async_configure(fid, {"route": BID, "enabled": True})
+            )
+            await asyncio.wait_for(cfg_started.wait(), 2)
+            flow.async_abort(fid)
+            cfg_release.set()
+            with suppress(UnknownFlow):
+                await submit_task
+            await hass.async_block_till_done()
+            assert actions == []
+            assert len(ss.callbacks) == callbacks_base
+        finally:
+            ss.set_speaker_config = orig_set_spk
+
+        # 9. Disabling does NOT call pairing (online or offline).
+        actions.clear()
         rt.data["sendspin"]["speakers"][SID]["ma_announce_entity_id"] = (
             "media_player.removed"
         )
@@ -2382,6 +2662,7 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             },
         )
         assert done["reason"] == ("deferred" if offline else "settings_saved")
+        assert actions == []
         assert not ss.speaker_config(SID)["enabled"]
         assert ss.speaker_config(SID)["ma_announce_entity_id"] is None
         if offline:

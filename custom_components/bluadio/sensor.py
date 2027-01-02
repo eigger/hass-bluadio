@@ -207,6 +207,8 @@ class SendspinStatus(SensorEntity):
             "default_fallback",
         ):
             attrs["output_delay_source"] = delay_source
+        if (paired := sendspin.speaker_paired(self.sid)) is not None:
+            attrs["paired"] = paired
         return attrs
 
 

@@ -2493,6 +2493,7 @@
         "data": {
           "speaker_id": "00000000-0000-4000-8000-000000000003",
           "state": "playing",
+          "paired": true,
           "group_scope": "single",
           "output_delay_ms": 205.0,
           "output_delay_source": "a2dp_reported",
