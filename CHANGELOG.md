@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0 · 2027-01-02
+
+Use `media_player.play_media` with `announce: true` and `extra.announcement_mode: duck` to lower music during speech or chimes. Pausing remains the default. Update the proxy first and then the Home Assistant integration to 0.17.0. Older proxies retain their existing behavior.
+
+`media_player.play_media`에 `announce: true`와 `extra.announcement_mode: duck`을 지정하면 안내 중 음악 볼륨을 낮춥니다. 기본값은 일시정지입니다. 프록시부터 업데이트한 뒤 HA 통합을 0.17.0으로 업데이트하세요. 구형 프록시는 기존 방식으로 동작합니다.
+
+Back up Home Assistant first. To roll back, reinstall 0.16.3 in HACS and restart HA. See the usage guide for TTS and chime examples. Tested with simulated speakers only.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 0.16.3을 다시 설치하고 HA를 재시작하세요. 사용 가이드에 TTS와 알림음 예시가 있습니다. 실물 스피커는 미검증입니다.
+
 ## 0.16.3 · 2027-01-02
 
 - Recover from interrupted microphone setup when the service confirms a missing request was cancelled. Update the Bluadio service first.

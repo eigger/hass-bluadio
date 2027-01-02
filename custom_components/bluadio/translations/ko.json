@@ -175,6 +175,9 @@
     },
     "linked_player": {
       "message": "연결된 스피커의 기기 페이지에서 삭제하세요."
+    },
+    "invalid_announcement_options": {
+      "message": "pause 또는 duck을 선택하고 볼륨은 0~100%, 전환 시간은 0~2000ms 범위의 정수로 입력하세요."
     }
   },
   "config_subentries": {

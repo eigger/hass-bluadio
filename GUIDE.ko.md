@@ -9,8 +9,68 @@
 - **결과가 불확실할 때:** 기존 프록시와 연결을 복구하고 정지한 뒤 다시 시도합니다. 같은 요청을 다시 보내면 중복 재생될 수 있습니다.
 - **위치 이동:** 재생 막대를 사용합니다. 프록시가 보관하지 않은 구간이면 현재 위치에 더 가까운 곳을 고릅니다.
 - **재생 목록:** `media_player.play_media`의 `enqueue`로 `replace`는 새 목록 시작, `play`는 목록을 유지하고 지금 재생, `add`는 마지막에 추가, `next`는 현재 곡 뒤에 추가합니다. `extra`에는 `title`, `artist`, `album_name`, `playlist`, `thumb`(`/local/` 이미지)을 넣을 수 있습니다. 정지하거나 다시 불러오면 목록은 사라집니다.
-- **음성 안내**는 음악을 최대 120초간 멈춘 뒤 원래 상태로 되돌립니다. 음량·음소거·일시정지·재개는 안내를 중단합니다. 정지하거나 다른 곡을 선택하면 원곡으로 돌아가지 않습니다.
+- **음성 안내**는 기본적으로 음악을 최대 120초간 멈춘 뒤 원래 상태로 되돌립니다. 음량·음소거·일시정지·재개는 안내를 중단합니다. 정지하거나 다른 곡을 선택하면 원곡으로 돌아가지 않습니다.
 - **같은 어댑터의 다른 스피커로 전환:** 먼저 정지한 뒤 다른 스피커에서 재생합니다.
+
+## 자동화에서 알림 재생
+
+자동화의 **미디어 플레이어 → 미디어 재생** 동작을 YAML로 편집하세요. `media_player.play_media`에서 `announce: true`를 지정하면 `extra` 옵션이 이번 알림에만 적용됩니다. 스피커, 미디어 파일, TTS 엔티티 ID는 실제 값으로 바꾸세요.
+
+HA가 자동 생성한 `data.media`와 그 안의 `metadata`는 그대로 두세요. `announce`와 `extra`는 `data` 아래에서 `media`와 같은 깊이에 추가합니다.
+
+### 음악을 잠시 멈추고 알림음 재생
+
+`extra`를 생략하면 음악을 일시정지하고 알림 후 재개합니다. 이미 일시정지한 음악은 그대로 둡니다.
+
+```yaml
+action: media_player.play_media
+metadata: {}
+target:
+  entity_id: media_player.living_room
+data:
+  media:
+    media_content_id: media-source://media_source/local/bell.mp3
+    media_content_type: audio/mp3
+    metadata:
+      title: bell.mp3
+      media_class: music
+  announce: true
+```
+
+### 음악 볼륨을 낮추고 TTS 재생
+
+음악 볼륨이 50%라면 안내 중 10%로 낮아지고 끝나면 50%로 돌아갑니다. 안내 음량은 35%로 지정한 예시입니다. 문장에 공백이나 특수 문자가 있어도 전달되도록 `urlencode`를 사용하세요.
+
+```yaml
+action: media_player.play_media
+metadata: {}
+target:
+  entity_id: media_player.living_room
+data:
+  media:
+    media_content_id: >-
+      media-source://tts/tts.example?message={{ '택배가 도착했습니다.' | urlencode }}
+    media_content_type: audio/mp3
+    metadata:
+      title: 택배가 도착했습니다.
+      media_class: app
+      browse_entity_id: media_player.living_room
+  announce: true
+  extra:
+    announcement_mode: duck
+    announcement_volume: 35
+    duck_percent: 20
+    fade_ms: 300
+```
+
+| `extra` 옵션 | 값 | 기본값 |
+|---|---|---|
+| `announcement_mode` | `pause` 일시정지 또는 `duck` 음악 볼륨 낮추기 | `pause` |
+| `announcement_volume` | 알림 볼륨 0~100% | 현재 볼륨 유지 |
+| `duck_percent` | 덕킹 중 유지할 기존 음악 볼륨의 비율 0~100% | 20 |
+| `fade_ms` | 덕킹 시작과 종료 시 각각의 전환 시간 0~2000ms | 300 |
+
+숫자는 정수로 입력하세요. 음소거는 유지됩니다. 덕킹이 작동하지 않으면 통합과 프록시를 모두 업데이트하세요. 구형 프록시는 기존 안내 방식을 사용합니다. `tts.speak`와 Assist는 이 옵션을 전달하지 않으므로 기본 일시정지를 사용합니다.
 
 ## 출력 음질
 

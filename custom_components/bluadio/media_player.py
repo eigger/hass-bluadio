@@ -19,6 +19,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.util import dt as dt_util
 from yarl import URL
 
+from .announcement import announcement_args
 from .api import BridgeError
 from .registry import AUDIO, group, speaker_device
 
@@ -437,6 +438,7 @@ class Player(MediaPlayerEntity):
 
     async def async_play_media(self, media_type, media_id, **kwargs):
         supplied = kwargs.get("extra") or {}
+        announcement = announcement_args(supplied) if kwargs.get("announce") else None
         extra = {
             key: supplied.get(key)
             for key in ("title", "artist", "album_name", "playlist", "thumb")
@@ -448,12 +450,14 @@ class Player(MediaPlayerEntity):
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             active = self.key in self.sessions.owners
-            if kwargs.get("announce") and active:
+            if announcement is not None and active:
                 if not self._extended():
                     raise BridgeError.translated("player_extension")
-                await self.sessions.command(
-                    self.key, "announce", {"url": await self._resolve(media_id)}
-                )
+                args = {"url": await self._resolve(media_id)}
+                route = self.route() or self.route(free=False)
+                if route and route[1].get("announcement_options") == 1:
+                    args.update(announcement)
+                await self.sessions.command(self.key, "announce", args)
                 return
             if mode in ("add", "next") and not self._extended():
                 raise BridgeError.translated("player_extension")
@@ -471,7 +475,7 @@ class Player(MediaPlayerEntity):
             queue = list(self.playlist.items) if keep else []
             index = self.playlist.index + 1 if keep else 0
             queue.insert(index, item)
-            await self._start(queue, index, single=bool(kwargs.get("announce")))
+            await self._start(queue, index, announcement=announcement)
             if not keep:
                 self.playlist.next_items = 0
 
@@ -628,7 +632,9 @@ class Player(MediaPlayerEntity):
                 )
         return False
 
-    async def _start(self, queue, index, *, single=False, completed=None, guard=None):
+    async def _start(
+        self, queue, index, *, announcement=None, completed=None, guard=None
+    ):
         intent = self.playlist.intent
         if completed:
             async with asyncio.timeout(10):
@@ -671,6 +677,12 @@ class Player(MediaPlayerEntity):
                 "volume": self._attr_volume_level,
                 "muted": self.is_volume_muted,
             }
+            if (
+                announcement
+                and state.get("announcement_options") == 1
+                and "announcement_volume" in announcement
+            ):
+                args["announcement_volume"] = announcement["announcement_volume"]
             if self._finite_headset_approved(bid, state):
                 args["finite_headset"] = True
             preference = self.speaker.get("output_preference", "auto")
@@ -681,7 +693,9 @@ class Player(MediaPlayerEntity):
             ):
                 args["output_preference"] = preference
             if state.get("player_extensions") == 1:
-                args.update(hold_at_end=not single, sound_mode=self.sound_mode)
+                args.update(
+                    hold_at_end=announcement is None, sound_mode=self.sound_mode
+                )
             if guard is not None:
                 if not guard() or not await self.sessions.command(
                     self.key, "play_url", args, guard=lambda: guard(reserved=True)

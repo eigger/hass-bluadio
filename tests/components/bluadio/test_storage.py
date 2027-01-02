@@ -1050,3 +1050,71 @@ async def test_queue_end_waits_for_slow_disconnect(hass, proxies):
     player = entity(hass, one)
     assert player.state == "idle"
     assert (player.entity_id, "unknown") not in states
+
+
+@pytest.mark.parametrize("supported", [True, False])
+async def test_play_media_announcement_extras(hass, proxies, supported):
+    entry, one, _ = proxies
+    one.speaker.update(player_extensions=1, announcement_options=int(supported))
+    sent = []
+    respond = one.respond
+
+    def capture(method, path, body, route):
+        if path.endswith("/commands"):
+            sent.append(body)
+        return respond(method, path, body, route)
+
+    one.respond = capture
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await play(hass, one)
+    await entry.runtime_data.bridges[one.id].async_refresh()
+    url = "https://ha.example/announce.wav"
+    media = {"media_content_id": url, "media_content_type": "music"}
+    assert not hass.services.has_service("bluadio", "announce")
+
+    async def announce(extra):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity(hass, one).entity_id,
+                **media,
+                "announce": True,
+                "extra": extra,
+            },
+            blocking=True,
+        )
+
+    options = {
+        "announcement_mode": "duck",
+        "announcement_volume": 75.0,
+        "duck_percent": 30,
+        "fade_ms": 100,
+    }
+    await announce(options)
+    expected = {"url": url}
+    if supported:
+        expected.update(
+            mode="duck", announcement_volume=0.75, duck_ratio=0.3, fade_ms=100
+        )
+    assert sent[-1]["command"] == "announce" and sent[-1]["args"] == expected
+    await announce({})
+    assert sent[-1]["args"] == {"url": url}
+
+    await announce({"announcement_mode": "duck"})
+    assert sent[-1]["args"] == (
+        {"url": url, "mode": "duck", "duck_ratio": 0.2, "fade_ms": 300}
+        if supported
+        else {"url": url}
+    )
+    count = len(sent)
+    for invalid in (
+        {"announcement_mode": "invalid"},
+        {"announcement_volume": 101},
+        {"duck_percent": False},
+        {"fade_ms": -1},
+    ):
+        with pytest.raises(BridgeError):
+            await announce(invalid)
+    assert len(sent) == count

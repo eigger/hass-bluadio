@@ -298,7 +298,7 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 
 1. HA는 VOLUME_STEP과 요청자가 제공한 표시 정보를 처리한다. URL과 재생 목록은 저장하지 않는다.
 2. HA가 스피커별 메모리 대기열과 PREVIOUS_TRACK, NEXT_TRACK, CLEAR_PLAYLIST, MEDIA_ENQUEUE, REPEAT_SET, SHUFFLE_SET을 관리한다. 수동 전환은 기존 play_url을 사용한다. 확장 프록시만 play_url의 선택 인자 hold_at_end를 받아 정상 종료 후 최대 15초간 같은 임대를 유지하고 completed_request_id를 보고한다. HA는 현재 재생 요청과 임대·세대가 일치할 때 한 번만 이어 재생한다. 오류·중지·재시작·소유권 변경은 자동 재생의 근거가 될 수 없다.
-3. MEDIA_ANNOUNCE는 활성 트랙을 프록시에서 잠시 멈추고 동일 출력에서 안내 후 원래 상태를 복구한다. 정지·교체·임대 만료가 우선한다.
+3. MEDIA_ANNOUNCE는 기본적으로 활성 트랙을 프록시에서 잠시 멈추고 동일 출력에서 안내 후 원래 상태를 복구한다. 정지·교체·임대 만료가 우선한다.
 4. SEARCH_MEDIA는 HA 미디어 소스의 오디오 검색을 사용한다.
 5. SELECT_SOUND_MODE는 프록시가 허용한 고정 필터만 적용한다. 기본은 필터 없음이다. 확장 지원은 스피커 상태의 player_extensions로 판별한다. 미지원 프록시에 새 명령을 보내지 않는다.
 
@@ -306,6 +306,8 @@ HA의 통합 화면과 프록시 기기 화면에서 자동 발견된 프록시 
 
 - 스피커 상태에 `player_extensions: 1`이 없으면 기존 명령만 전송한다. HA는 `enqueue: play`로 쌓은 목록에서 수동 이전·다음 곡을 제공한다. 자동 전환이 필요한 add와 next는 거절한다.
 - 확장 경로에서 `play_url`은 선택 인자 `hold_at_end`(기본 false)와 `sound_mode`(기본 Flat)를 받는다. `completed_request_id`는 볼륨 등 후속 명령과 무관하게 정상 종료한 play_url의 request_id다. 안내 단독 재생은 종료 대기를 요청하지 않는다.
+- `media_player.play_media`의 `announce: true`와 `extra`에서 이번 요청에만 옵션을 지정한다. 스피커에는 저장하지 않는다. 일반 TTS와 Assist는 기존 기본 동작을 유지한다.
+- 스피커 상태의 `announcement_options: 1`이 있을 때만 HA가 선택 인자를 보낸다. `announce`의 `mode`는 기본 `pause` 또는 `duck`이다. 덕킹은 재생 중인 원곡 mpv의 볼륨에 `duck_ratio`(0~1, 기본 0.2)를 곱하고 각 방향 `fade_ms`(0~2000, 기본 300) 동안 전환한다. HA에는 원래 볼륨을 보고한다. 이미 일시정지된 곡은 그대로 둔다. `announcement_volume`(0~1, 생략 시 기존 볼륨)은 안내용 `play_url`, `announce`, `finite_finish`에서만 사용한다. 같은 헤드셋의 입력 전환은 기존 일시정지 절차를 유지한다.
 - M3의 `announce(url)`은 원곡의 일시정지 여부를 보존하고 기존 주소 정책과 출력 검사를 적용한다. 안내 제한은 120초다. 볼륨·음소거·일시정지·재개는 대기 중인 안내도 중단한다. 정지나 교체로 취소된 안내는 원곡을 재개하지 않는다.
 - M5의 `sound_mode(sound_mode)`는 Flat, Voice, Bass만 받는다. 각각 필터 해제, 음성 대역 제한, 고음 감쇠다. 임의 필터 문자열은 허용하지 않는다.
 
