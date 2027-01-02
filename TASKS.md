@@ -702,3 +702,16 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`, HA 2026.10.4): `pip check`, `ruff check`, `ruff format --check`, `pytest -q tests/components/bluadio` **606 passed in 50.34s**.
   - 최소 HA (`requirements_test_min.txt`, HA 2026.8.0): `pip check`, `pytest -q tests/components/bluadio` **606 passed in 46.69s**.
 - **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존, 원격 CI/배포. 원격 push·배포 미실시.
+
+### PR #80 독립 리뷰 조치 (H-R1..H-R4, S-R3)
+
+- **H-R1 (정지/AVRCP 경쟁 상태):** `async_media_stop`과 `avrcp_command`가 잠금 획득 뒤 소유자·임대 ID·세대·소스를 재확인해 대기 중 새로 승인된 Sendspin 임대를 해제하지 않도록 수정했다.
+- **H-R2 (MA 안내 방송 대상 검증):** `_validate_ma_target`에서 엔티티 레지스트리 플랫폼(`music_assistant`/`mass`), `unique_id`와 Sendspin `client_id` 일치, 승인 서버 `server_id` 일치, 단일/빈 `group_members`, 비그룹, `supported_features` 정수 및 `PLAY_MEDIA | MEDIA_ANNOUNCE` 지원을 필수화하고 등록 시 저장한 `ma_announce_binding`을 실행 시 재검증한다.
+- **H-R3 (URL 사전 검증 및 경로 고정):** HA가 Sendspin을 선점하기 전에 선점 허용 여부·미디어 URL·고정 경로를 먼저 검증하고, `_start()`에 `pinned_route`와 `resolved_url`을 전달해 다른 프록시로 자동 전환되지 않도록 고정했다.
+- **H-R4 (원자적 설정 이전 및 상태 표시):** `set_speaker_config`가 기존 프록시 비활성화 확인 후 새 프록시를 활성화하며, 활성화 실패 시 롤백하고 비활성화 미확인 시 `bool` 반환(`False` → `deferred`) 및 `SendspinStatus`의 `pending_disable` 상태(EN/KO 번역 동기화)로 정직하게 보고한다.
+- **S-R3 (HA 측 정렬):** `handle_start_requested`에서도 `mpv -> sendspin` 선점 시 `group_scope == "single"`을 확인한다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 5개 파일), `pytest -q tests/components/bluadio` **611 passed in 50.73s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **611 passed in 47.48s**.
+- **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.

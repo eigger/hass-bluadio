@@ -7,13 +7,13 @@ without explicit user approval, single-route binding, and persisted ownership.
 
 import asyncio
 import logging
+from copy import deepcopy
 from urllib.parse import quote
 
 import aiohttp
 from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
-from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -237,9 +237,11 @@ class SendspinManager:
     def speaker_status(self, speaker_id):
         """Return diagnostic status string without leaking URLs or metadata."""
         cfg = self.speaker_config(speaker_id)
-        if not cfg.get("enabled"):
-            return "disabled"
         bid = cfg.get("bridge_id")
+        if not cfg.get("enabled"):
+            if bid and bid in self._config().get("pending_disable", {}):
+                return "pending_disable"
+            return "disabled"
         if not self.supported(bid):
             return "not_ready"
         state = self.speaker_stream_state(speaker_id)
@@ -356,34 +358,103 @@ class SendspinManager:
         ma_announce_entity_id=None,
     ):
         cfg = self._config()
-        old_cfg = cfg["speakers"].get(speaker_id, {})
+        prev_entry = deepcopy(cfg["speakers"].get(speaker_id))
+        old_cfg = prev_entry or {}
         old_bid = old_cfg.get("bridge_id")
+        binding = None
         if ma_announce_entity_id:
-            self._validate_ma_target(speaker_id, ma_announce_entity_id)
-        cfg["speakers"][speaker_id] = {
+            binding = self._validate_ma_target(
+                speaker_id, ma_announce_entity_id, target_bridge_id=bridge_id
+            )
+        new_entry = {
             "enabled": bool(enabled),
             "bridge_id": bridge_id,
             "route_id": route_id,
             "allow_ha_preempt_sendspin": bool(allow_ha_preempt_sendspin),
             "allow_sendspin_preempt_ha": bool(allow_sendspin_preempt_ha),
             "ma_announce_entity_id": ma_announce_entity_id or None,
+            "ma_announce_binding": binding,
         }
-        await self.sessions.save()
-        affected = {bid for bid in (old_bid, bridge_id) if bid}
-        for bid in affected:
-            if self.supported(bid):
-                try:
-                    await self._push_bridge_config(bid)
-                    cfg["pending_disable"].pop(bid, None)
-                except BridgeError:
-                    if not enabled or bid != bridge_id:
-                        cfg["pending_disable"][bid] = True
-            elif old_bid == bid and bid != bridge_id:
-                cfg["pending_disable"][bid] = True
-        await self.sessions.save()
-        self._notify()
+        old_disabled = False
+        # Phase 1: Confirm deactivation on the previous proxy before activating the new one.
+        if old_bid and old_cfg.get("enabled") and old_bid != bridge_id:
+            cfg["speakers"][speaker_id] = {
+                "enabled": False,
+                "bridge_id": old_bid,
+                "route_id": old_cfg.get("route_id"),
+                "allow_ha_preempt_sendspin": False,
+                "allow_sendspin_preempt_ha": False,
+                "ma_announce_entity_id": None,
+                "ma_announce_binding": None,
+            }
+            if not self.supported(old_bid):
+                if enabled:
+                    self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                    raise BridgeError.translated("sendspin_apply_failed")
+                cfg["speakers"][speaker_id] = new_entry
+                cfg["pending_disable"][old_bid] = True
+                await self.sessions.save()
+                self._notify()
+                return False
+            try:
+                await self._push_bridge_config(old_bid)
+                cfg["pending_disable"].pop(old_bid, None)
+                old_disabled = True
+            except BridgeError:
+                if enabled:
+                    self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                    raise
+                cfg["speakers"][speaker_id] = new_entry
+                cfg["pending_disable"][old_bid] = True
+                await self.sessions.save()
+                self._notify()
+                return False
 
-    def _validate_ma_target(self, speaker_id, entity_id):
+        # Phase 2: Apply the target proxy config.
+        cfg["speakers"][speaker_id] = new_entry
+        if not self.supported(bridge_id):
+            if enabled:
+                if old_disabled:
+                    new_entry["enabled"] = False
+                    await self.sessions.save()
+                else:
+                    self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                self._notify()
+                raise BridgeError.translated("sendspin_not_supported")
+            cfg["pending_disable"][bridge_id] = True
+            await self.sessions.save()
+            self._notify()
+            return False
+        try:
+            await self._push_bridge_config(bridge_id)
+            cfg["pending_disable"].pop(bridge_id, None)
+            await self.sessions.save()
+        except BridgeError:
+            if enabled:
+                if old_disabled:
+                    new_entry["enabled"] = False
+                    await self.sessions.save()
+                else:
+                    self._restore_speaker_entry(cfg, speaker_id, prev_entry)
+                self._notify()
+                raise
+            cfg["pending_disable"][bridge_id] = True
+            await self.sessions.save()
+            self._notify()
+            return False
+        self._notify()
+        return True
+
+    @staticmethod
+    def _restore_speaker_entry(cfg, speaker_id, prev_entry):
+        if prev_entry is None:
+            cfg["speakers"].pop(speaker_id, None)
+        else:
+            cfg["speakers"][speaker_id] = prev_entry
+
+    def _validate_ma_target(
+        self, speaker_id, entity_id, *, expected_binding=None, target_bridge_id=None
+    ):
         from homeassistant.components.media_player import (
             MediaPlayerEntityFeature as Feature,
         )
@@ -392,22 +463,88 @@ class SendspinManager:
             raise BridgeError.translated("sendspin_announce_blocked")
         registry = er.async_get(self.sessions.hass)
         entry = registry.async_get(entity_id)
-        # Prevent circular delegation and group/universal expansion.
-        if entry is not None and entry.platform in (DOMAIN, "group", "universal"):
+        if (
+            entry is None
+            or entry.platform not in ("music_assistant", "mass")
+            or not isinstance(entry.unique_id, str)
+            or not entry.unique_id
+        ):
+            raise BridgeError.translated("sendspin_announce_blocked")
+        bid = target_bridge_id or self.speaker_config(speaker_id).get("bridge_id")
+        srv = self.server_config(bid) if bid else {}
+        stream = self.streams.get(bid) if bid else None
+        ss_state = (
+            stream.speakers.get(speaker_id) if stream and stream.available else None
+        )
+        client_id = ss_state.get("client_id") if isinstance(ss_state, dict) else None
+        server_id = srv.get("server_id")
+        if (
+            not srv.get("enabled")
+            or not isinstance(server_id, str)
+            or not server_id
+            or not stream
+            or not stream.available
+            or stream.server_id != server_id
+            or not isinstance(client_id, str)
+            or not client_id
+        ):
+            raise BridgeError.translated("sendspin_announce_blocked")
+        # Require stable MA unique_id to match this speaker's Sendspin client_id.
+        if not (
+            entry.unique_id == client_id
+            or entry.unique_id.endswith(f"_{client_id}")
+            or entry.unique_id.endswith(f":{client_id}")
+        ):
+            raise BridgeError.translated("sendspin_announce_blocked")
+        if expected_binding is not None and (
+            not isinstance(expected_binding, dict)
+            or entry.platform != expected_binding.get("platform")
+            or entry.unique_id != expected_binding.get("unique_id")
+            or client_id != expected_binding.get("client_id")
+            or server_id != expected_binding.get("server_id")
+        ):
             raise BridgeError.translated("sendspin_announce_blocked")
         state = self.sessions.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
             raise BridgeError.translated("sendspin_announce_blocked")
-        members = state.attributes.get("group_members")
-        if isinstance(members, (list, tuple)) and len(members) > 1:
+        # Check optional exposed server_id on entity attributes or MA config entry.
+        attr_server_id = state.attributes.get("server_id") or state.attributes.get(
+            "mass_server_id"
+        )
+        if attr_server_id is not None and attr_server_id != server_id:
+            raise BridgeError.translated("sendspin_announce_blocked")
+        ma_cfg = (
+            self.sessions.hass.config_entries.async_get_entry(entry.config_entry_id)
+            if entry.config_entry_id
+            else None
+        )
+        if ma_cfg is not None:
+            entry_server_id = ma_cfg.data.get("server_id") or ma_cfg.options.get(
+                "server_id"
+            )
+            if entry_server_id is not None and entry_server_id != server_id:
+                raise BridgeError.translated("sendspin_announce_blocked")
+        if state.attributes.get("active_group"):
             raise BridgeError.translated("sendspin_announce_blocked")
         if isinstance(state.attributes.get("entity_id"), (list, tuple)):
             raise BridgeError.translated("sendspin_announce_blocked")
+        members = state.attributes.get("group_members")
+        if members is not None:
+            if not isinstance(members, (list, tuple)):
+                raise BridgeError.translated("sendspin_announce_blocked")
+            if members and tuple(members) != (entity_id,):
+                raise BridgeError.translated("sendspin_announce_blocked")
         features = state.attributes.get("supported_features")
-        if isinstance(features, int) and not (
+        if type(features) is not int or not (
             features & Feature.PLAY_MEDIA and features & Feature.MEDIA_ANNOUNCE
         ):
             raise BridgeError.translated("sendspin_announce_blocked")
+        return {
+            "platform": entry.platform,
+            "unique_id": entry.unique_id,
+            "client_id": client_id,
+            "server_id": server_id,
+        }
 
     def _is_bluadio_only_url(self, media_id):
         """Reject signed/tokenised or proxy-origin URLs before forwarding to MA."""
@@ -508,6 +645,13 @@ class SendspinManager:
                 if not cfg.get("allow_sendspin_preempt_ha"):
                     await self._reject(bridge_id, req_id, "preemption_disabled")
                     return
+                stream_state = self.speaker_stream_state(sid)
+                if event.get("group_scope") != "single" or (
+                    stream_state is not None
+                    and stream_state.get("group_scope") != "single"
+                ):
+                    await self._reject(bridge_id, req_id, "preemption_blocked")
+                    return
                 player = self.sessions.players.get(sid)
                 if device_key in self.sessions.uncertain or (
                     player is not None and player.state == "paused"
@@ -549,14 +693,21 @@ class SendspinManager:
                 return
             self._notify()
 
-    async def preempt_for_ha(self, speaker_id, device_key):
-        """Called under sessions.locks[device_key] before HA starts mpv playback."""
+    def check_preempt_allowed(self, speaker_id, device_key):
+        """Fail fast before media URL resolution when HA preemption is disabled."""
         owner = self.sessions.owners.get(device_key)
         if not owner or owner.get("source") != "sendspin":
             return
         cfg = self.speaker_config(speaker_id)
         if not cfg.get("allow_ha_preempt_sendspin"):
             raise BridgeError.translated("sendspin_active")
+
+    async def preempt_for_ha(self, speaker_id, device_key):
+        """Called under sessions.locks[device_key] before HA starts mpv playback."""
+        self.check_preempt_allowed(speaker_id, device_key)
+        owner = self.sessions.owners.get(device_key)
+        if not owner or owner.get("source") != "sendspin":
+            return
         link_ok = await self.sessions.handoff(device_key, "mpv")
         if not link_ok:
             raise BridgeError.translated("sendspin_link_lost")
@@ -577,9 +728,19 @@ class SendspinManager:
             raise BridgeError.translated("sendspin_announce_blocked")
         cfg = self.speaker_config(speaker_id)
         target = cfg.get("ma_announce_entity_id")
-        if not target or self.group_scope(speaker_id) != "single":
+        binding = cfg.get("ma_announce_binding")
+        if (
+            not target
+            or not isinstance(binding, dict)
+            or self.group_scope(speaker_id) != "single"
+        ):
             raise BridgeError.translated("sendspin_announce_blocked")
-        self._validate_ma_target(speaker_id, target)
+        self._validate_ma_target(
+            speaker_id,
+            target,
+            expected_binding=binding,
+            target_bridge_id=bridge_id,
+        )
         if self._is_bluadio_only_url(media_id):
             raise BridgeError.translated("sendspin_announce_blocked")
         service_data = {

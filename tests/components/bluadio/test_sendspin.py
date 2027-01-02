@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -257,8 +258,38 @@ async def test_sendspin_start_preemption_group_and_announce(
         )
     assert err.value.translation_key == "sendspin_announce_blocked"
 
-    # Non-circular MA delegation works ONLY when group_scope == single.
-    hass.states.async_set("media_player.ma_demo", "playing")
+    # Non-circular MA delegation works ONLY when group_scope == single and
+    # registry platform, unique_id == client_id, server_id, and features match.
+    from homeassistant.components.media_player import (
+        MediaPlayerEntityFeature as Feature,
+    )
+    from homeassistant.helpers import entity_registry as er
+
+    ma_entry = MockConfigEntry(
+        domain="music_assistant",
+        data={"server_id": "ma-1"},
+    )
+    ma_entry.add_to_hass(hass)
+    stream: SendspinStream = ss.streams[BID]
+    stream.available = True
+    stream.server_id = "ma-1"
+    stream.speakers[SID]["client_id"] = "ss-client-1"
+    reg = er.async_get(hass)
+    reg.async_get_or_create(
+        "media_player",
+        "music_assistant",
+        "ss-client-1",
+        config_entry=ma_entry,
+        suggested_object_id="ma_demo",
+    )
+    hass.states.async_set(
+        "media_player.ma_demo",
+        "playing",
+        {
+            "supported_features": int(Feature.PLAY_MEDIA | Feature.MEDIA_ANNOUNCE),
+            "group_members": ["media_player.ma_demo"],
+        },
+    )
     await ss.set_speaker_config(
         SID,
         enabled=True,
@@ -535,6 +566,7 @@ async def test_bidirectional_preemption_and_handoff_failure(
             "adapter_id": "adapter-demo",
             "device_key": dev_key,
             "server_id": "ma-1",
+            "group_scope": "single",
         },
     )
     # Old queue receipt cleared, rejected, and NEVER auto-resumed mpv.
@@ -712,4 +744,635 @@ async def test_adopt_preserves_sendspin_source_fields(hass: HomeAssistant, monke
         rt.owners[dev_key]["source_request_id"]
         == "00000000-0000-4000-8000-0000000000b2"
     )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_stop_race_with_sendspin_start_does_not_release_sendspin(
+    hass: HomeAssistant, monkeypatch
+):
+    """H-R1: async_media_stop rechecks owner/lease/generation under lock."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    released = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(connection="connected", keep_connected=True)
+            return state
+        if path == "sendspin/config":
+            return {"enabled": True, "server": None, "speakers": {}}
+        if path == "leases":
+            return {**body, "status": "active", "ttl_s": 15}
+        if method == "DELETE" and path.startswith("leases/"):
+            released.append(path)
+            return {
+                "lease_id": path.split("/")[1],
+                "controller_id": "00000000-0000-4000-8000-000000000002",
+                "bridge_id": BID,
+                "device_key": dev_key,
+                "generation": 1,
+                "status": "released",
+                "termination_confirmed": True,
+            }
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    player: Player = rt.players[SID]
+    # Simulate an existing mpv lease when async_media_stop starts waiting for the lock.
+    mpv_owner = {
+        "lease_id": "00000000-0000-4000-8000-0000000000c1",
+        "generation": 1,
+        "bridge_id": BID,
+        "speaker_id": SID,
+        "device_key": dev_key,
+        "adapter_id": "adapter-demo",
+        "route_id": ROUTE,
+        "purpose": "playback",
+        "source": "mpv",
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+    }
+    ss_owner = {
+        **mpv_owner,
+        "lease_id": "00000000-0000-4000-8000-0000000000c2",
+        "generation": 2,
+        "source": "sendspin",
+        "source_request_id": "00000000-0000-4000-8000-0000000000c3",
+    }
+    rt.owners[dev_key] = mpv_owner
+    await rt.locks[dev_key].acquire()
+    stop_task = hass.async_create_task(player.async_media_stop())
+    await asyncio.sleep(0)
+    # While stop is waiting on the lock, Sendspin takes over.
+    rt.owners[dev_key] = ss_owner
+    rt.locks[dev_key].release()
+    with pytest.raises(BridgeError) as err:
+        await stop_task
+    assert err.value.translation_key == "sendspin_use_ma"
+    assert released == []
+    assert rt.owners[dev_key] is ss_owner
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_ma_announce_target_validation_strict(hass: HomeAssistant, monkeypatch):
+    """H-R2: Reject non-MA, mismatched unique_id, replaced entity, missing features."""
+    from homeassistant.components.media_player import (
+        MediaPlayerEntityFeature as Feature,
+    )
+    from homeassistant.helpers import entity_registry as er
+
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(connection="connected", keep_connected=True)
+            return state
+        if path == "sendspin/config":
+            return {"enabled": True, "server": None, "speakers": {}}
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    ss: SendspinManager = rt.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    stream: SendspinStream = ss.streams[BID]
+    stream.available = True
+    stream.server_id = "ma-1"
+    stream.speakers[SID] = {
+        "speaker_id": SID,
+        "client_id": "cid-123",
+        "state": "playing",
+        "group_scope": "single",
+    }
+    reg = er.async_get(hass)
+    # 1. Non-MA platform rejected.
+    other_entry = MockConfigEntry(domain="dlna_dmr", data={})
+    other_entry.add_to_hass(hass)
+    reg.async_get_or_create(
+        "media_player",
+        "dlna_dmr",
+        "cid-123",
+        config_entry=other_entry,
+        suggested_object_id="other",
+    )
+    hass.states.async_set(
+        "media_player.other",
+        "playing",
+        {"supported_features": int(Feature.PLAY_MEDIA | Feature.MEDIA_ANNOUNCE)},
+    )
+    with pytest.raises(BridgeError) as err:
+        await ss.set_speaker_config(
+            SID,
+            enabled=True,
+            bridge_id=BID,
+            route_id=ROUTE,
+            ma_announce_entity_id="media_player.other",
+        )
+    assert err.value.translation_key == "sendspin_announce_blocked"
+
+    # 2. MA entity with mismatched unique_id rejected.
+    ma_entry = MockConfigEntry(domain="music_assistant", data={"server_id": "ma-1"})
+    ma_entry.add_to_hass(hass)
+    reg.async_get_or_create(
+        "media_player",
+        "music_assistant",
+        "different-player",
+        config_entry=ma_entry,
+        suggested_object_id="wrong_room",
+    )
+    hass.states.async_set(
+        "media_player.wrong_room",
+        "playing",
+        {"supported_features": int(Feature.PLAY_MEDIA | Feature.MEDIA_ANNOUNCE)},
+    )
+    with pytest.raises(BridgeError) as err:
+        await ss.set_speaker_config(
+            SID,
+            enabled=True,
+            bridge_id=BID,
+            route_id=ROUTE,
+            ma_announce_entity_id="media_player.wrong_room",
+        )
+    assert err.value.translation_key == "sendspin_announce_blocked"
+
+    # 3. Missing supported_features rejected.
+    reg.async_get_or_create(
+        "media_player",
+        "music_assistant",
+        "cid-123",
+        config_entry=ma_entry,
+        suggested_object_id="right_room",
+    )
+    hass.states.async_set("media_player.right_room", "playing", {})
+    with pytest.raises(BridgeError) as err:
+        await ss.set_speaker_config(
+            SID,
+            enabled=True,
+            bridge_id=BID,
+            route_id=ROUTE,
+            ma_announce_entity_id="media_player.right_room",
+        )
+    assert err.value.translation_key == "sendspin_announce_blocked"
+
+    # 4. Valid binding succeeds, then replacing entity unique_id blocks announce.
+    hass.states.async_set(
+        "media_player.right_room",
+        "playing",
+        {"supported_features": int(Feature.PLAY_MEDIA | Feature.MEDIA_ANNOUNCE)},
+    )
+    await ss.set_speaker_config(
+        SID,
+        enabled=True,
+        bridge_id=BID,
+        route_id=ROUTE,
+        ma_announce_entity_id="media_player.right_room",
+    )
+    rt.owners[dev_key] = {
+        "lease_id": "00000000-0000-4000-8000-0000000000d1",
+        "generation": 1,
+        "bridge_id": BID,
+        "speaker_id": SID,
+        "device_key": dev_key,
+        "adapter_id": "adapter-demo",
+        "route_id": ROUTE,
+        "purpose": "playback",
+        "source": "sendspin",
+        "controller_id": "00000000-0000-4000-8000-000000000002",
+    }
+    reg.async_update_entity("media_player.right_room", new_unique_id="replaced-id")
+    with pytest.raises(BridgeError) as err:
+        await ss.handle_announce(
+            SID, dev_key, "audio/mpeg", "https://ha.example/tts.mp3", {}
+        )
+    assert err.value.translation_key == "sendspin_announce_blocked"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_ha_preempt_validates_url_before_handoff_and_pins_exact_proxy(
+    hass: HomeAssistant, monkeypatch
+):
+    """H-R3: Invalid URL never preempts; valid preempt plays only on preempted proxy."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    bid2 = "00000000-0000-4000-8000-0000000000f2"
+    route2 = "00000000-0000-4000-8000-0000000000f4"
+    handoff_calls = []
+    acquire_bridges = []
+    active_gen = [1]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        is_b2 = "bridge2" in self.base
+        cur_bid = bid2 if is_b2 else BID
+        cur_route = route2 if is_b2 else ROUTE
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["bridge_id"] = cur_bid
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(
+                route_id=cur_route, connection="connected", keep_connected=True
+            )
+            return state
+        if path == "sendspin/config":
+            return {"enabled": True, "server": None, "speakers": {}}
+        if path.endswith("/handoff"):
+            handoff_calls.append(cur_bid)
+            return {
+                "lease_id": path.split("/")[1],
+                "controller_id": "00000000-0000-4000-8000-000000000002",
+                "bridge_id": cur_bid,
+                "speaker_id": SID,
+                "device_key": dev_key,
+                "adapter_id": "adapter-demo",
+                "route_id": cur_route,
+                "purpose": "playback",
+                "generation": body["generation"],
+                "request_id": body["request_id"],
+                "target_source": body["target_source"],
+                "status": "released",
+                "termination_confirmed": True,
+                "link_preserved": True,
+                "error_code": None,
+            }
+        if path == "leases":
+            acquire_bridges.append(cur_bid)
+            active_gen[0] = body["generation"]
+            return {**body, "status": "active", "ttl_s": 15}
+        if path.endswith("/commands"):
+            return {"request_id": body["request_id"]}
+        if path.startswith("leases/"):
+            return {
+                "lease_id": path.split("/")[1],
+                "controller_id": "00000000-0000-4000-8000-000000000002",
+                "bridge_id": cur_bid,
+                "speaker_id": SID,
+                "device_key": dev_key,
+                "adapter_id": "adapter-demo",
+                "route_id": cur_route,
+                "purpose": "playback",
+                "generation": active_gen[0],
+                "status": "released",
+                "termination_confirmed": True,
+            }
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge1",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                },
+                bid2: {
+                    "address": "https://bridge2",
+                    "fingerprint": "cd" * 32,
+                    "token": "t",
+                },
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "preferred": bid2,  # Different from the preempted proxy BID!
+                    "routes": {BID: ROUTE, bid2: route2},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"], bid2: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    ss: SendspinManager = rt.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_speaker_config(
+        SID,
+        enabled=True,
+        bridge_id=BID,
+        route_id=ROUTE,
+        allow_ha_preempt_sendspin=True,
+    )
+    ss_owner = await rt.acquire(
+        dev_key,
+        SID,
+        BID,
+        "adapter-demo",
+        ROUTE,
+        source="sendspin",
+        source_request_id="00000000-0000-4000-8000-0000000000e1",
+    )
+    acquire_bridges.clear()
+    rt.bridges[BID].async_set_updated_data(
+        {
+            **rt.bridges[BID].data,
+            "leases": [
+                {
+                    **{k: v for k, v in ss_owner.items() if k != "accepted"},
+                    "status": "active",
+                    "ttl_s": 15,
+                }
+            ],
+        }
+    )
+    player: Player = rt.players[SID]
+
+    # Invalid URL fails BEFORE calling handoff; Sendspin stays active.
+    with pytest.raises(BridgeError):
+        await player.async_play_media("audio/mpeg", "ftp://invalid.example/a.mp3")
+    assert handoff_calls == []
+    assert rt.owners[dev_key] is ss_owner
+
+    # Valid URL preempts BID and acquires on BID ONLY (never switches to preferred bid2).
+    await player.async_play_media("audio/mpeg", "https://ha.example/valid.mp3")
+    assert handoff_calls == [BID]
+    assert acquire_bridges == [BID]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_set_speaker_config_atomic_migration_and_rollback(
+    hass: HomeAssistant, monkeypatch
+):
+    """H-R4: Disable old proxy before enabling new; rollback and report failure."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    bid2 = "00000000-0000-4000-8000-0000000000f2"
+    route2 = "00000000-0000-4000-8000-0000000000f4"
+    push_order = []
+    fail_bridge = [None]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        cur_bid = bid2 if "bridge2" in self.base else BID
+        cur_route = route2 if "bridge2" in self.base else ROUTE
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["bridge_id"] = cur_bid
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(
+                route_id=cur_route, connection="connected", keep_connected=True
+            )
+            return state
+        if path == "sendspin/config":
+            push_order.append(
+                (cur_bid, bool(body.get("speakers", {}).get(SID, {}).get("enabled")))
+            )
+            if fail_bridge[0] == cur_bid:
+                raise BridgeError("apply_failed")
+            return {
+                "enabled": bool(body.get("enabled")),
+                "server": None,
+                "speakers": {},
+            }
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge1",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                },
+                bid2: {
+                    "address": "https://bridge2",
+                    "fingerprint": "cd" * 32,
+                    "token": "t",
+                },
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE, bid2: route2},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"], bid2: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ss: SendspinManager = entry.runtime_data.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_server_config(
+        bid2, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    push_order.clear()
+    # Initial enable failure rolls back and raises instead of reporting saved.
+    fail_bridge[0] = BID
+    with pytest.raises(BridgeError):
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+    assert ss.speaker_config(SID) == {}
+
+    # Successful enable on BID.
+    fail_bridge[0] = None
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+        is True
+    )
+    push_order.clear()
+
+    # Migration fails to disable old BID -> bid2 is NEVER enabled, BID stays intact.
+    fail_bridge[0] = BID
+    with pytest.raises(BridgeError):
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
+    assert push_order == [(BID, False)]
+    assert ss.speaker_config(SID)["bridge_id"] == BID
+    assert ss.speaker_config(SID)["enabled"] is True
+
+    # Migration succeeds: old BID disabled FIRST, then bid2 enabled.
+    fail_bridge[0] = None
+    push_order.clear()
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
+        is True
+    )
+    assert push_order == [(BID, False), (bid2, True)]
+
+    # Disable failure marks pending_disable and returns False (deferred).
+    fail_bridge[0] = bid2
+    assert (
+        await ss.set_speaker_config(SID, enabled=False, bridge_id=bid2, route_id=route2)
+        is False
+    )
+    assert ss.speaker_status(SID) == "pending_disable"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sendspin_preempt_ha_blocked_when_group_scope_unknown(
+    hass: HomeAssistant, monkeypatch
+):
+    """S-R3 (HA side): Reject mpv -> Sendspin start request if group_scope != 'single'."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    rejected = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(connection="connected", keep_connected=True)
+            return state
+        if path == "sendspin/config":
+            return {"enabled": True, "server": None, "speakers": {}}
+        if path == "leases":
+            return {**body, "status": "active", "ttl_s": 15}
+        if path.startswith("sendspin/requests/") and path.endswith("/reject"):
+            rejected.append((path, body.get("reason")))
+            return {"status": "rejected"}
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    ss: SendspinManager = rt.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_speaker_config(
+        SID, enabled=True, bridge_id=BID, route_id=ROUTE, allow_sendspin_preempt_ha=True
+    )
+    owner = await rt.acquire(dev_key, SID, BID, "adapter-demo", ROUTE)
+    await ss.handle_start_requested(
+        BID,
+        {
+            "request_id": "00000000-0000-4000-8000-0000000000g1",
+            "speaker_id": SID,
+            "route_id": ROUTE,
+            "adapter_id": "adapter-demo",
+            "device_key": dev_key,
+            "server_id": "ma-1",
+            "group_scope": "unknown",
+        },
+    )
+    assert rt.owners[dev_key] is owner
+    assert any(r == "preemption_blocked" for _, r in rejected)
     assert await hass.config_entries.async_unload(entry.entry_id)

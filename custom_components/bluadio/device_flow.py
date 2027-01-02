@@ -955,7 +955,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     user_input.get("ma_announce_entity_id") or ""
                 ).strip() or None
                 try:
-                    await ss.set_speaker_config(
+                    applied = await ss.set_speaker_config(
                         self.sid,
                         enabled=bool(user_input.get("enabled", False)),
                         bridge_id=bid,
@@ -968,7 +968,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         ),
                         ma_announce_entity_id=ma_entity,
                     )
-                    return self.async_abort(reason="settings_saved")
+                    return self.async_abort(
+                        reason="settings_saved" if applied else "deferred"
+                    )
                 except BridgeError as err:
                     errors["base"] = (
                         err.translation_key

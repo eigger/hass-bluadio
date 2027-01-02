@@ -323,6 +323,44 @@ class Player(MediaPlayerEntity):
         bid = min(eligible, key=priority)
         return bid, eligible[bid]
 
+    def _pinned_route(self, bridge_id, route_id, *, free=True):
+        """Return only the exact (bridge_id, route_id) path; never fall back."""
+        if self.speaker.get("deleting"):
+            return None
+        if self.speaker.get("routes", {}).get(bridge_id) != route_id:
+            return None
+        b = self.sessions.bridges.get(bridge_id)
+        if (
+            not b
+            or bridge_id in self.sessions.removing
+            or not b.last_update_success
+            or b.data.get("maintenance", True)
+        ):
+            return None
+        owner = self.sessions.owners.get(self.key)
+        bond = "local" if self.speaker.get("output_type") else "paired"
+        for s in b.data["speakers"]:
+            if (
+                s["route_id"] == route_id
+                and s["speaker_id"] == self.unique_id
+                and s["device_key"] == self.key
+                and s["bond_state"] == bond
+                and any(
+                    a.get("powered", a.get("available", False))
+                    and a.get("available", True)
+                    and a["adapter_id"] == s["adapter_id"]
+                    and (
+                        not free
+                        or owner
+                        or self.unique_id in a.get("active_speaker_ids", [])
+                        or len(a.get("active_speaker_ids", [])) < a.get("capacity", 1)
+                    )
+                    for a in b.data["adapters"]
+                )
+            ):
+                return bridge_id, s
+        return None
+
     def _volume_sync(self):
         for key, saved in self.sessions.data.get("volume_sync", {}).items():
             record = self.sessions.data.get("bluetooth_devices", {}).get(key, {})
@@ -539,6 +577,8 @@ class Player(MediaPlayerEntity):
         async with self.sessions.locks[self.key]:
             await self.sessions.reconcile(self.key)
             owner = self.sessions.owners.get(self.key)
+            pinned_route = None
+            resolved_url = None
             if owner and owner.get("source") == "sendspin":
                 sendspin = getattr(self.sessions, "sendspin", None)
                 if announcement is not None:
@@ -552,7 +592,27 @@ class Player(MediaPlayerEntity):
                     raise BridgeError.translated("sendspin_use_ma")
                 if not sendspin:
                     raise BridgeError.translated("sendspin_active")
+                sendspin.check_preempt_allowed(self.unique_id, self.key)
+                preempt_bid = owner["bridge_id"]
+                preempt_rid = owner["route_id"]
+                preempt_id = (owner["lease_id"], owner["generation"], "sendspin")
+                # Validate media URL and pinned route BEFORE interrupting Sendspin.
+                resolved_url = await self._resolve(media_id)
+                current = self.sessions.owners.get(self.key)
+                if (
+                    not current
+                    or (
+                        current["lease_id"],
+                        current["generation"],
+                        current.get("source", "mpv"),
+                    )
+                    != preempt_id
+                ):
+                    raise BridgeError.translated("sendspin_active")
+                if not self._pinned_route(preempt_bid, preempt_rid, free=False):
+                    raise BridgeError.translated("route")
                 await sendspin.preempt_for_ha(self.unique_id, self.key)
+                pinned_route = (preempt_bid, preempt_rid)
                 self.playlist.receipt = None
                 self.playlist.intent += 1
             active = self.key in self.sessions.owners
@@ -581,7 +641,13 @@ class Player(MediaPlayerEntity):
             queue = list(self.playlist.items) if keep else []
             index = self.playlist.index + 1 if keep else 0
             queue.insert(index, item)
-            await self._start(queue, index, announcement=announcement)
+            await self._start(
+                queue,
+                index,
+                announcement=announcement,
+                pinned_route=pinned_route,
+                resolved_url=resolved_url,
+            )
             if not keep:
                 self.playlist.next_items = 0
 
@@ -741,7 +807,15 @@ class Player(MediaPlayerEntity):
         return False
 
     async def _start(
-        self, queue, index, *, announcement=None, completed=None, guard=None
+        self,
+        queue,
+        index,
+        *,
+        announcement=None,
+        completed=None,
+        guard=None,
+        pinned_route=None,
+        resolved_url=None,
     ):
         intent = self.playlist.intent
         if completed:
@@ -756,13 +830,25 @@ class Player(MediaPlayerEntity):
                 or intent != self.playlist.intent
             ):
                 return
+        elif resolved_url is not None:
+            url = resolved_url
+            if intent != self.playlist.intent:
+                return
         else:
             url = await self._resolve(queue[index][1])
             if intent != self.playlist.intent:
                 return
         if guard is not None and (not guard() or self.key not in self.sessions.owners):
             return False
-        if not (route := self.route()):
+        if pinned_route is not None:
+            route = self._pinned_route(pinned_route[0], pinned_route[1])
+            if not route:
+                raise BridgeError.translated(
+                    "adapter_busy"
+                    if self._pinned_route(pinned_route[0], pinned_route[1], free=False)
+                    else "route"
+                )
+        elif not (route := self.route()):
             raise BridgeError.translated(
                 "adapter_busy" if self.route(free=False) else "route"
             )
@@ -1103,6 +1189,9 @@ class Player(MediaPlayerEntity):
             await self._advance(1 if command == "next" else -1, guard=guard)
             return
         async with self.sessions.locks[self.key]:
+            owner = getattr(self.sessions, "owners", {}).get(self.key)
+            if owner and owner.get("source") == "sendspin":
+                return
             if not guard():
                 return
             report = self._reported()
@@ -1136,15 +1225,47 @@ class Player(MediaPlayerEntity):
             self.async_write_ha_state()
 
     async def async_media_stop(self):
-        owner = self.sessions.owners.get(self.key)
+        initial_owner = self.sessions.owners.get(self.key)
         if (
-            owner
-            and owner.get("source") == "sendspin"
+            initial_owner
+            and initial_owner.get("source") == "sendspin"
             and self.key not in self.sessions.uncertain
         ):
             raise BridgeError.translated("sendspin_use_ma")
+        initial_id = (
+            (
+                initial_owner["lease_id"],
+                initial_owner["generation"],
+                initial_owner.get("source", "mpv"),
+            )
+            if initial_owner
+            else None
+        )
         self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
+            current_owner = self.sessions.owners.get(self.key)
+            if (
+                current_owner
+                and current_owner.get("source") == "sendspin"
+                and self.key not in self.sessions.uncertain
+            ):
+                raise BridgeError.translated("sendspin_use_ma")
+            if initial_id is not None:
+                if current_owner is None:
+                    self.playlist.receipt = None
+                    self.playlist.next_items = 0
+                    self.playlist.items.clear()
+                    self._metadata(None)
+                    self._update_progress()
+                    self.async_write_ha_state()
+                    return
+                current_id = (
+                    current_owner["lease_id"],
+                    current_owner["generation"],
+                    current_owner.get("source", "mpv"),
+                )
+                if current_id != initial_id:
+                    return
             self.playlist.receipt = None
             self.playlist.next_items = 0
             self.playlist.items.clear()

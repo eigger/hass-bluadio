@@ -896,6 +896,7 @@
         "name": "Sendspin 상태",
         "state": {
           "disabled": "꺼짐",
+          "pending_disable": "비활성화 대기",
           "not_ready": "준비 안 됨",
           "ready": "준비됨",
           "awaiting_approval": "승인 대기",
