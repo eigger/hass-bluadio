@@ -114,6 +114,8 @@ class SendspinStream:
             if sid in self.speakers:
                 updated = dict(self.speakers[sid])
                 updated["failure_reason"] = data.get("error_code")
+                if "last_error" in data:
+                    updated["last_error"] = data["last_error"]
                 self.speakers[sid] = updated
                 self.changed()
             return True

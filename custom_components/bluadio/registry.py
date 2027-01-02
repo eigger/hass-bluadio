@@ -30,6 +30,7 @@ MEMBERS = (
     ("select", "-output-preference"),
     ("binary_sensor", "-bluetooth"),
     ("sensor", "-error"),
+    ("sensor", "-last-error-at"),
     ("sensor", "-output-audio"),
     ("sensor", "-output-comparison"),
     ("sensor", "-delay_reporting"),
@@ -44,6 +45,7 @@ DEVICE_MEMBERS = (
     ("binary_sensor", "-physical-mute"),
     ("binary_sensor", "-microphone-capturing"),
     ("sensor", "-battery"),
+    ("sensor", "-last-error-at"),
     ("sensor", "-physical-volume"),
     ("event", "-avrcp"),
     ("event", "-hid"),
@@ -62,6 +64,7 @@ PROXY_MEMBERS = (
     ("button", "-check-update"),
     ("binary_sensor", "-status"),
     ("sensor", "-address"),
+    ("sensor", "-last-error-at"),
     ("sensor", "-adapter"),
     ("sensor", "-active"),
     ("sensor", "-ble-proxy"),
@@ -321,6 +324,18 @@ def link(runtime, sid):
     if isinstance(data, dict):
         for key, rec in data.get("bluetooth_devices", {}).items():
             if rec.get("speaker_id") == sid and device_uses_speaker(runtime, rec):
+                registry = er.async_get(runtime.hass)
+                existing = registry.async_get_entity_id(
+                    "sensor", DOMAIN, key + "-last-error-at"
+                )
+                if existing and not registry.async_get_entity_id(
+                    "sensor", DOMAIN, sid + "-last-error-at"
+                ):
+                    registry.async_update_entity(
+                        existing, new_unique_id=sid + "-last-error-at"
+                    )
+                    if sensor := getattr(runtime, "error_listeners", {}).get(key):
+                        sensor.promote(sid)
                 members.extend(
                     (domain, key + suffix) for domain, suffix in DEVICE_MEMBERS
                 )

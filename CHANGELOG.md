@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.20.0 · 2027-01-02
+
+Supported Sendspin playback controls and approved media buttons affect the current group. Preemption defaults to off. Failed media button setting changes preserve previously approved events and volume readings unless you selected Off. Check the mode before resuming playback control.
+
+Physical volume sync applies immediately for the current session. Lower the volume first. Bluadio no longer creates Repairs. Check the update entity for installation errors. New diagnostics show buffer duration, late Sendspin chunks, mpv cache pauses and the last error time.
+
+지원되는 Sendspin 재생 제어와 승인된 물리 버튼은 현재 그룹에 적용됩니다. 선점은 기본으로 꺼져 있습니다. 미디어 버튼 설정 변경에 실패해도 사용 안 함을 선택하지 않았다면 기존 승인 이벤트와 음량 관측을 유지합니다. 재생 제어를 다시 사용하려면 버튼 모드를 확인하세요.
+
+물리 음량 동기화는 현재 세션에 즉시 적용됩니다. 먼저 음량을 낮추세요. Bluadio는 수리 항목을 만들지 않으며 설치 오류는 업데이트 엔티티에 표시합니다. 진단에 재생 버퍼 잔량, Sendspin 지연 폐기 횟수, mpv 버퍼 대기 횟수와 마지막 오류 시각을 추가했습니다.
+
+Back up Home Assistant and update the proxy to 0.20.0 first. To roll back, reinstall 0.19.1 in HACS and restart HA. Tests used simulated devices.
+
+먼저 HA를 백업하고 프록시를 0.20.0으로 업데이트하세요. 복구하려면 HACS에서 0.19.1을 다시 설치하고 HA를 재시작하세요. 새 기능은 모의 장치로 검증했습니다.
+
 ## 0.19.1 · 2027-01-02
 
 Enabling Sendspin on an unpaired speaker now immediately opens the one-time pairing token screen (or finishes directly if already paired). The pairing dialog uses a standard progress step that advances automatically once pairing completes—via `paired` push events on `bluadio` `0.19.1` or `1.5s` fallback polling on `0.19.0`—without requiring a Submit click. Removes the cancel checkbox while keeping the 5-minute token active when closing the dialog for same-tab navigation to Music Assistant. Surfaces `paired` on the Sendspin diagnostic sensor and hides **Pair with Sendspin server** in the menu once paired. Update the proxy first and then the Home Assistant integration to `0.19.1`.

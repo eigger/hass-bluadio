@@ -8,6 +8,7 @@ from homeassistant.helpers import issue_registry as ir
 from .api import BridgeError
 from .binary_sensor import DeviceConnection
 from .const import DOMAIN
+from .error_sensor import observe_failure
 from .registry import (
     AUDIO,
     INPUT,
@@ -504,10 +505,12 @@ class PhysicalVolumeSync(SwitchEntity):
             player.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs):
-        await self._change(True)
+        async with observe_failure(self.sessions, self.key, "volume_sync"):
+            await self._change(True)
 
     async def async_turn_off(self, **kwargs):
-        await self._change(False)
+        async with observe_failure(self.sessions, self.key, "volume_sync"):
+            await self._change(False)
 
     rediscover = None
 

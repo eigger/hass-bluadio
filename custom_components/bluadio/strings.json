@@ -851,6 +851,9 @@
           "restore_failed": "Output settings restore failed"
         }
       },
+      "last_error_at": {
+        "name": "Last error time"
+      },
       "buffer_ms": {
         "name": "Playback buffer"
       },

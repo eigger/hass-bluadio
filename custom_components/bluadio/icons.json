@@ -88,6 +88,9 @@
       "output_comparison": {
         "default": "mdi:compare-horizontal"
       },
+      "last_error_at": {
+        "default": "mdi:clock-alert-outline"
+      },
       "buffer_ms": {
         "default": "mdi:timer-sand"
       },

@@ -9,11 +9,13 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
+from .error_sensor import LastErrorTime
 from .registry import (
     AUDIO,
     PROXY,
     SPEAKER,
     device_subentry,
+    device_uses_speaker,
     group,
     proxy_label,
     speaker_device,
@@ -47,6 +49,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 OutputAudio(sessions, sid, kind),
                 OutputComparison(sessions, sid, kind),
             ]
+            if sid not in sessions.error_listeners:
+                entities.append(LastErrorTime(sessions, sid, SPEAKER))
             if not kind:
                 entities.extend(
                     [DelayReporting(sessions, sid), BluetoothDelay(sessions, sid)]
@@ -65,8 +69,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if sub := group(entry, PROXY):
             async_add_entities(
                 [
-                    kind(sessions, bid)
-                    for kind in (Address, Adapter, ActiveSpeaker, BleProxyStatus)
+                    Address(sessions, bid),
+                    Adapter(sessions, bid),
+                    ActiveSpeaker(sessions, bid),
+                    BleProxyStatus(sessions, bid),
+                    LastErrorTime(sessions, bid, PROXY),
                 ],
                 config_subentry_id=sub.subentry_id,
             )
@@ -80,9 +87,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     added_devices = set()
     added_volumes = set()
+    added_errors = set()
 
     def discover_batteries():
         for key, record in sessions.data.get("bluetooth_devices", {}).items():
+            if key not in added_errors and not device_uses_speaker(sessions, record):
+                added_errors.add(key)
+                async_add_entities(
+                    [LastErrorTime(sessions, key, "bluetooth")],
+                    config_subentry_id=device_subentry(sessions, record),
+                )
             stream = sessions.device_streams.get(record["bridge_id"])
             device = (
                 stream.devices.get(record["device_id"])
@@ -118,6 +132,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             key
             for key in added_devices
             if registry.async_get_entity_id("sensor", DOMAIN, key + "-battery")
+        )
+        added_errors.intersection_update(
+            key
+            for key in added_errors
+            if registry.async_get_entity_id("sensor", DOMAIN, key + "-last-error-at")
         )
         added_volumes.intersection_update(
             key

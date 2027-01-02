@@ -24,7 +24,12 @@ async def test_volume_and_mute_are_separate_from_player(
     device = deepcopy(
         contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
     )
-    device.update(speaker_id=SID, enabled_features=["avrcp"])
+    device.update(
+        speaker_id=SID,
+        enabled_features=["avrcp"],
+        input_attribution="verified",
+        media_input_source="avrcp",
+    )
     device["avrcp_volume"].update(
         volume=0.5, muted=False, available=True, write_enabled=True
     )
@@ -105,19 +110,60 @@ async def test_volume_and_mute_are_separate_from_player(
     rt.data["avrcp_modes"][key] = "event"
     rt.device_changed()
     assert hass.states.get(volume_id).state == "100.0"
-    event["sequence"] = 6
+    # An unconfirmed volume command does not block verified input or readings.
+    import pytest
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.switch import PhysicalVolumeSync
+
+    with monkeypatch.context() as patch:
+        target = (
+            rt.data["bluetooth_devices"][key],
+            player,
+            {"lease_id": "test"},
+            device["avrcp_volume"],
+        )
+        patch.setattr("custom_components.bluadio.volume.sync_target", lambda *_: target)
+        failed = AsyncMock(side_effect=BridgeError("unknown"))
+        patch.setattr(rt, "command", failed)
+        with pytest.raises(BridgeError):
+            await PhysicalVolumeSync(rt, key).async_turn_on()
+        failed.assert_awaited_once()
+    assert rt.data["volume_sync"][key]["status"] == "pending"
+    error_id = registry.async_get_entity_id("sensor", "bluadio", SID + "-last-error-at")
+    assert hass.states.get(error_id).attributes["operation"] == "volume_sync"
+    assert await stream.process(
+        {
+            "stream_id": "s",
+            "sequence": 6,
+            "type": "avrcp.command",
+            "device_id": device["device_id"],
+            "data": {
+                "command": "next",
+                "connection_epoch": device["connection_epoch"],
+                "input_attribution": "verified",
+            },
+        }
+    )
+    event_id = registry.async_get_entity_id("event", "bluadio", key + "-avrcp")
+    assert hass.states.get(event_id).attributes["event_type"] == "next"
+    event["sequence"] = 7
+    event["data"].update(volume=0.65)
+    assert await stream.process(event)
+    assert hass.states.get(volume_id).state == "65.0"
+    event["sequence"] = 8
     event["data"].update(connection_epoch="old", volume=0.1, muted=True)
     assert await stream.process(event)
-    assert hass.states.get(volume_id).state == "100.0"
+    assert hass.states.get(volume_id).state == "65.0"
     assert hass.states.get(mute_id).state == "off"
-    event["sequence"] = 7
+    event["sequence"] = 9
     event["data"].update(
         connection_epoch=None, volume=None, muted=None, available=False
     )
     assert not await stream.process(event)
-    assert hass.states.get(volume_id).state == "100.0"
+    assert hass.states.get(volume_id).state == "65.0"
     stream.invalidate()
-    assert hass.states.get(volume_id).state == "100.0"
+    assert hass.states.get(volume_id).state == "65.0"
     assert hass.states.get(mute_id).state == "off"
     from custom_components.bluadio.volume import physical_volume_state
 

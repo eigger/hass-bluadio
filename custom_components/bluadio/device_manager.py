@@ -7,6 +7,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .api import BridgeError
+from .error_sensor import observe_failure
 from .hid import HID_CONTROLS, MEDIA_CONTROLS, default_controls
 from .registry import AUDIO, INPUT
 from .volume import valid_volume
@@ -613,7 +614,7 @@ class DeviceRegistrations:
 
         if action not in ("connect", "disconnect", "restore-output"):
             raise ValueError("Unsupported action")
-        async with self.lock:
+        async with self.lock, observe_failure(self.sessions, key, action):
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
             record = self.sessions.data.get("bluetooth_devices", {}).get(key)
@@ -824,7 +825,7 @@ class DeviceRegistrations:
         """Change only explicitly exposed settings, preserving other approvals."""
         from uuid import uuid4
 
-        async with self.lock:
+        async with self.lock, observe_failure(self.sessions, key, "settings"):
             if getattr(self.sessions, "closed", False):
                 raise BridgeError("Bluadio was unloaded. Try again after reload.")
             if (

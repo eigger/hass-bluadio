@@ -79,6 +79,7 @@ class Sessions:
         self.lease_deadlines = {}  # Runtime-only confirmations, scoped to owner identity.
         self.playlists = {}  # Runtime only. Never persist media URLs.
         self.players = {}
+        self.error_listeners = {}
         self.adders = {SPEAKER: [], PROXY: []}  # Sensor platforms, by device kind.
         self.uncertain = set()
         self.syncing = set()

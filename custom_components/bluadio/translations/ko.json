@@ -851,6 +851,9 @@
           "restore_failed": "출력 설정 복원 실패"
         }
       },
+      "last_error_at": {
+        "name": "마지막 오류 시각"
+      },
       "buffer_ms": {
         "name": "재생 버퍼 잔량"
       },
