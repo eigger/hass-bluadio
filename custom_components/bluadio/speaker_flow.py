@@ -452,7 +452,7 @@ class SpeakerFlow:
             if s.get("output_type")
             else bool(values.get("keep_connected", s.get("keep_connected", True)))
         )
-        keep_changed = keep != s.get("keep_connected", True)
+        keep_changed = keep != s.get("keep_connected", not s.get("output_type"))
         drop = values.get("remove_route")
         # Renaming and keep_connected never interrupt playback. Other edits need Stop first.
         if key in rt.data["pending"] or (

@@ -292,11 +292,13 @@ class VolumeSyncManager:
         """Apply the saved preference to an active session immediately if possible."""
         if getattr(self.sessions, "closed", False):
             return
-        if existing := self._tasks.get(key):
+        while existing := self._tasks.get(key):
             with suppress(
                 asyncio.CancelledError, BridgeError, aiohttp.ClientError, TimeoutError
             ):
                 await existing
+            if getattr(self.sessions, "closed", False):
+                return
         if getattr(self.sessions, "closed", False):
             return
         desired = self.sessions.data.get("volume_sync_enabled", {}).get(key) is True

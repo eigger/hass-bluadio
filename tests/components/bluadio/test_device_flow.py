@@ -611,7 +611,10 @@ async def test_audio_discovery_merges_wired_and_bluetooth_single_proxy(
                 return {"scan_id": "wired-scan"}
             assert body == {"scope": "devices"}
             if fail_bt["value"]:
-                raise BridgeError("busy", status=409, code="busy")
+                err = BridgeError("busy")
+                err.status = 409
+                err.code = "busy"
+                raise err
             return {"scan_id": "bt-scan"}
         if method == "GET" and path == "scans/wired-scan":
             return deepcopy(wired_scan)
@@ -740,6 +743,99 @@ async def test_audio_discovery_merges_wired_and_bluetooth_single_proxy(
     )
     assert created["keep_connected"] is False
     assert group(entry, "audio") is not None
+
+
+async def test_audio_discovery_wired_rescan_clears_stale_and_open_posts(
+    hass, old, contract, monkeypatch
+):
+    """Wired GET errors never pollute handler.open and rescans drop stale wired outputs."""
+    from copy import deepcopy
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.picker import FLOWS
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data.update(
+        capabilities=["bluetooth_devices"],
+        scopes=["control"],
+        adapters=[
+            {
+                "adapter_id": "hci0",
+                "available": True,
+                "transport": "bluetooth",
+            },
+            {
+                "adapter_id": "pw-uac",
+                "output_type": "USB DAC",
+                "available": True,
+                "transport": "local",
+            },
+        ],
+    )
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
+    mode = {"wired": "ok"}
+
+    async def request(method, path, body=None, **kwargs):
+        if method == "POST" and path == "scans":
+            if body == {"adapter_id": "pw-uac"}:
+                return {"scan_id": "w1"}
+            return {"scan_id": "b1"}
+        if method == "GET" and path == "scans/w1":
+            if mode["wired"] == "fail":
+                err = BridgeError("boom")
+                err.status = 500
+                raise err
+            cands = (
+                [
+                    {
+                        "scan_id": "w1",
+                        "candidate_id": "wc1",
+                        "device_key": "33" * 32,
+                        "adapter_id": "pw-uac",
+                        "name": "USB DAC",
+                        "address_suffix": "33:33",
+                        "capability": "local_output",
+                        "output_type": "USB DAC",
+                        "expires_in_s": 600,
+                    }
+                ]
+                if mode["wired"] == "ok"
+                else []
+            )
+            return {"scan_id": "w1", "status": "completed", "candidates": cands}
+        if method == "GET" and path == "scans/b1":
+            return {"scan_id": "b1", "status": "completed", "candidates": []}
+        if method == "DELETE":
+            return None
+        return deepcopy(bridge.data)
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    flow_mgr = hass.config_entries.subentries
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"), context={"source": "user"}
+    )
+    fid = form["flow_id"]
+    handler = hass.data[FLOWS][fid]
+    await handler.task
+    assert f"{old.bid}/pw-uac/{'33' * 32}" in handler.options()
+
+    # Wired GET failure must not leave post handle in handler.open.
+    mode["wired"] = "fail"
+    handler.start_scan()
+    await handler.task
+    assert not handler.open
+
+    # Wired rescan returning empty removes the stale wired output.
+    mode["wired"] = "empty"
+    handler.start_scan()
+    await handler.task
+    assert not handler.options()
+    flow_mgr.async_abort(fid)
+    await hass.async_block_till_done()
 
 
 async def test_audio_discovery_multiple_proxies_asks_only_proxy(
@@ -920,3 +1016,70 @@ async def test_physical_volume_sync_roles_and_offline_settings(
     )
     assert res["reason"] == "settings_saved"
     assert rt.data["volume_sync_enabled"][key] is False
+
+    # Simultaneous avrcp=False + physical_volume_sync=True (when sync was False)
+    # must leave BOTH disabled rather than saving sync=True with AVRCP off.
+    rt.data["avrcp_modes"][key] = "event"
+    rt.data["volume_sync_enabled"][key] = False
+    device["enabled_features"] = ["avrcp"]
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    res = await flow_mgr.async_configure(
+        form["flow_id"],
+        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+    )
+    assert res["reason"] == "settings_saved"
+    assert rt.data["avrcp_modes"][key] == "off"
+    assert rt.data["volume_sync_enabled"][key] is False
+
+    # Connection settings switching avrcp_mode to off disables sync and rolls back on failure.
+    from custom_components.bluadio.api import BridgeError
+
+    rt.data["avrcp_modes"][key] = "event"
+    rt.data["volume_sync_enabled"][key] = True
+    device["enabled_features"] = ["avrcp"]
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+
+    async def fail_put(method, path, body=None, **kwargs):
+        if method == "PUT":
+            err = BridgeError("boom")
+            err.status = 500
+            raise err
+        return deepcopy(device)
+
+    monkeypatch.setattr(bridge.client, "request", fail_put)
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    settings_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "connection"}
+    )
+    assert settings_form["step_id"] == "settings"
+    res = await flow_mgr.async_configure(
+        form["flow_id"], {"reconnect": False, "avrcp_mode": "off"}
+    )
+    assert res["reason"] == "settings_unknown"
+    assert rt.data["volume_sync_enabled"][key] is True
+
+    # Offline settings revoking avrcp and audio_input clears volume_sync_enabled too.
+    rt.device_streams[old.bid].invalidate()
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "connection"})
+    res = await flow_mgr.async_configure(
+        form["flow_id"], {"avrcp": True, "audio_input": True}
+    )
+    assert res["reason"] == "disable_queued"
+    assert rt.data["volume_sync_enabled"][key] is False
+    assert rt.data["device_disable"][key]["audio_input"] is True
+    assert rt.data["device_disable"][key]["avrcp"] is True

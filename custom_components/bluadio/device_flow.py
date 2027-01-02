@@ -350,21 +350,18 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         if result.get("status") != "running":
                             break
                         await asyncio.sleep(self.scan_interval)
-                self.open.pop(post, None)
                 if result.get("status") == "completed":
                     any_ok = True
                 elif failed is None:
                     failed = "scan_failed"
             except BridgeError as err:
-                if post.done() and post.exception():
-                    self.open.pop(post, None)
                 if failed is None:
                     failed = "scan_busy" if err.status == 409 else "scan_failed"
             except (AttributeError, KeyError, TypeError, TimeoutError):
-                if post.done() and post.exception():
-                    self.open.pop(post, None)
                 if failed is None:
                     failed = "scan_failed"
+            finally:
+                self.open.pop(post, None)
         if any_ok or not wired_ids:
             prefix = f"{bridge.bridge_id}/"
             removed = {k for k in self.local_candidates if k.startswith(prefix)}
@@ -998,13 +995,10 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 if choices["avrcp"]
                 else "off"
             )
-        if new_sync is True:
-            if choices.get("avrcp") is False and current_sync:
-                new_sync = False
-            elif current_mode == "off" and mode is None:
-                mode = "event"
-        elif choices.get("avrcp") is False and current_sync:
-            new_sync = False
+        if choices.get("avrcp") is False:
+            new_sync = False if current_sync else None
+        elif new_sync is True and current_mode == "off" and mode is None:
+            mode = "event"
         needs_configure = (
             any(k in choices for k in ("audio_input", "hid_input", "avrcp"))
             or mode is not None

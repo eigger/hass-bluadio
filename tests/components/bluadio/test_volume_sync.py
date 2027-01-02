@@ -219,6 +219,48 @@ async def test_auto_volume_sync_never_retries_failure_or_pending(monkeypatch):
     await manager.stop_all()
 
 
+@pytest.mark.asyncio
+async def test_disable_after_reconnect_clears_stale_marker_without_command(
+    monkeypatch,
+):
+    key = "bridge/device"
+    record = {"bridge_id": "bridge", "device_id": "device", "device_key": "key"}
+    owner = {"lease_id": "lease-1", "command_id": "cmd-1", "source": "mpv"}
+    report = {"volume": 0.4, "connection_epoch": "e2", "volume_axis": "mpv"}
+    player = SimpleNamespace(
+        key="key",
+        _reported=Mock(return_value={"volume": 0.25, "playback": "playing"}),
+        _sendspin_state=Mock(return_value=None),
+        async_write_ha_state=Mock(),
+    )
+    monkeypatch.setattr(
+        "custom_components.bluadio.volume.sync_target",
+        lambda *_: (record, player, owner, report),
+    )
+    sessions = SimpleNamespace(
+        closed=False,
+        data={
+            "bluetooth_devices": {key: record},
+            "volume_sync_enabled": {key: False},
+            "volume_sync": {
+                key: {"lease_id": "lease-1", "epoch": "e1", "status": "active"}
+            },
+        },
+        locks={"key": asyncio.Lock()},
+        save=AsyncMock(),
+        command=AsyncMock(),
+        seek_result=AsyncMock(),
+        client=Mock(),
+        device_streams={"bridge": SimpleNamespace(devices={"device": {}})},
+        device_changed=Mock(),
+    )
+    manager = VolumeSyncManager(sessions)
+    manager.schedule()
+    await asyncio.gather(*list(manager._tasks.values()))
+    assert key not in sessions.data["volume_sync"]
+    sessions.command.assert_not_awaited()
+
+
 def test_same_headset_requires_explicit_approval_and_matching_route():
     from custom_components.bluadio.audio_input import AudioInputManager
 
