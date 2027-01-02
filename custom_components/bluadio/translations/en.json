@@ -440,7 +440,7 @@
         },
         "sendspin_code": {
           "title": "Pair with Sendspin server",
-          "description": "Pairing code **{code}**. Enter it only on the approved server. Submit to refresh while waiting and after entering each code. If time runs out, reopen pairing.",
+          "description": "One-time pairing token (valid for 5 minutes):\n\n`{code}`\n\nCopy this token and paste it into the speaker's pairing prompt in Music Assistant. It is safe to close this window to navigate to Music Assistant. Submit checks whether pairing completed, or check **Cancel this attempt** to revoke the token immediately.",
           "data": {
             "cancel": "Cancel this attempt"
           }
@@ -484,7 +484,7 @@
         "sendspin_not_supported": "This proxy does not support Sendspin.",
         "sendspin_paired": "Paired with the approved server.",
         "sendspin_cancelled": "Pairing window closed.",
-        "sendspin_pair_failed": "Check the proxy and server connection, stop playback and reopen pairing. Confirm that the server supports dynamic codes."
+        "sendspin_pair_failed": "Check the proxy and server connection, stop playback, and reopen pairing to generate a new one-time token."
       },
       "error": {
         "select_controls": "Select at least one control to enable HID input.",
@@ -1077,12 +1077,18 @@
       },
       "sendspin": {
         "title": "Sendspin server settings",
-        "description": "Connect only to an approved Sendspin server. Disabled by default; idle connections do not hold playback leases.",
+        "description": "Connect only to an approved Sendspin server. Disabled by default; idle connections do not hold playback leases. Pick an auto-discovered server, or enter only ws://<IP>:8927/sendspin to look up the server ID automatically.",
         "data": {
           "enabled": "Enable Sendspin",
+          "server": "Discovered Sendspin server",
           "server_url": "Approved server WebSocket URL (ws:// or wss://)",
-          "server_id": "Approved server ID"
+          "server_id": "Approved server ID (optional when auto-lookup is supported)",
+          "rescan": "Rescan for servers"
         }
+      },
+      "sendspin_confirm": {
+        "title": "Confirm Sendspin server",
+        "description": "Save and connect to this server?\n\n- Name: **{name}**\n- URL: `{url}`\n- Server ID: `{server_id}`\n\nSubmit only if this is your Sendspin server."
       },
       "sendspin_disable": {
         "title": "Disable Sendspin",
@@ -1095,7 +1101,8 @@
       "invalid_slots": "Enter a whole number from 1 to 8.",
       "unsupported_passive": "Passive scanning is unavailable on this adapter. Choose Automatic or Active.",
       "update_ble_service": "Update the Bluadio service on the proxy before using these settings.",
-      "sendspin_invalid": "Enter both a valid ws:// or wss:// server URL and server ID.",
+      "sendspin_invalid": "Enter a valid ws:// or wss:// server URL and server ID.",
+      "sendspin_probe_failed": "Could not read the server ID from that URL. Check the IP, port (default 8927), /sendspin path, and network connectivity, or enter the server ID manually.",
       "sendspin_apply_failed": "Could not apply Sendspin settings to the proxy. Check connectivity."
     },
     "abort": {

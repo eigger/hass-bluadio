@@ -440,7 +440,7 @@
         },
         "sendspin_code": {
           "title": "Sendspin 서버와 페어링",
-          "description": "페어링 코드 **{code}**. 승인한 서버에만 입력하세요. 대기 중이거나 코드를 입력한 뒤에는 제출을 눌러 새로 고치세요. 시간이 지나면 페어링을 다시 여세요.",
+          "description": "일회용 페어링 토큰 (5분간 유효):\n\n`{code}`\n\n이 토큰을 복사해 Music Assistant의 스피커 페어링 화면에 붙여넣으세요. 같은 탭에서 이동해도 토큰이 유지되므로 이 창을 닫아도 됩니다. 제출을 누르면 완료 여부를 확인하며, **이번 페어링 취소**를 체크해 제출하면 토큰을 즉시 폐기합니다.",
           "data": {
             "cancel": "이번 페어링 취소"
           }
@@ -484,7 +484,7 @@
         "sendspin_not_supported": "이 프록시는 Sendspin을 지원하지 않습니다.",
         "sendspin_paired": "승인한 서버와 페어링했습니다.",
         "sendspin_cancelled": "페어링 창을 닫았습니다.",
-        "sendspin_pair_failed": "프록시와 서버 연결을 확인하고 재생을 멈춘 뒤 페어링을 다시 여세요. 서버가 동적 코드를 지원하는지 확인하세요."
+        "sendspin_pair_failed": "프록시와 서버 연결을 확인하고 재생을 멈춘 뒤 페어링을 다시 열어 새 일회용 토큰을 발급하세요."
       },
       "error": {
         "select_controls": "입력을 허용하려면 버튼이나 휠 등 하나 이상을 선택하세요.",
@@ -1077,12 +1077,18 @@
       },
       "sendspin": {
         "title": "Sendspin 서버 설정",
-        "description": "승인한 Sendspin 서버만 연결합니다. 기본값은 꺼짐이며 대기 중에는 출력 임대를 잡지 않습니다.",
+        "description": "승인한 Sendspin 서버만 연결합니다. 기본값은 꺼짐이며 대기 중에는 출력 임대를 잡지 않습니다. 자동 발견된 서버를 선택하거나, ws://<IP>:8927/sendspin 주소만 입력해 서버 ID를 자동으로 조회하세요.",
         "data": {
           "enabled": "Sendspin 사용",
+          "server": "발견된 Sendspin 서버",
           "server_url": "승인된 서버 WebSocket 주소 (ws:// 또는 wss://)",
-          "server_id": "승인된 서버 ID"
+          "server_id": "승인된 서버 ID (자동 조회 시 비워 두어도 됩니다)",
+          "rescan": "서버 목록 다시 검색"
         }
+      },
+      "sendspin_confirm": {
+        "title": "Sendspin 서버 확인",
+        "description": "아래 서버를 저장하고 연결할까요?\n\n- 이름: **{name}**\n- 주소: `{url}`\n- 서버 ID: `{server_id}`\n\n본인의 Sendspin 서버가 맞을 때만 제출하세요."
       },
       "sendspin_disable": {
         "title": "Sendspin 비활성화",
@@ -1095,7 +1101,8 @@
       "invalid_slots": "1~8 사이의 정수를 입력하세요.",
       "unsupported_passive": "이 어댑터에서 수동 스캔을 사용할 수 없습니다. 자동 또는 활성을 선택하세요.",
       "update_ble_service": "이 설정을 사용하려면 먼저 프록시의 Bluadio 서비스를 업데이트하세요.",
-      "sendspin_invalid": "ws:// 또는 wss:// 서버 주소와 서버 ID를 모두 입력하세요.",
+      "sendspin_invalid": "ws:// 또는 wss:// 서버 주소와 서버 ID를 입력하세요.",
+      "sendspin_probe_failed": "입력한 주소에서 서버 ID를 조회하지 못했습니다. IP, 포트(기본 8927), /sendspin 경로와 네트워크 연결을 확인하거나 서버 ID를 직접 입력하세요.",
       "sendspin_apply_failed": "프록시에 Sendspin 설정을 적용하지 못했습니다. 연결 상태를 확인하세요."
     },
     "abort": {

@@ -513,3 +513,9 @@ Sendspin으로 전환할 때 첫 유효 프레임의 재생 시각이 확정되�
 PCM 16비트 스테레오의 수신 용량은 529,200바이트로 광고한다. 44.1kHz에서 3초, 48kHz에서 약 2.76초로 6초 제한까지 선행 시간과 패킷 경계를 위한 여유를 둔다. 비정상 시각과 용량 초과 방어는 유지한다.
 
 대기 중 `POST /v1/sendspin/speakers/{id}/commands`의 `volume_set`과 `mute_set`은 `idle=true`, `route_id`, `connection_epoch`가 현재 준비된 단일 경로와 일치하고 임대가 없을 때만 허용한다. 상태의 `volume_revision`과 `mute_revision`은 연결마다 0으로 시작하며 각각 변경된 필드만 반영한다. 재생 중 승인된 장치 제어는 기존 임대 명령과 Bluetooth 연결 세대를 검증한다. 이때 `volume`은 장치 관측값이고 `pcm_volume`은 유지된 소프트웨어 이득이다. 장치 쓰기가 실패해도 다른 출력이나 소프트웨어 이득으로 우회하지 않는다.
+
+### Sendspin 서버 발견과 일회용 토큰 페어링
+
+- `sendspin_discovery`를 지원하는 프록시는 `_sendspin-server._tcp.local.` mDNS 탐색(`GET /v1/sendspin/discover`)으로 IP·포트·경로·표시 이름과 `server_id`를 반환한다. 발견만으로 연결하거나 승인하지 않는다.
+- mDNS가 차단된 환경에서는 사용자가 `ws://<IP>:8927/sendspin` 주소만 입력하면 프록시가 `POST /v1/sendspin/probe`로 임시 키 핸드셰이크와 `server/hello`까지만 읽고 즉시 종료해(`client/hello` 미전송) `server_id`와 서버 이름을 확인받는다.
+- Sendspin 클라이언트는 `PairMethod.PAIRING_PSK`만 광고해 Music Assistant가 토큰 입력 화면을 바로 열게 한다. HA에서 페어링을 열면 즉시 5분 유효 일회용 `SP:0...` 토큰을 표시하며, 창을 닫아도 토큰을 유지해 같은 탭에서 붙여넣을 수 있다. 페어링 완료·만료·연결 해제·명시적 취소 시 프록시가 PSK를 즉시 폐기한다.

@@ -208,6 +208,91 @@ class SendspinManager:
             and "sendspin" in bridge.data["capabilities"]
         )
 
+    def discovery_supported(self, bridge_id):
+        bridge = self.sessions.bridges.get(bridge_id)
+        return bool(
+            self.supported(bridge_id)
+            and bridge
+            and isinstance(bridge.data.get("capabilities"), list)
+            and "sendspin_discovery" in bridge.data["capabilities"]
+        )
+
+    async def discover_servers(self, bridge_id):
+        """Query a proxy for mDNS-discovered Sendspin servers (never connects)."""
+        if not self.discovery_supported(bridge_id):
+            return []
+        bridge = self.sessions.bridges[bridge_id]
+        try:
+            result = await bridge.client.request("GET", "sendspin/discover", timeout=6)
+        except BridgeError:
+            return []
+        if not isinstance(result, dict):
+            return []
+        raw = result.get("servers")
+        if not isinstance(raw, list):
+            return []
+        servers = []
+        seen = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            sid = item.get("server_id")
+            url = item.get("url")
+            if (
+                not isinstance(sid, str)
+                or not sid
+                or not isinstance(url, str)
+                or not url.startswith(("ws://", "wss://"))
+            ):
+                continue
+            key = (sid, url)
+            if key in seen:
+                continue
+            seen.add(key)
+            entry = {
+                "server_id": sid,
+                "url": url,
+                "name": item.get("name")
+                if isinstance(item.get("name"), str) and item["name"]
+                else "Sendspin Server",
+            }
+            if isinstance(item.get("host"), str) and item["host"]:
+                entry["host"] = item["host"]
+            if type(item.get("port")) is int and 1 <= item["port"] <= 65535:
+                entry["port"] = item["port"]
+            if isinstance(item.get("path"), str) and item["path"].startswith("/"):
+                entry["path"] = item["path"]
+            servers.append(entry)
+            if len(servers) >= 32:
+                break
+        return servers
+
+    async def probe_server(self, bridge_id, url):
+        """Probe a user-supplied Sendspin URL for server_id and friendly name."""
+        if not self.discovery_supported(bridge_id):
+            raise BridgeError.translated("sendspin_not_supported")
+        bridge = self.sessions.bridges[bridge_id]
+        try:
+            result = await bridge.client.request(
+                "POST", "sendspin/probe", {"url": url}, timeout=8
+            )
+        except BridgeError as err:
+            raise BridgeError.translated("sendspin_probe_failed") from err
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("server_id"), str)
+            or not result["server_id"]
+            or not isinstance(result.get("url"), str)
+            or not result["url"].startswith(("ws://", "wss://"))
+        ):
+            raise BridgeError.translated("sendspin_probe_failed")
+        name = result.get("name") if isinstance(result.get("name"), str) else ""
+        return {
+            "server_id": result["server_id"],
+            "url": result["url"],
+            "name": name,
+        }
+
     def any_supported(self, speaker_id=None):
         if speaker_id is None:
             return any(self.supported(bid) for bid in self.sessions.bridges)

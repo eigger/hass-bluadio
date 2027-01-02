@@ -2288,6 +2288,48 @@
           "speakers": {}
         }
       },
+      "GET /v1/sendspin/discover": {
+        "body": null,
+        "status": 200,
+        "response": {
+          "servers": [
+            {
+              "server_id": "server-demo",
+              "url": "ws://192.0.2.10:8927/sendspin",
+              "name": "Music Assistant",
+              "host": "192.0.2.10",
+              "port": 8927,
+              "path": "/sendspin"
+            }
+          ]
+        }
+      },
+      "POST /v1/sendspin/probe": {
+        "body": {
+          "url": "ws://192.0.2.10:8927/sendspin"
+        },
+        "status": 200,
+        "response": {
+          "server_id": "server-demo",
+          "url": "ws://192.0.2.10:8927/sendspin",
+          "name": "Music Assistant"
+        }
+      },
+      "POST /v1/sendspin/speakers/{speaker_id}/pairing": {
+        "body": {
+          "route_id": "00000000-0000-4000-8000-000000000004",
+          "server_id": "server-demo",
+          "config_revision": "00000000-0000-4000-8000-000000000095",
+          "request_id": "00000000-0000-4000-8000-000000000096",
+          "action": "start"
+        },
+        "status": 200,
+        "response": {
+          "status": "token",
+          "token": "SP:0DEMO",
+          "expires_in": 300
+        }
+      },
       "GET /v1/sendspin/state": {
         "body": null,
         "status": 200,
