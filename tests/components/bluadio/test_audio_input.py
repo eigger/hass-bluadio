@@ -494,3 +494,38 @@ async def test_active_headset_capture_uses_only_current_lease_proof():
     client.session.ws_connect = Mock(return_value=Socket())
     await manager.capture(key, "out", AsyncMock(), proof=proof)
     assert client.request.await_args_list[0].args[2]["playback_lease"] == proof
+
+
+async def test_missing_creation_requires_confirmed_cancellation():
+    manager, client, stream = rig()
+    key = "proxy/device"
+    pending = manager.sessions.data["audio_input_pending"] = {
+        key: {"request_id": "r", "device_id": "device", "bridge_id": "proxy"}
+    }
+    missing = BridgeError()
+    missing.status, missing.code = 404, "not_found"
+    client.lookup.side_effect = missing
+    with pytest.raises(BridgeError):
+        await manager.reconcile(key)
+    client.request.assert_not_awaited()
+    stream.bridge.data["capabilities"].append("audio_input_cancel_missing")
+    result = {
+        "kind": "audio_input_session",
+        "request_id": "r",
+        "device_id": "device",
+        "status": "cancelled",
+    }
+    for change in (
+        {"request_id": "other"},
+        {"device_id": "other"},
+        {"status": "pending"},
+    ):
+        client.request.return_value = {**result, **change}
+        await manager.reconcile(key)
+        assert key in pending
+    client.request.return_value = result
+    await manager.reconcile(key)
+    assert not pending
+    client.request.assert_awaited_with(
+        "POST", "audio-input/cancel-missing", {"request_id": "r", "device_id": "device"}
+    )

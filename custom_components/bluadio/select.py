@@ -1,9 +1,10 @@
 """Choose a speaker's preferred output format, and its proxy if it has several."""
 
+import re
 from collections import Counter
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.const import EntityCategory
+from homeassistant.const import MAX_LENGTH_STATE_STATE, EntityCategory
 from homeassistant.helpers import entity_registry as er
 
 from .api import BridgeError
@@ -97,10 +98,44 @@ class ProxyChoice(SelectEntity):
             bid: self.sessions.proxy_name(bid, include_adapters=True) for bid in routes
         }
         counts = Counter([AUTO, *names.values()])
-        return {
-            bid: name if counts[name] == 1 else f"{name} ({bid[:8]})"
-            for bid, name in names.items()
-        }
+        defaults = Counter(default_name(bid) for bid in routes)
+        # Reserve historical labels so an automation cannot silently switch
+        # proxies after an adapter appears or a second proxy is renamed.
+        reserved = {AUTO, *names.values(), *defaults}
+        options = {}
+        for bid, name in names.items():
+            base = name.partition(" - ")[0]
+            # A removed route may still be referenced by old automations.
+            foreign_label = base != default_name(bid) and (
+                base in defaults or re.fullmatch(r"Bluadio [0-9a-fA-F]{8}", base)
+            )
+            if foreign_label:
+                name = f"[{bid[:8]}] {name}"
+                if name not in reserved and len(name) <= MAX_LENGTH_STATE_STATE:
+                    options[bid] = name
+                    reserved.add(name)
+                    continue
+            if (
+                not foreign_label
+                and counts[name] == 1
+                and len(name) <= MAX_LENGTH_STATE_STATE
+            ):
+                options[bid] = name
+                continue
+            # Include a stable identifier even when truncation is necessary.
+            ident = bid[:8]
+            if defaults[default_name(bid)] > 1:
+                ident = bid
+            suffix = f" ({ident})"
+            index = 1
+            while (
+                label := name[: MAX_LENGTH_STATE_STATE - len(suffix)] + suffix
+            ) in reserved:
+                index += 1
+                suffix = f" ({ident}-{index})"
+            options[bid] = label
+            reserved.add(label)
+        return options
 
     @property
     def options(self):
@@ -131,6 +166,11 @@ class ProxyChoice(SelectEntity):
         """Accept an unambiguous old default name from existing automations."""
         names = self.names
         if option != AUTO and option not in names.values():
+            if any(
+                self.sessions.proxy_name(bid, include_adapters=True) == option
+                for bid in names
+            ):
+                raise BridgeError.translated("proxy_changed")
             matches = [
                 name
                 for bid, name in names.items()
