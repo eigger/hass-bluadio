@@ -569,8 +569,10 @@ class DeviceRegistrations:
             previous_cleanup = button_cleanup.pop(key, None)
             volume = self.sessions.data.get("volume_verified", {})
             sync = self.sessions.data.get("volume_sync", {})
+            sync_enabled = self.sessions.data.get("volume_sync_enabled", {})
             previous_verified = volume.pop(key, None)
             previous_sync = sync.pop(key, None)
+            previous_sync_enabled = sync_enabled.pop(key, None)
             previous_mic = mic_flags.pop(key, None)
             previous_assist = assist.pop(key, None)
             try:
@@ -594,6 +596,8 @@ class DeviceRegistrations:
                     volume[key] = previous_verified
                 if previous_sync is not None:
                     sync[key] = previous_sync
+                if previous_sync_enabled is not None:
+                    sync_enabled[key] = previous_sync_enabled
                 if previous_assist is not None:
                     assist[key] = previous_assist
                 raise
@@ -1331,8 +1335,12 @@ class DeviceRegistrations:
             old_mode, old_flag = modes.get(key), flags.get(key)
             mic_flags = self.sessions.data.setdefault("audio_input_enabled", {})
             old_mic = mic_flags.get(key)
+            sync_flags = self.sessions.data.setdefault("volume_sync_enabled", {})
+            old_sync_had = key in sync_flags
+            old_sync = sync_flags.get(key)
             if avrcp:
                 modes[key] = "off"
+                sync_flags[key] = False
             if hid:
                 flags[key] = False
             if audio_input:
@@ -1345,6 +1353,10 @@ class DeviceRegistrations:
                         modes.pop(key, None)
                     else:
                         modes[key] = old_mode
+                    if old_sync_had:
+                        sync_flags[key] = old_sync
+                    else:
+                        sync_flags.pop(key, None)
                 if hid:
                     if old_flag is None:
                         flags.pop(key, None)

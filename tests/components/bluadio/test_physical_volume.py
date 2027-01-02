@@ -114,7 +114,7 @@ async def test_volume_and_mute_are_separate_from_player(
     import pytest
 
     from custom_components.bluadio.api import BridgeError
-    from custom_components.bluadio.switch import PhysicalVolumeSync
+    from custom_components.bluadio.volume import VolumeSyncManager
 
     with monkeypatch.context() as patch:
         target = (
@@ -127,7 +127,7 @@ async def test_volume_and_mute_are_separate_from_player(
         failed = AsyncMock(side_effect=BridgeError("unknown"))
         patch.setattr(rt, "command", failed)
         with pytest.raises(BridgeError):
-            await PhysicalVolumeSync(rt, key).async_turn_on()
+            await VolumeSyncManager(rt).set_axis(key, True)
         failed.assert_awaited_once()
     assert rt.data["volume_sync"][key]["status"] == "pending"
     error_id = registry.async_get_entity_id("sensor", "bluadio", SID + "-last-error-at")
@@ -360,8 +360,7 @@ async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
     )
     rt.device_changed()
     await hass.async_block_till_done()
-    sync_entity = registry.async_get_entity_id("switch", "bluadio", sync_uid)
-    assert sync_entity and hass.states.get(sync_entity).state == "off"
+    assert not registry.async_get_entity_id("switch", "bluadio", sync_uid)
     assert not [
         iid
         for domain, iid in ir.async_get(hass).issues

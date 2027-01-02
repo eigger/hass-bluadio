@@ -253,7 +253,9 @@
           "data": {
             "battery": "Disable battery observation",
             "reconnect": "Disable automatic reconnection",
-            "avrcp": "Disable media buttons"
+            "avrcp": "Disable media buttons",
+            "audio_input": "Disable microphone capture",
+            "physical_volume_sync": "Disable physical volume sync"
           },
           "submit": "Continue"
         },
@@ -315,7 +317,7 @@
         "discover": {
           "title": "Add audio device",
           "data": {
-            "adapter": "Proxy and adapter"
+            "proxy": "Proxy"
           }
         },
         "pending": {
@@ -327,11 +329,15 @@
         },
         "approve": {
           "title": "Register {device}",
-          "description": "Confirm pairing and battery monitoring. Microphone and button permissions are off by default.",
+          "description": "Confirm pairing, battery monitoring and default device options. Microphone, button and physical volume sync permissions are off by default and can be enabled in the next step or later in device settings.",
           "data": {
             "display_pin": "Show a PIN to type on the device",
             "speaker": "Use as speaker",
+            "keep_connected": "Keep Bluetooth connected",
             "features": "Register Bluetooth features (microphone, buttons or battery)"
+          },
+          "data_description": {
+            "keep_connected": "Stay connected while idle for faster playback. Turn off to disconnect after playback so other devices can connect."
           },
           "submit": "Register"
         },
@@ -339,11 +345,13 @@
           "title": "Speaker settings",
           "data": {
             "name": "Name",
+            "keep_connected": "Keep Bluetooth connected",
             "proxy": "Play through",
             "preferred": "Preferred proxy when automatic",
             "remove_route": "Remove the connection through this proxy"
           },
           "data_description": {
+            "keep_connected": "Stay connected while idle for faster playback. Turn off to disconnect after playback so other devices can connect.",
             "proxy": "A pinned proxy must be available. Otherwise the speaker cannot play.",
             "remove_route": "The speaker stays connected through its other proxies."
           },
@@ -384,7 +392,11 @@
           "data": {
             "hid_input": "Allow approved buttons and keys",
             "avrcp": "Allow media button events",
-            "audio_input": "Allow microphone capture"
+            "audio_input": "Allow microphone capture",
+            "physical_volume_sync": "Sync physical volume"
+          },
+          "data_description": {
+            "physical_volume_sync": "Automatically synchronize playback volume with the speaker's hardware volume whenever connected and playing. Enabling this also enables media button events if they are currently off."
           },
           "submit": "Continue"
         },
@@ -903,17 +915,8 @@
       }
     },
     "switch": {
-      "keep_connected": {
-        "name": "Keep Bluetooth connected"
-      },
       "hid_input": {
         "name": "Allow HID input"
-      },
-      "physical_volume_sync": {
-        "name": "Sync physical volume"
-      },
-      "microphone": {
-        "name": "Allow microphone capture"
       }
     },
     "button": {

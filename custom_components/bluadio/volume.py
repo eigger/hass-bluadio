@@ -1,6 +1,14 @@
-"""Read-only AVRCP physical volume and mute observations."""
+"""AVRCP physical volume observations and automatic axis synchronization."""
 
+import asyncio
 import math
+from contextlib import suppress
+from urllib.parse import quote
+
+import aiohttp
+
+from .api import BridgeError
+from .error_sensor import observe_failure
 
 
 def valid_volume(value):
@@ -77,7 +85,7 @@ def sync_target(sessions, key):
 
 
 def available_target(sessions, key):
-    """Resolve a writable playback session before asking for consent."""
+    """Resolve a writable playback session before selecting the device axis."""
     record = sessions.data.get("bluetooth_devices", {}).get(key)
     report = physical_volume_state(sessions, key)
     if not record or not report or report.get("write_enabled") is not True:
@@ -106,8 +114,6 @@ def available_target(sessions, key):
 
 def apply_volume_readback(stream, record, before, observed):
     """Never overwrite an intervening physical button event with a delayed GET."""
-    from .api import BridgeError
-
     did = record["device_id"]
     current = stream.devices.get(did)
     if current is None:
@@ -124,3 +130,257 @@ def apply_volume_readback(stream, record, before, observed):
             raise BridgeError("Volume changed. Stop playback before trying again.")
         return
     stream.devices[did] = {**current, "avrcp_volume": observed}
+
+
+class VolumeSyncManager:
+    """Automatically keeps the active playback volume axis aligned with device settings."""
+
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self._tasks = {}
+        self._attempted = {}
+
+    async def set_axis(self, key, enable):
+        """Switch a confirmed active playback lease to device or software volume."""
+        async with observe_failure(self.sessions, key, "volume_sync"):
+            target = sync_target(self.sessions, key)
+            if not target:
+                raise BridgeError(
+                    "Physical volume unavailable. Check the active output and connection."
+                )
+            record, player, owner, report = target
+            async with self.sessions.locks[player.key]:
+                target = sync_target(self.sessions, key)
+                if not target or target[2] is not owner:
+                    raise BridgeError(
+                        "Output changed. Check the active speaker and try again."
+                    )
+                report = target[3]
+                saved = self.sessions.data.setdefault("volume_sync", {})
+                previous = saved.get(key)
+                epoch = report["connection_epoch"]
+                if previous and previous.get("lease_id") == owner["lease_id"]:
+                    if previous.get("status") != "active":
+                        raise BridgeError(
+                            "Volume change is unconfirmed. Stop playback before trying again."
+                        )
+                    if previous.get("epoch") == epoch:
+                        if report.get("volume_axis") != "device":
+                            raise BridgeError(
+                                "Volume change is unconfirmed. Stop playback before trying again."
+                            )
+                        if enable:
+                            return
+                    else:
+                        if report.get("volume_axis") == "device":
+                            raise BridgeError(
+                                "Volume change is unconfirmed. Stop playback before trying again."
+                            )
+                        if not enable:
+                            del saved[key]
+                            await self.sessions.save()
+                            return
+                elif not enable:
+                    return
+                operation = {
+                    "lease_id": owner["lease_id"],
+                    "epoch": epoch,
+                    "status": "pending",
+                }
+                saved[key] = operation
+                await self.sessions.save()
+
+                def valid():
+                    current = sync_target(self.sessions, key)
+                    return bool(
+                        current
+                        and current[2] is owner
+                        and current[3].get("connection_epoch") == epoch
+                    )
+
+                state = player._reported()
+                if not enable and owner.get("source") == "sendspin":
+                    # The normal speaker snapshot can predate a server-side gain change.
+                    state = player._sendspin_state() or {}
+                    if state.get("lease_id") != owner["lease_id"] or type(
+                        state.get("pcm_volume")
+                    ) not in (int, float):
+                        raise BridgeError(
+                            "Sendspin volume unavailable. Stop playback before trying again."
+                        )
+                    state = {"volume": state["pcm_volume"]}
+                args = (
+                    {
+                        "volume": report["volume"],
+                        "volume_axis": "device",
+                        "connection_epoch": epoch,
+                    }
+                    if enable
+                    else {"volume": state["volume"]}
+                )
+                sent = await self.sessions.command(
+                    player.key, "volume_set", args, guard=valid
+                )
+                if not sent:
+                    raise BridgeError(
+                        "Output changed. Stop playback before trying again."
+                    )
+                await self.sessions.seek_result(
+                    self.sessions.client(owner), owner["lease_id"], owner["command_id"]
+                )
+                stream = self.sessions.device_streams.get(record["bridge_id"])
+                if (
+                    not valid()
+                    or not stream
+                    or record["device_id"] not in stream.devices
+                ):
+                    raise BridgeError(
+                        "Output changed. Stop playback before trying again."
+                    )
+                before = stream.devices[record["device_id"]].get("avrcp_volume")
+                device = await self.sessions.client(owner).request(
+                    "GET", "devices/" + quote(record["device_id"], safe="")
+                )
+                observed = device.get("avrcp_volume", {})
+                if (
+                    not valid()
+                    or self.sessions.device_streams.get(record["bridge_id"])
+                    is not stream
+                    or device.get("device_key") != record["device_key"]
+                    or device.get("connection_epoch") != epoch
+                    or not isinstance(observed, dict)
+                    or observed.get("connection_epoch") != epoch
+                    or observed.get("volume_axis") != ("device" if enable else "mpv")
+                ):
+                    raise BridgeError(
+                        "Volume change is unconfirmed. Stop playback before trying again."
+                    )
+                apply_volume_readback(stream, record, before, observed)
+                if enable:
+                    operation["status"] = "active"
+                else:
+                    del saved[key]
+                try:
+                    await self.sessions.save()
+                except BaseException:
+                    operation["status"] = "pending"
+                    saved[key] = operation
+                    raise
+                self.sessions.device_changed()
+                player.async_write_ha_state()
+
+    async def set_enabled(self, key, enabled, *, apply=True):
+        """Persist per-device physical volume sync preference and apply if active."""
+        flags = self.sessions.data.setdefault("volume_sync_enabled", {})
+        had_previous = key in flags
+        previous = flags.get(key)
+        flags[key] = bool(enabled)
+        try:
+            await self.sessions.save()
+        except BaseException:
+            if had_previous:
+                flags[key] = previous
+            else:
+                flags.pop(key, None)
+            raise
+        self._attempted.pop(key, None)
+        if apply:
+            await self.reconcile_now(key)
+            self.sessions.device_changed()
+
+    async def reconcile_now(self, key):
+        """Apply the saved preference to an active session immediately if possible."""
+        if getattr(self.sessions, "closed", False):
+            return
+        if existing := self._tasks.get(key):
+            with suppress(
+                asyncio.CancelledError, BridgeError, aiohttp.ClientError, TimeoutError
+            ):
+                await existing
+        if getattr(self.sessions, "closed", False):
+            return
+        desired = self.sessions.data.get("volume_sync_enabled", {}).get(key) is True
+        target = sync_target(self.sessions, key)
+        if not target:
+            return
+        _, _, owner, report = target
+        lease_id = owner["lease_id"]
+        epoch = report["connection_epoch"]
+        axis = report.get("volume_axis")
+        saved = self.sessions.data.get("volume_sync", {}).get(key)
+        if not self._needs_change(saved, lease_id, epoch, axis, desired):
+            return
+        self._attempted[key] = (lease_id, epoch, desired)
+        with suppress(BridgeError, aiohttp.ClientError, TimeoutError):
+            await self.set_axis(key, desired)
+
+    @staticmethod
+    def _needs_change(saved, lease_id, epoch, axis, desired):
+        same_lease = bool(saved and saved.get("lease_id") == lease_id)
+        if same_lease and saved.get("status") != "active":
+            return False
+        if desired:
+            return not (
+                same_lease
+                and saved.get("status") == "active"
+                and saved.get("epoch") == epoch
+                and axis == "device"
+            )
+        return bool(
+            same_lease
+            and saved.get("status") == "active"
+            and (axis == "device" or saved.get("epoch") != epoch)
+        )
+
+    def schedule(self):
+        """Schedule at most one automatic axis transition per (lease, epoch, mode)."""
+        if getattr(self.sessions, "closed", False):
+            return
+        for key in tuple(self.sessions.data.get("bluetooth_devices", {})):
+            if key in self._tasks:
+                continue
+            desired = self.sessions.data.get("volume_sync_enabled", {}).get(key) is True
+            target = sync_target(self.sessions, key)
+            if not target:
+                continue
+            _, _, owner, report = target
+            lease_id = owner["lease_id"]
+            epoch = report["connection_epoch"]
+            axis = report.get("volume_axis")
+            saved = self.sessions.data.get("volume_sync", {}).get(key)
+            if not self._needs_change(saved, lease_id, epoch, axis, desired):
+                continue
+            marker = (lease_id, epoch, desired)
+            if self._attempted.get(key) == marker:
+                continue
+            self._attempted[key] = marker
+            self._spawn(key, desired)
+
+    def _spawn(self, key, enable):
+        entry = getattr(self.sessions, "entry", None)
+        hass = getattr(self.sessions, "hass", None)
+        if entry is not None and hass is not None:
+            task = entry.async_create_background_task(
+                hass, self._run(key, enable), "Bluadio physical volume sync"
+            )
+        else:
+            task = asyncio.create_task(self._run(key, enable))
+        self._tasks[key] = task
+
+    async def _run(self, key, enable):
+        try:
+            with suppress(BridgeError, aiohttp.ClientError, TimeoutError):
+                await self.set_axis(key, enable)
+        finally:
+            if self._tasks.get(key) is asyncio.current_task():
+                self._tasks.pop(key, None)
+            if not getattr(self.sessions, "closed", False):
+                self.schedule()
+
+    async def stop_all(self):
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()

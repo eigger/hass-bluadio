@@ -154,11 +154,16 @@ class SpeakerFlow:
             if c.get("paired"):
                 label += self.text(" · already paired", " · 이미 페어링됨")
             adapters = rt.bridges[bid].data["adapters"]
-            place = [rt.proxy_choice(bid)] if len(online) > 1 else []
-            if len(adapters) > 1 and c["capability"] != "local_output":
+            bt_adapters = [a for a in adapters if a.get("transport") != "local"]
+            place = (
+                [rt.proxy_choice(bid)]
+                if len(online) > 1 and self.bridge_id is None
+                else []
+            )
+            if len(bt_adapters) > 1 and c["capability"] != "local_output":
                 place += [
                     a.get("name") or a["adapter_id"]
-                    for a in adapters
+                    for a in bt_adapters
                     if a["adapter_id"] == c["adapter_id"]
                 ]
             if place:
@@ -344,14 +349,16 @@ class SpeakerFlow:
             self.collect(bridge)
         self.publish()
 
-    async def run_pair(self, bid, c, name):
+    async def run_pair(self, bid, c, name, *, keep_connected_opt=True):
         """Show progress while the job runs separately and always cleans up."""
         rt = self.runtime
         job = self.pair_job = {}
 
         async def attempt():
             try:
-                await self.pair(bid, c, name, job)
+                await self.pair(
+                    bid, c, name, job, keep_connected_opt=keep_connected_opt
+                )
             except BridgeError as err:
                 if rt.data["pending"].get(c["device_key"]) is job:
                     return "confirming"
@@ -412,9 +419,17 @@ class SpeakerFlow:
 
         self.hass.async_create_task(remember())
 
-    async def pair(self, bid, c, name, pending=None):
+    async def pair(self, bid, c, name, pending=None, *, keep_connected_opt=True):
         shown = self.prior if self.approved is None else self.approved
-        await pair_candidate(self.runtime, bid, c, name, shown, pending)
+        await pair_candidate(
+            self.runtime,
+            bid,
+            c,
+            name,
+            shown,
+            pending,
+            keep_connected_opt=keep_connected_opt,
+        )
 
     async def edit(self, values):
         """Called under the device lock. Return a refusal, or whether it synced."""
@@ -432,8 +447,14 @@ class SpeakerFlow:
                 values.get("preferred", s.get("preferred")),
             )
         )
+        keep = (
+            False
+            if s.get("output_type")
+            else bool(values.get("keep_connected", s.get("keep_connected", True)))
+        )
+        keep_changed = keep != s.get("keep_connected", True)
         drop = values.get("remove_route")
-        # Renaming never interrupts playback. Other edits need Stop first.
+        # Renaming and keep_connected never interrupt playback. Other edits need Stop first.
         if key in rt.data["pending"] or (
             key in rt.owners and (drop or fixed != s.get("fixed"))
         ):
@@ -454,7 +475,9 @@ class SpeakerFlow:
             if self.speakers.get(sid) != s:
                 return "changed", False
             routes = {b: r for b, r in routes.items() if b != drop}
-        sync_needed = name != s["name"] or fixed != s.get("fixed") or bool(drop)
+        sync_needed = (
+            name != s["name"] or fixed != s.get("fixed") or keep_changed or bool(drop)
+        )
         waiting = routes if sync_needed else s.get("rename_pending", {})
         save_speaker(
             rt,
@@ -464,6 +487,7 @@ class SpeakerFlow:
                 name=name,
                 fixed=fixed,
                 preferred=None if preferred == drop else preferred,
+                keep_connected=keep,
                 revision=s["revision"] + int(sync_needed),
                 routes=routes,
                 rename_pending={b: r for b, r in waiting.items() if b in routes},
@@ -472,10 +496,17 @@ class SpeakerFlow:
         synced = await synchronize(rt, sid)
         if drop:
             await bridge.async_refresh()
+        elif keep_changed:
+            for bid in routes:
+                target = rt.bridges.get(bid)
+                if target and target.last_update_success:
+                    await target.async_refresh()
         return None, synced
 
 
-async def pair_candidate(rt, bid, c, name, shown, pending=None):
+async def pair_candidate(
+    rt, bid, c, name, shown, pending=None, *, keep_connected_opt=True
+):
     """Pair only if the registration still matches the approved selection."""
     entry = rt.entry
     key = c["device_key"]
@@ -516,7 +547,9 @@ async def pair_candidate(rt, bid, c, name, shown, pending=None):
                 "device_key": key,
                 "routes": {},
                 "revision": 1,
-                "keep_connected": not c.get("output_type"),
+                "keep_connected": (
+                    False if c.get("output_type") else bool(keep_connected_opt)
+                ),
             },
         )
         if bid in rt.removing:
@@ -536,6 +569,7 @@ async def pair_candidate(rt, bid, c, name, shown, pending=None):
             bridge_id=bid,
             name=speaker["name"],
             request_id=str(uuid4()),
+            keep_connected=speaker.get("keep_connected", True),
         )
         if c.get("output_type"):
             pending["output_type"] = c["output_type"]

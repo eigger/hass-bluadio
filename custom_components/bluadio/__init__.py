@@ -35,6 +35,7 @@ from .registry import (
 )
 from .sendspin_manager import SendspinManager
 from .sessions import Sessions
+from .volume import VolumeSyncManager
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -76,6 +77,7 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data.avrcp = AvrcpManager(entry.runtime_data)
     entry.runtime_data.hid = HidInputManager(entry.runtime_data)
     entry.runtime_data.audio_input = AudioInputManager(entry.runtime_data)
+    entry.runtime_data.volume_sync = VolumeSyncManager(entry.runtime_data)
     entry.runtime_data.assist_entities = {}
     entry.runtime_data.assist_loaded = False
     entry.runtime_data.assist_setup_lock = asyncio.Lock()
@@ -121,6 +123,7 @@ async def async_setup_entry(hass, entry):
         def _on_bridge(bid=bridge.bridge_id):
             schedule_sync(entry.runtime_data)
             entry.runtime_data.audio_input.device_changed()
+            entry.runtime_data.volume_sync.schedule()
             if ble := getattr(entry.runtime_data, "ble", None):
                 entry.async_create_background_task(
                     hass, ble.sync_bridge(bid), "Bluadio BLE sync"
@@ -173,7 +176,6 @@ async def updated(hass, entry):
         if missing:
             for sid in entry.data["speakers"]:
                 rt.add(sid)
-                rt.add_switch(sid)
                 for add in rt.adders[SPEAKER]:
                     add(sid)
         if missing or inputs_missing:
@@ -281,6 +283,8 @@ async def async_unload_entry(hass, entry):
     runtime = entry.runtime_data
     runtime.closed = True
     await runtime.audio_input.stop_all()
+    if volume_sync := getattr(runtime, "volume_sync", None):
+        await volume_sync.stop_all()
     async with runtime.assist_setup_lock:
         platforms = (
             (*PLATFORMS, "assist_satellite") if runtime.assist_loaded else PLATFORMS

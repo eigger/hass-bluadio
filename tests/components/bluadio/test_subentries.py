@@ -689,7 +689,7 @@ async def test_group_removal_keeps_registration(hass, old, kind, monkeypatch):
     assert not old.peer.count("DELETE", "")
     assert len(entry.subentries) == 3
     assert len(hass.states.async_all("media_player")) == 1
-    assert len(hass.states.async_all("switch")) == 1
+    assert not hass.states.async_all("switch")
     assert hass.states.get(old.entity.entity_id)
     assert dr.async_get(hass).async_get(old.device.id).name_by_user == "My room"
     assert er.async_get(hass).async_get(old.entity.entity_id).id == old.entity.id
@@ -714,7 +714,6 @@ async def test_three_groups_and_individual_removal(hass, old, remove):
         "media_player",
         "select",
         "sensor",
-        "switch",
         "update",
     }
     for record in members:
@@ -722,12 +721,12 @@ async def test_three_groups_and_individual_removal(hass, old, remove):
         target = ids["proxy" if proxy else "audio"]
         assert record.config_subentry_id == target
         assert devices.async_get(record.device_id).config_subentry_id == target
-    assert len(hass.states.async_all("switch")) == 2
+    assert not hass.states.async_all("switch")
     assert (await remove(hass, entry, SID))["success"]
     await settled(hass, entry)
     assert list(entry.data["speakers"]) == ["other"]
     assert len(hass.states.async_all("media_player")) == 1
-    assert len(hass.states.async_all("switch")) == 1
+    assert not hass.states.async_all("switch")
     assert all(group(entry, kind).subentry_id == value for kind, value in ids.items())
     assert old.peer.count("DELETE", "speakers/") == 1
     assert any(
@@ -767,7 +766,7 @@ async def test_group_recovery_preserves_active_lease(hass, old, kind):
     assert not old.peer.count("DELETE", "")
     assert hass.states.get(old.entity.entity_id)
     assert len(hass.states.async_all("update")) == 1
-    assert len(hass.states.async_all("switch")) == 1
+    assert not hass.states.async_all("switch")
     await hass.services.async_call(
         "media_player", "media_stop", {"entity_id": old.entity.entity_id}, blocking=True
     )
@@ -849,10 +848,8 @@ async def test_keep_connected_toggle_and_auto_sync(hass, old, monkeypatch):
     # Toggling keep_connected off bumps revision and sends False.
     peer.state["speakers"][0]["keep_connected"] = True
     peer.state["speakers"][0]["name_revision"] = synced_rev
-    (switch,) = hass.states.async_all("switch")
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True
-    )
+    result = await edit(hass, entry, SID, name="Room", keep_connected=False)
+    assert result["reason"] == "reconfigure_successful"
     assert entry.data["speakers"][SID]["keep_connected"] is False
     assert patches[-1]["keep_connected"] is False
     assert patches[-1]["name_revision"] == synced_rev + 1
@@ -1228,7 +1225,6 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
     for platform, suffix in (
         ("binary_sensor", "-device-connection"),
         ("sensor", "-battery"),
-        ("switch", "-microphone"),
         ("assist_satellite", "-assist"),
         ("button", "-device-restore-output"),
     ):
@@ -1246,8 +1242,8 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
     devices.async_update_device(mic_dev.id, name_by_user="Desk mic")
     mic_ents = [
         create_ent("binary_sensor", mic_key + "-device-connection", mic_dev.id, bt_sub),
-        create_ent("switch", mic_key + "-microphone", mic_dev.id, bt_sub),
     ]
+    retired_mic = create_ent("switch", mic_key + "-microphone", mic_dev.id, bt_sub)
 
     # Standalone HID device (no group field, no audio markers) -> input.
     hid_dev = devices.async_get_or_create(
@@ -1326,6 +1322,7 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
                 }
 
         assert entities.async_get(retired.entity_id) is None
+        assert entities.async_get(retired_mic.entity_id) is None
         for ents, expected_sub in (
             (speaker_ents, audio_sub),
             (mic_ents, audio_sub),

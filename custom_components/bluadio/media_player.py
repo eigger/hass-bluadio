@@ -161,6 +161,8 @@ class Player(MediaPlayerEntity):
                 self.sessions.entry.async_create_background_task(
                     self.hass, self.sessions.save(), "Bluadio idle levels"
                 )
+        if vs := getattr(self.sessions, "volume_sync", None):
+            vs.schedule()
         self.async_write_ha_state()
 
     def _unregister_player(self):
@@ -184,6 +186,8 @@ class Player(MediaPlayerEntity):
             )
         elif state == MediaPlayerState.IDLE and not self._held:
             self._metadata(None)
+        if vs := getattr(self.sessions, "volume_sync", None):
+            vs.schedule()
         self.async_write_ha_state()
         if state is not None and self.key in self.sessions.owners:
             history = self.sessions.data.setdefault("last_played", {})

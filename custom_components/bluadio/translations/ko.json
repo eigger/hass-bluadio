@@ -253,7 +253,9 @@
           "data": {
             "battery": "배터리 관측 해제",
             "reconnect": "자동 재연결 해제",
-            "avrcp": "미디어 버튼 해제"
+            "avrcp": "미디어 버튼 해제",
+            "audio_input": "마이크 수음 해제",
+            "physical_volume_sync": "물리 음량 동기화 해제"
           },
           "submit": "계속"
         },
@@ -315,7 +317,7 @@
         "discover": {
           "title": "오디오 장치 추가",
           "data": {
-            "adapter": "프록시 및 어댑터"
+            "proxy": "프록시"
           }
         },
         "pending": {
@@ -327,11 +329,15 @@
         },
         "approve": {
           "title": "{device} 등록",
-          "description": "페어링과 배터리 확인을 승인합니다. 마이크와 버튼 입력 권한은 기본적으로 꺼져 있습니다.",
+          "description": "페어링과 배터리 확인 및 기본 기기 옵션을 승인합니다. 마이크, 버튼, 물리 음량 동기화 권한은 기본적으로 꺼져 있으며 다음 단계나 기기 구성에서 켤 수 있습니다.",
           "data": {
             "display_pin": "장치에서 입력할 PIN 표시",
             "speaker": "스피커로 사용",
+            "keep_connected": "블루투스 연결 유지",
             "features": "Bluetooth 기능 등록 (마이크, 버튼, 배터리)"
+          },
+          "data_description": {
+            "keep_connected": "대기 중에도 연결을 유지해 빠르게 재생합니다. 다른 기기에 연결하려면 끄세요."
           },
           "submit": "등록"
         },
@@ -339,11 +345,13 @@
           "title": "스피커 설정",
           "data": {
             "name": "이름",
+            "keep_connected": "블루투스 연결 유지",
             "proxy": "재생할 프록시",
             "preferred": "자동일 때 선호하는 프록시",
             "remove_route": "이 프록시로의 연결 제거"
           },
           "data_description": {
+            "keep_connected": "대기 중에도 연결을 유지해 빠르게 재생합니다. 다른 기기에 연결하려면 끄세요.",
             "proxy": "프록시를 고정하면 그 프록시가 응답할 때만 재생할 수 있습니다.",
             "remove_route": "다른 프록시로의 연결은 유지합니다."
           },
@@ -384,7 +392,11 @@
           "data": {
             "hid_input": "승인한 버튼과 키 입력 허용",
             "avrcp": "미디어 버튼 이벤트 허용",
-            "audio_input": "마이크 수음 허용"
+            "audio_input": "마이크 수음 허용",
+            "physical_volume_sync": "물리 음량 동기화"
+          },
+          "data_description": {
+            "physical_volume_sync": "연결되어 재생될 때 스피커의 물리 음량과 재생 음량을 자동으로 동기화합니다. 미디어 버튼 이벤트가 꺼져 있으면 함께 켭니다."
           },
           "submit": "계속"
         },
@@ -903,17 +915,8 @@
       }
     },
     "switch": {
-      "keep_connected": {
-        "name": "블루투스 연결 유지"
-      },
       "hid_input": {
         "name": "HID 입력 허용"
-      },
-      "physical_volume_sync": {
-        "name": "물리 음량 동기화"
-      },
-      "microphone": {
-        "name": "마이크 수음 허용"
       }
     },
     "button": {

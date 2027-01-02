@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from custom_components.bluadio.media_player import Player
-from custom_components.bluadio.switch import PhysicalVolumeSync
+from custom_components.bluadio.volume import VolumeSyncManager
 
 
 @pytest.mark.skipif(
@@ -158,19 +158,16 @@ async def test_physical_volume_real_service(
 
         sessions.command = command
         sessions.seek_result = result
-        monkeypatch.setattr(
-            "custom_components.bluadio.switch.DeviceConnection",
-            lambda *_: SimpleNamespace(device_info={}),
-        )
-        switch = PhysicalVolumeSync(sessions, key)
-        await switch.async_turn_on()
-        assert writes == [] and switch.is_on
+        manager_sync = VolumeSyncManager(sessions)
+        await manager_sync.set_axis(key, True)
+        assert writes == []
+        assert sessions.data["volume_sync"][key]["status"] == "active"
         await player._set_physical_volume(key, sessions.data["volume_sync"][key], 0.5)
         assert writes == [64]
         assert manager.get_device(did)["avrcp_volume"]["raw_volume"] == 64
         assert proxy.speaker(sid)["volume"] == original_gain
-        await switch.async_turn_off()
-        assert not switch.is_on
+        await manager_sync.set_axis(key, False)
+        assert key not in sessions.data["volume_sync"]
         assert proxy.speaker(sid)["volume"] == original_gain
         assert manager.get_device(did)["avrcp_volume"]["volume_axis"] == "mpv"
         assert writes == [64]

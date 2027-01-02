@@ -530,3 +530,393 @@ def test_hid_defaults_and_labels():
         labels = json.loads(path.read_text())["selector"]["hid_control"]["options"]
         assert set(labels) == set(HID_CONTROLS)
         assert all(value and value != key for key, value in labels.items())
+
+
+async def test_audio_discovery_merges_wired_and_bluetooth_single_proxy(
+    hass, old, contract, monkeypatch
+):
+    """Single proxy skips discover form and lists wired outputs with BT devices."""
+    from copy import deepcopy
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.picker import FLOWS
+    from custom_components.bluadio.registry import group
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data.update(
+        capabilities=["bluetooth_devices", "avrcp", "device_volume"],
+        scopes=["control"],
+        adapters=[
+            {
+                "adapter_id": "hci0",
+                "name": "Built-in BT",
+                "available": True,
+                "transport": "bluetooth",
+            },
+            {
+                "adapter_id": "pw-uac",
+                "name": "USB DAC",
+                "output_type": "USB DAC",
+                "available": True,
+                "transport": "local",
+            },
+        ],
+    )
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
+    bt_scan = {
+        "scan_id": "bt-scan",
+        "status": "completed",
+        "candidates": [
+            {
+                "scan_id": "bt-scan",
+                "candidate_id": "bt-cand",
+                "device_key": "11" * 32,
+                "adapter_id": "hci0",
+                "name": "BT Speaker",
+                "address_suffix": "AA:BB",
+                "capability": "a2dp_sink",
+                "detected_capabilities": ["audio_output", "avrcp"],
+                "expires_in_s": 600,
+            }
+        ],
+    }
+    wired_scan = {
+        "scan_id": "wired-scan",
+        "status": "completed",
+        "candidates": [
+            {
+                "scan_id": "wired-scan",
+                "candidate_id": "wired-cand",
+                "device_key": "22" * 32,
+                "adapter_id": "pw-uac",
+                "name": "USB DAC Output",
+                "address_suffix": "22:22",
+                "capability": "local_output",
+                "output_type": "USB DAC",
+                "expires_in_s": 600,
+            }
+        ],
+    }
+    calls = []
+    fail_bt = {"value": False}
+
+    async def request(method, path, body=None, **kwargs):
+        calls.append((method, path, body))
+        if method == "POST" and path == "scans":
+            if body == {"adapter_id": "pw-uac"}:
+                return {"scan_id": "wired-scan"}
+            assert body == {"scope": "devices"}
+            if fail_bt["value"]:
+                raise BridgeError("busy", status=409, code="busy")
+            return {"scan_id": "bt-scan"}
+        if method == "GET" and path == "scans/wired-scan":
+            return deepcopy(wired_scan)
+        if method == "GET" and path == "scans/bt-scan":
+            return deepcopy(bt_scan)
+        if method == "DELETE" and path.startswith("scans/"):
+            return None
+        return {}
+
+    monkeypatch.setattr(bridge.client, "request", request)
+    flow_mgr = hass.config_entries.subentries
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"), context={"source": "user"}
+    )
+    # Single proxy skips discover step directly to unified list.
+    assert form["step_id"] == "user"
+    fid = form["flow_id"]
+    handler = hass.data[FLOWS][fid]
+    await handler.task
+    opts = handler.options()
+    assert f"{old.bid}/pw-uac/{'22' * 32}" in opts
+    assert f"{old.bid}/hci0/{'11' * 32}" in opts
+    # Single BT adapter + wired output does NOT redundantly append BT adapter name.
+    assert "Built-in BT" not in opts[f"{old.bid}/hci0/{'11' * 32}"]
+    assert "USB DAC ·" in opts[f"{old.bid}/pw-uac/{'22' * 32}"]
+    flow_mgr.async_abort(fid)
+    await hass.async_block_till_done()
+
+    # BT scan failure does not hide wired outputs.
+    fail_bt["value"] = True
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"), context={"source": "user"}
+    )
+    fid = form["flow_id"]
+    handler = hass.data[FLOWS][fid]
+    await handler.task
+    state = handler.state()
+    assert state["reason"] is None
+    assert any(o["value"].endswith(f"/pw-uac/{'22' * 32}") for o in state["options"])
+    flow_mgr.async_abort(fid)
+    await hass.async_block_till_done()
+
+    # When 2 BT adapters exist, BT candidates include the adapter label.
+    fail_bt["value"] = False
+    bridge.data["adapters"].append(
+        {
+            "adapter_id": "hci1",
+            "name": "USB Dongle",
+            "available": True,
+            "transport": "bluetooth",
+        }
+    )
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"), context={"source": "user"}
+    )
+    fid = form["flow_id"]
+    handler = hass.data[FLOWS][fid]
+    await handler.task
+    opts = handler.options()
+    assert "Built-in BT" in opts[f"{old.bid}/hci0/{'11' * 32}"]
+    assert "USB Dongle" not in opts[f"{old.bid}/pw-uac/{'22' * 32}"]
+    # Choosing BT opens approve with keep_connected default True.
+    approve_form = await flow_mgr.async_configure(
+        fid, {"candidate": f"{old.bid}/hci0/{'11' * 32}"}
+    )
+    assert approve_form["step_id"] == "approve"
+    assert "keep_connected" in {str(k) for k in approve_form["data_schema"].schema}
+    assert (
+        approve_form["data_schema"]({"speaker": True, "features": True})[
+            "keep_connected"
+        ]
+        is True
+    )
+    # Submitting keep_connected=False passes it through to POST /v1/pairings.
+    pair_bodies = []
+    last_lease = {}
+    orig_request = request
+
+    async def pair_request(method, path, body=None, **kwargs):
+        if method == "POST" and path == "pairings":
+            pair_bodies.append(dict(body))
+            return {"job_id": "pair-job-1"}
+        if method == "GET" and path == "pairings/pair-job-1":
+            return {
+                "job_id": "pair-job-1",
+                "status": "succeeded",
+                "speaker_id": pair_bodies[-1]["speaker_id"],
+                "route_id": "r-new",
+            }
+        if method == "POST" and path == "leases":
+            last_lease.clear()
+            last_lease.update(
+                {
+                    "lease_id": body["lease_id"],
+                    "generation": body["generation"],
+                    "device_key": body["device_key"],
+                    "purpose": body["purpose"],
+                    "status": "active",
+                    "ttl_s": 15,
+                    "expires_at": "2027-01-03T00:00:15Z",
+                    "speaker_id": body["speaker_id"],
+                    "bridge_id": old.bid,
+                    "adapter_id": body["adapter_id"],
+                    "route_id": body.get("route_id"),
+                }
+            )
+            return dict(last_lease)
+        if method == "DELETE" and path.startswith("leases/"):
+            return {
+                **last_lease,
+                "status": "released",
+                "termination_confirmed": True,
+            }
+        if method == "GET" and path == "state":
+            return deepcopy(bridge.data)
+        return await orig_request(method, path, body, **kwargs)
+
+    monkeypatch.setattr(bridge.client, "request", pair_request)
+    res = await flow_mgr.async_configure(
+        fid, {"speaker": True, "features": False, "keep_connected": False}
+    )
+    assert res["reason"] == "added"
+    assert pair_bodies and pair_bodies[0]["keep_connected"] is False
+    created = next(
+        s for s in entry.data["speakers"].values() if s["device_key"] == "11" * 32
+    )
+    assert created["keep_connected"] is False
+    assert group(entry, "audio") is not None
+
+
+async def test_audio_discovery_multiple_proxies_asks_only_proxy(
+    hass, old, contract, monkeypatch
+):
+    from copy import deepcopy
+
+    entry = old.entry
+    second_bid = "second-bridge-id"
+    base_cfg = dict(entry.data["bridges"][old.bid])
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **entry.data,
+            "bridges": {
+                **entry.data["bridges"],
+                second_bid: {**base_cfg, "address": "https://10.0.0.2:8787"},
+            },
+        },
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    for bid in (old.bid, second_bid):
+        b = rt.bridges[bid]
+        b.last_update_success = True
+        if b.data is None:
+            b.data = deepcopy(rt.bridges[old.bid].data)
+            b.data["bridge_id"] = bid
+        b.data["capabilities"] = ["bluetooth_devices"]
+        b.data["scopes"] = ["control"]
+        b.data["adapters"] = [
+            {"adapter_id": "hci0", "available": True, "transport": "bluetooth"},
+            {
+                "adapter_id": "pw-aux",
+                "output_type": "AUX",
+                "available": True,
+                "transport": "local",
+            },
+        ]
+        monkeypatch.setattr(rt.device_streams[bid], "watch", AsyncMock())
+    monkeypatch.setattr(
+        rt.bridges[old.bid].client,
+        "request",
+        AsyncMock(
+            return_value={"scan_id": "s", "status": "completed", "candidates": []}
+        ),
+    )
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "audio"), context={"source": "user"}
+    )
+    assert form["step_id"] == "discover"
+    assert list(form["data_schema"].schema) == ["proxy"]
+    container = next(iter(form["data_schema"].schema.values())).container
+    assert set(container) == {old.bid, second_bid}
+    next_form = await hass.config_entries.subentries.async_configure(
+        form["flow_id"], {"proxy": old.bid}
+    )
+    assert next_form["step_id"] == "user"
+    hass.config_entries.subentries.async_abort(form["flow_id"])
+    await hass.async_block_till_done()
+    assert deepcopy(entry.data["bridges"])
+
+
+async def test_physical_volume_sync_roles_and_offline_settings(
+    hass, old, contract, monkeypatch
+):
+    from copy import deepcopy
+
+    from custom_components.bluadio.registry import group
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = [
+        "bluetooth_devices",
+        "avrcp",
+        "device_volume",
+        "audio_input",
+    ]
+    bridge.data["scopes"] = ["control"]
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        speaker_id=SID,
+        capabilities=["avrcp", "audio_input"],
+        enabled_features=[],
+        media_input_source="avrcp",
+        config_revision=1,
+    )
+    key = old.bid + "/" + device["device_id"]
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+        "speaker_id": SID,
+        "group": "audio",
+        "name": "Headset",
+    }
+    monkeypatch.setattr(rt.device_streams[old.bid], "watch", AsyncMock())
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+
+    writes = []
+
+    async def fake_request(method, path, body=None, **kwargs):
+        if method == "GET" and path.startswith("devices/"):
+            return deepcopy(device)
+        if method == "PUT" and path.endswith("/config"):
+            writes.append(dict(body))
+            device.update(
+                config_revision=device["config_revision"] + 1,
+                enabled_features=body["enabled_features"],
+            )
+            return deepcopy(device)
+        return {}
+
+    monkeypatch.setattr(bridge.client, "request", fake_request)
+    sub = group(entry, "audio")
+    flow_mgr = hass.config_entries.subentries
+
+    # Enabling physical_volume_sync in roles auto-enables AVRCP as event mode.
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    roles_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "roles"}
+    )
+    assert roles_form["step_id"] == "roles"
+    assert "physical_volume_sync" in {str(k) for k in roles_form["data_schema"].schema}
+    res = await flow_mgr.async_configure(
+        form["flow_id"],
+        {"audio_input": False, "avrcp": False, "physical_volume_sync": True},
+    )
+    assert res["reason"] == "settings_saved"
+    assert rt.data["volume_sync_enabled"][key] is True
+    assert rt.data["avrcp_modes"][key] == "event"
+    assert writes and "avrcp" in writes[-1]["enabled_features"]
+
+    # Disabling only physical_volume_sync does not call configure PATCH.
+    before_writes = len(writes)
+    rt.device_streams[old.bid].snapshot({"devices": [device]})
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    await flow_mgr.async_configure(form["flow_id"], {"next_step_id": "roles"})
+    res = await flow_mgr.async_configure(
+        form["flow_id"],
+        {"audio_input": False, "avrcp": True, "physical_volume_sync": False},
+    )
+    assert res["reason"] == "settings_saved"
+    assert rt.data["volume_sync_enabled"][key] is False
+    assert len(writes) == before_writes
+
+    # Offline settings allow revoking audio_input and disabling physical_volume_sync locally.
+    rt.data["volume_sync_enabled"][key] = True
+    rt.device_streams[old.bid].invalidate()
+    form = await flow_mgr.async_init(
+        (entry.entry_id, "audio"),
+        context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+    )
+    await flow_mgr.async_configure(form["flow_id"], {"device": key})
+    off_form = await flow_mgr.async_configure(
+        form["flow_id"], {"next_step_id": "connection"}
+    )
+    assert off_form["step_id"] == "offline_settings"
+    off_keys = {str(k) for k in off_form["data_schema"].schema}
+    assert {"audio_input", "physical_volume_sync"} <= off_keys
+    res = await flow_mgr.async_configure(
+        form["flow_id"], {"physical_volume_sync": True}
+    )
+    assert res["reason"] == "settings_saved"
+    assert rt.data["volume_sync_enabled"][key] is False
