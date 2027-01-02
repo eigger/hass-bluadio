@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Choose ducking, fade time and volume per announcement with `announce: true` and `extra` in `media_player.play_media`. Update both Bluadio and hass-bluadio to enable these options. Pausing remains the default.
+
 ## 0.15.0 · 2027-01-01
 
 - **Approved input** now identifies each allowed key or button in `control` alongside `event_type`. Left and right clicks report `btn_left` and `btn_right`. Wheel, axis and optional relative motion events include `value`. Existing exclusions are preserved.
