@@ -725,3 +725,13 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **612 passed in 51.85s**.
   - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **612 passed in 51.08s**.
 - **미검증 범위:** 실제 HA 브라우저 화면, 실제 MA 서버 및 실물 Bluetooth 스피커 연동, 장시간 공존.
+
+### PR #80 3차 독립 리뷰 조치 (H-R7, H-R8)
+
+- **H-R7 (미확정 비활성화 경로 보호):** `pending_speaker_disable`에 스피커별 미확정 비활성화 프록시 목록을 영속 저장한다. 별도 호출·재시작 이후에도 신규 프록시 활성화 전에 모든 미확정 이전 경로의 비활성화 확인을 선행하며, 확인 실패 시 새 프록시에 `PUT`을 보내지 않고 거절한다. `sync_bridge()`로 복구 후에만 새 경로 활성화가 허용된다.
+- **H-R8 (`config_revision` 기반 설정 정합성 판별):** 모든 `PUT /v1/sendspin/config`에 고유 `config_revision`(UUID)을 부여·저장하고 `_config_matches_payload()`에서 `GET` 응답의 `config_revision` 일치를 필수화했다. 서버 ID·스피커 설정이 동일한 URL 단독 변경 응답 유실 시에도 기존 설정을 적용 성공으로 오판하지 않고 롤백 또는 `pending_apply`로 유지한다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **614 passed in 50.77s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **614 passed in 50.10s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.

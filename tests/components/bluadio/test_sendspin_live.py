@@ -78,11 +78,13 @@ async def test_sendspin_end_to_end_with_service(
             assert "sendspin_local_announce" not in state["capabilities"]
             cfg = await client.request("GET", "sendspin/config")
             assert cfg["enabled"] is False
+            assert cfg["config_revision"] is None
             await client.request(
                 "PUT",
                 "sendspin/config",
                 {
                     "enabled": True,
+                    "config_revision": "live-rev-1",
                     "server": {
                         "url": "ws://ma.local:8927/sendspin",
                         "server_id": "ma-1",
@@ -97,6 +99,9 @@ async def test_sendspin_end_to_end_with_service(
                     },
                 },
             )
+            applied_cfg = await client.request("GET", "sendspin/config")
+            assert applied_cfg["config_revision"] == "live-rev-1"
+            assert "url" not in (applied_cfg.get("server") or {})
             assert module.SID in transport.connected
             # Open both main events stream (HA control subscriber) and Sendspin events stream.
             main_stream = client.events()
