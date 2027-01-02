@@ -157,6 +157,8 @@ class SendspinManager:
         self.stream_tasks = {}
         self.handled_requests = set()
         self.callbacks = []
+        self._config_lock = asyncio.Lock()
+        self._config_epoch = 0
 
     def _config(self):
         cfg = self.sessions.data.setdefault("sendspin", {})
@@ -229,14 +231,22 @@ class SendspinManager:
             )
 
     async def sync_bridge(self, bridge_id):
-        if not self.supported(bridge_id):
-            return
-        cfg = self._config()
-        if bridge_id in cfg["pending_disable"] or bridge_id in cfg["pending_apply"]:
+        async with self._config_lock:
+            if not self.supported(bridge_id):
+                return
+            cfg = self._config()
+            if (
+                bridge_id not in cfg["pending_disable"]
+                and bridge_id not in cfg["pending_apply"]
+            ):
+                return
+            epoch = self._config_epoch
             rev = cfg["revisions"].get(bridge_id) or str(uuid4())
             cfg["revisions"][bridge_id] = rev
             expected = self._build_proxy_payload(bridge_id, config_revision=rev)
             outcome = await self._reconcile_bridge_config(bridge_id, expected)
+            if self._config_epoch != epoch or cfg["revisions"].get(bridge_id) != rev:
+                return
             if outcome == "applied":
                 cfg["pending_disable"].pop(bridge_id, None)
                 cfg["pending_apply"].pop(bridge_id, None)
@@ -246,6 +256,11 @@ class SendspinManager:
                 return
             try:
                 await self._push_bridge_config(bridge_id, expected)
+                if (
+                    self._config_epoch != epoch
+                    or cfg["revisions"].get(bridge_id) != rev
+                ):
+                    return
                 cfg["pending_disable"].pop(bridge_id, None)
                 cfg["pending_apply"].pop(bridge_id, None)
                 self._clear_bridge_pending_disables(cfg, bridge_id)
@@ -363,7 +378,17 @@ class SendspinManager:
                 bridge_id,
                 config_revision=self._config()["revisions"].get(bridge_id),
             )
-        await bridge.client.request("PUT", "sendspin/config", payload)
+        resp = await bridge.client.request("PUT", "sendspin/config", payload)
+        if isinstance(resp, dict):
+            if "config_status" in resp and resp["config_status"] != "applied":
+                raise BridgeError.translated("sendspin_apply_failed")
+            if (
+                payload.get("config_revision") is not None
+                and "config_revision" in resp
+                and resp["config_revision"] != payload["config_revision"]
+            ):
+                raise BridgeError.translated("sendspin_apply_failed")
+        return resp
 
     def _schedule_start_requested(self, bridge_id, event):
         if self.sessions.closed:
@@ -393,6 +418,11 @@ class SendspinManager:
             payload_srv.get("server_id") if isinstance(payload_srv, dict) else None
         )
         if actual_sid != payload_sid:
+            return False
+        if (
+            actual.get("config_status") is not None
+            and actual.get("config_status") != "applied"
+        ):
             return False
         if payload.get("config_revision") is not None and actual.get(
             "config_revision"
@@ -425,6 +455,15 @@ class SendspinManager:
         return "unknown"
 
     async def set_server_config(self, bridge_id, *, enabled, url="", server_id=""):
+        async with self._config_lock:
+            self._config_epoch += 1
+            return await self._set_server_config_unlocked(
+                bridge_id, enabled=enabled, url=url, server_id=server_id
+            )
+
+    async def _set_server_config_unlocked(
+        self, bridge_id, *, enabled, url="", server_id=""
+    ):
         if not self.supported(bridge_id):
             raise BridgeError.translated("sendspin_not_supported")
         cfg = self._config()
@@ -486,6 +525,29 @@ class SendspinManager:
         self._notify()
 
     async def set_speaker_config(
+        self,
+        speaker_id,
+        *,
+        enabled,
+        bridge_id,
+        route_id,
+        allow_ha_preempt_sendspin=False,
+        allow_sendspin_preempt_ha=False,
+        ma_announce_entity_id=None,
+    ):
+        async with self._config_lock:
+            self._config_epoch += 1
+            return await self._set_speaker_config_unlocked(
+                speaker_id,
+                enabled=enabled,
+                bridge_id=bridge_id,
+                route_id=route_id,
+                allow_ha_preempt_sendspin=allow_ha_preempt_sendspin,
+                allow_sendspin_preempt_ha=allow_sendspin_preempt_ha,
+                ma_announce_entity_id=ma_announce_entity_id,
+            )
+
+    async def _set_speaker_config_unlocked(
         self,
         speaker_id,
         *,
@@ -1012,6 +1074,11 @@ class SendspinManager:
 
     async def cleanup_speaker(self, speaker_id):
         """Remove speaker Sendspin mapping without touching MA entities or pairings."""
+        async with self._config_lock:
+            self._config_epoch += 1
+            await self._cleanup_speaker_unlocked(speaker_id)
+
+    async def _cleanup_speaker_unlocked(self, speaker_id):
         cfg = self._config()
         old = cfg["speakers"].pop(speaker_id, None)
         if not old:
@@ -1034,6 +1101,11 @@ class SendspinManager:
         self._notify()
 
     async def cleanup_proxy(self, bridge_id):
+        async with self._config_lock:
+            self._config_epoch += 1
+            await self._cleanup_proxy_unlocked(bridge_id)
+
+    async def _cleanup_proxy_unlocked(self, bridge_id):
         cfg = self._config()
         changed = bool(cfg["servers"].pop(bridge_id, None))
         cfg["pending_disable"].pop(bridge_id, None)

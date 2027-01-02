@@ -1810,3 +1810,287 @@ async def test_url_only_server_update_lost_response_not_falsely_confirmed(
     assert actual_cfg["config_revision"] == rev3
     assert seen_urls == ["ws://new.local:8927/sendspin"]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sync_bridge_race_cannot_reenable_disabled_proxy(
+    hass: HomeAssistant, monkeypatch
+):
+    """H-R9: Serialized config_lock & epoch prevent stale sync_bridge from re-enabling A."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    bid2 = "00000000-0000-4000-8000-0000000000f2"
+    route2 = "00000000-0000-4000-8000-0000000000f4"
+    actual_cfg = {
+        BID: {
+            "enabled": False,
+            "server": None,
+            "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
+            "speakers": {},
+        },
+        bid2: {
+            "enabled": False,
+            "server": None,
+            "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
+            "speakers": {},
+        },
+    }
+    offline = set()
+    gate = asyncio.Event()
+    entered_sync_get = asyncio.Event()
+    gate_next_get = [False]
+    put_log = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        cur_bid = bid2 if "bridge2" in self.base else BID
+        cur_route = route2 if "bridge2" in self.base else ROUTE
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["bridge_id"] = cur_bid
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(
+                route_id=cur_route, connection="connected", keep_connected=True
+            )
+            return state
+        if path == "sendspin/config" and method == "GET":
+            if cur_bid == BID and gate_next_get[0]:
+                gate_next_get[0] = False
+                entered_sync_get.set()
+                await gate.wait()
+            if cur_bid in offline:
+                raise BridgeError("offline")
+            return json.loads(json.dumps(actual_cfg[cur_bid]))
+        if path == "sendspin/config" and method == "PUT":
+            spk_enabled = bool(body.get("speakers", {}).get(SID, {}).get("enabled"))
+            put_log.append((cur_bid, spk_enabled))
+            if cur_bid in offline:
+                raise BridgeError("offline")
+            actual_cfg[cur_bid] = {
+                "enabled": bool(body.get("enabled")),
+                "server": {"server_id": body["server"]["server_id"], "configured": True}
+                if body.get("server")
+                else None,
+                "config_revision": body.get("config_revision"),
+                "requested_revision": body.get("config_revision"),
+                "config_status": "applied",
+                "speakers": json.loads(json.dumps(body.get("speakers", {}))),
+            }
+            return json.loads(json.dumps(actual_cfg[cur_bid]))
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge1",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                },
+                bid2: {
+                    "address": "https://bridge2",
+                    "fingerprint": "cd" * 32,
+                    "token": "t",
+                },
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE, bid2: route2},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"], bid2: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ss: SendspinManager = entry.runtime_data.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_server_config(
+        bid2, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+
+    # Enable A fails while offline -> pending_apply[A].
+    offline.add(BID)
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+        is False
+    )
+    assert BID in ss._config()["pending_apply"]
+
+    # A recovers, background sync_bridge(A) starts and blocks inside GET.
+    offline.discard(BID)
+    gate_next_get[0] = True
+    sync_task = hass.async_create_task(ss.sync_bridge(BID))
+    await entered_sync_get.wait()
+
+    # While sync_bridge(A) is in flight, user disables A and enables B.
+    disable_task = hass.async_create_task(
+        ss.set_speaker_config(SID, enabled=False, bridge_id=BID, route_id=ROUTE)
+    )
+    await asyncio.sleep(0)
+    gate.set()
+    await sync_task
+    assert await disable_task is True
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
+        is True
+    )
+    # Final remote state MUST have A disabled and B enabled, with zero pending items.
+    assert actual_cfg[BID]["speakers"].get(SID, {}).get("enabled") is False
+    assert actual_cfg[bid2]["speakers"].get(SID, {}).get("enabled") is True
+    assert ss._config()["pending_apply"] == {}
+    assert ss._config()["pending_disable"] == {}
+    assert ss._config()["pending_speaker_disable"] == {}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_reconcile_rejects_draining_status_during_teardown(
+    hass: HomeAssistant, monkeypatch
+):
+    """S-R12 (HA side): draining/incomplete revision never satisfies disable confirmation."""
+    dev_key = V1["http"]["GET /v1/state"]["response"]["speakers"][0]["device_key"]
+    bid2 = "00000000-0000-4000-8000-0000000000f2"
+    route2 = "00000000-0000-4000-8000-0000000000f4"
+    actual_cfg = {
+        BID: {
+            "enabled": False,
+            "server": None,
+            "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
+            "speakers": {},
+        },
+        bid2: {
+            "enabled": False,
+            "server": None,
+            "config_revision": None,
+            "requested_revision": None,
+            "config_status": "applied",
+            "speakers": {},
+        },
+    }
+    draining_a = [False]
+    put_bids = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        cur_bid = bid2 if "bridge2" in self.base else BID
+        cur_route = route2 if "bridge2" in self.base else ROUTE
+        if path == "state":
+            state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+            state["bridge_id"] = cur_bid
+            state["capabilities"] = ["self_update", "sendspin"]
+            state["adapters"][0]["available"] = True
+            state["speakers"][0].update(
+                route_id=cur_route, connection="connected", keep_connected=True
+            )
+            return state
+        if path == "sendspin/config" and method == "GET":
+            return json.loads(json.dumps(actual_cfg[cur_bid]))
+        if path == "sendspin/config" and method == "PUT":
+            put_bids.append(cur_bid)
+            if cur_bid == BID and draining_a[0]:
+                # Service accepted requested_revision but teardown is still draining.
+                actual_cfg[BID]["requested_revision"] = body.get("config_revision")
+                actual_cfg[BID]["config_status"] = "draining"
+                raise BridgeError("response_lost")
+            actual_cfg[cur_bid] = {
+                "enabled": bool(body.get("enabled")),
+                "server": {"server_id": body["server"]["server_id"], "configured": True}
+                if body.get("server")
+                else None,
+                "config_revision": body.get("config_revision"),
+                "requested_revision": body.get("config_revision"),
+                "config_status": "applied",
+                "speakers": json.loads(json.dumps(body.get("speakers", {}))),
+            }
+            return json.loads(json.dumps(actual_cfg[cur_bid]))
+        return {}
+
+    async def empty_events(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty_events)
+    monkeypatch.setattr(Client, "sendspin_events", empty_events)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge1",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                },
+                bid2: {
+                    "address": "https://bridge2",
+                    "fingerprint": "cd" * 32,
+                    "token": "t",
+                },
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": dev_key,
+                    "revision": 1,
+                    "routes": {BID: ROUTE, bid2: route2},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"], bid2: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ss: SendspinManager = entry.runtime_data.sendspin
+    await ss.set_server_config(
+        BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    await ss.set_server_config(
+        bid2, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+    )
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+        is True
+    )
+    # Disable A while A reports draining -> NOT confirmed!
+    draining_a[0] = True
+    assert (
+        await ss.set_speaker_config(SID, enabled=False, bridge_id=BID, route_id=ROUTE)
+        is False
+    )
+    assert BID in ss._config()["pending_speaker_disable"][SID]
+    # Enabling B while A is still draining MUST be blocked!
+    put_bids.clear()
+    with pytest.raises(BridgeError):
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
+    assert bid2 not in put_bids
+    # Once A finishes draining and reports applied, enabling B succeeds!
+    draining_a[0] = False
+    await ss.sync_bridge(BID)
+    assert SID not in ss._config()["pending_speaker_disable"]
+    assert (
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=bid2, route_id=route2)
+        is True
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id)

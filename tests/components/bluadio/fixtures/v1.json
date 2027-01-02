@@ -2267,6 +2267,8 @@
           "enabled": false,
           "server": null,
           "config_revision": null,
+          "requested_revision": null,
+          "config_status": "applied",
           "speakers": {}
         }
       },
@@ -2281,6 +2283,8 @@
           "enabled": false,
           "server": null,
           "config_revision": null,
+          "requested_revision": null,
+          "config_status": "applied",
           "speakers": {}
         }
       },

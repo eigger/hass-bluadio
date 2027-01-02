@@ -101,6 +101,8 @@ async def test_sendspin_end_to_end_with_service(
             )
             applied_cfg = await client.request("GET", "sendspin/config")
             assert applied_cfg["config_revision"] == "live-rev-1"
+            assert applied_cfg["requested_revision"] == "live-rev-1"
+            assert applied_cfg["config_status"] == "applied"
             assert "url" not in (applied_cfg.get("server") or {})
             assert module.SID in transport.connected
             # Open both main events stream (HA control subscriber) and Sendspin events stream.

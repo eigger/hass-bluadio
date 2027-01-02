@@ -735,3 +735,13 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **614 passed in 50.77s**.
   - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **614 passed in 50.10s**.
 - **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.
+
+### PR #80 4차 독립 리뷰 조치 (H-R9, S-R12)
+
+- **H-R9 (설정 변경·동기화 직렬화 및 세대 보호):** `SendspinManager`에 `_config_lock`과 `_config_epoch`를 도입해 `set_server_config`/`set_speaker_config`/`cleanup_speaker`/`cleanup_proxy`/`sync_bridge`를 직렬화했다. `sync_bridge`가 네트워크 응답 후에도 `_config_epoch`와 `revisions[bridge_id]`가 최신인지 재검증해, 이전 동기화가 뒤늦게 해제된 프록시를 재활성화하거나 새 작업의 `pending` 기록을 지우지 못하게 차단했다.
+- **S-R12 (HA 측 완료 상태 검증):** `_push_bridge_config()`와 `_config_matches_payload()` 모두에서 `config_status == "applied"`와 `config_revision` 일치를 요구해, `draining`/`applying`/`failed` 상태에서는 비활성화 완료로 인정하거나 다음 프록시를 활성화하지 않는다. 양쪽 `v1.json`을 동기화했다.
+- **검증 (Linux Docker `python:3.14-slim`, 상대 서비스 `/svc` + `BLUADIO_TEST_SERVICE=/svc`):**
+  - `check_integration.py`, `v1.json`·`strings.json`/`translations/en.json` 일치성, `git diff --check` 통과.
+  - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 3개 파일), `pytest -q tests/components/bluadio` **616 passed in 50.01s**.
+  - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **616 passed in 49.45s**.
+- **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측.
