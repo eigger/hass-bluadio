@@ -1013,6 +1013,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             await volume_sync.set_enabled(key, new_sync)
         if (
             chain_sendspin
+            and not self.dialog_closed
+            and self.current
             and self.sid
             and self.runtime.sendspin.pairing_target(self.sid)
         ):
@@ -1290,6 +1292,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         ss = getattr(self.runtime, "sendspin", None)
         ss_dirty = False
         ss_payload = None
+        drop_route = (
+            out_in.get("remove_route") if prev["has_output"] and speaker else None
+        )
         if prev["has_sendspin"] and ss and speaker:
             defaults = prev["sendspin_defaults"]
             for field, default in defaults.items():
@@ -1298,10 +1303,12 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             if ss_dirty:
                 bid = ss_in.get("route", defaults["route"])
                 enabled = bool(ss_in.get("enabled", defaults["enabled"]))
-                if bid not in prev["sendspin_routes"] or (
-                    enabled and not ss.supported(bid)
+                if (
+                    bid not in prev["sendspin_routes"]
+                    or (enabled and not ss.supported(bid))
+                    or (drop_route and drop_route == bid)
                 ):
-                    errors["base"] = "sendspin_not_supported"
+                    errors.setdefault("base", "sendspin_not_supported")
                 else:
                     ss_payload = {
                         "enabled": enabled,
@@ -1341,12 +1348,30 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     bt_changed[field] = value
 
         if errors:
+            schema, new_snapshot, new_speaker, new_device = (
+                self._build_device_settings_schema()
+            )
+            if not schema.schema:
+                return self.async_abort(reason="gone")
+            self.original = new_speaker
+            self._settings_snapshot = new_snapshot
+            if new_device is not None:
+                self.settings_revision = new_device.get("config_revision")
             return self.async_show_form(
                 step_id="device_settings",
                 data_schema=schema,
                 errors=errors,
                 description_placeholders={"device": self.hid_label},
             )
+
+        if bt_changed:
+            pre_device = self.current_device()
+            if (
+                not pre_device
+                or type(self.settings_revision) is not int
+                or pre_device.get("config_revision") != self.settings_revision
+            ):
+                return self.async_abort(reason="settings_unavailable")
 
         speaker_changed = False
         bt_applied = False
@@ -1363,7 +1388,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 self.original = self.speakers.get(self.sid)
                 if not self.original:
                     return self.async_abort(reason="gone")
-                schema, _, _, _ = self._build_device_settings_schema()
+                schema, new_snapshot, new_speaker, new_device = (
+                    self._build_device_settings_schema()
+                )
+                self.original = new_speaker
+                self._settings_snapshot = new_snapshot
+                if new_device is not None:
+                    self.settings_revision = new_device.get("config_revision")
                 return self.async_show_form(
                     step_id="device_settings",
                     data_schema=schema,
@@ -1372,6 +1403,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 )
             speaker_changed = True
             deferred |= not synced
+            if self.dialog_closed or not self.current:
+                return self.async_abort(
+                    reason="reconfigure_successful" if synced else "deferred"
+                )
+            _, new_snapshot, speaker, _ = self._build_device_settings_schema()
+            self.original = speaker
+            self._settings_snapshot = new_snapshot
 
         # Group 2: Sendspin (apply before potential HID chaining so edits aren't lost).
         need_hid_chain = bool(
@@ -1389,7 +1427,15 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     in ("sendspin_announce_blocked", "sendspin_not_supported")
                     else "sendspin_apply_failed"
                 )
-                schema, _, _, _ = self._build_device_settings_schema()
+                schema, new_snapshot, new_speaker, new_device = (
+                    self._build_device_settings_schema()
+                )
+                if not schema.schema:
+                    return self.async_abort(reason="gone")
+                self.original = new_speaker
+                self._settings_snapshot = new_snapshot
+                if new_device is not None:
+                    self.settings_revision = new_device.get("config_revision")
                 return self.async_show_form(
                     step_id="device_settings",
                     data_schema=schema,
@@ -1398,7 +1444,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 )
             if self.dialog_closed or not self.current:
                 return self.async_abort(
-                    reason="settings_saved" if applied else "deferred"
+                    reason="settings_saved"
+                    if (applied and not deferred)
+                    else "deferred"
                 )
             sendspin_changed = True
             deferred |= not applied
@@ -1521,7 +1569,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 offline_changed = True
                 disable_queued = True
 
-        if chain_sendspin_pair:
+        if chain_sendspin_pair and not self.dialog_closed and self.current:
             return await self._start_sendspin_pair(from_settings=True)
         if disable_queued:
             return self.async_abort(reason="disable_queued")
