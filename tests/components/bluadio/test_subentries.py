@@ -391,6 +391,39 @@ async def two(hass, old):
     entry.runtime_data.bridges.pop("second", None)
 
 
+async def test_proxy_settings_show_adapter_names(hass, old, two):
+    entry = old.entry
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    radio = dict(bridge.data["adapters"][0], name="pi")
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[radio]))
+    second = dr.async_get(hass).async_get_device_by_identifier(
+        ("bluadio", "second"), entry.entry_id
+    )
+    dr.async_get(hass).async_update_device(
+        second.id, name="Bluadio second - homeassistant"
+    )
+    options = hass.config_entries.options
+    groups = hass.config_entries.subentries
+    for flow, form in (
+        (options, await options.async_init(entry.entry_id)),
+        (
+            groups,
+            await groups.async_init(
+                (entry.entry_id, "proxy"),
+                context={
+                    "source": "reconfigure",
+                    "subentry_id": group(entry, "proxy").subentry_id,
+                },
+            ),
+        ),
+    ):
+        names = form["data_schema"].schema["bridge"].container
+        assert " - pi (" in names[old.bid]
+        assert names["second"] == "Bluadio second - homeassistant (second.local)"
+        flow.async_abort(form["flow_id"])
+
+
 async def test_routes_in_the_speaker_settings(hass, old, two):
     entry = old.entry
     result = await edit(hass, entry, SID, proxy="second", remove_route="second")
@@ -1106,10 +1139,10 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
         name="Remote",
     )
     devices.async_update_device(hid_dev.id, name_by_user="Living remote")
+    retired = create_ent("switch", hid_key + "-hid", hid_dev.id, bt_sub)
     hid_ents = [
         create_ent("binary_sensor", hid_key + "-device-connection", hid_dev.id, bt_sub),
         create_ent("event", hid_key + "-hid", hid_dev.id, bt_sub),
-        create_ent("switch", hid_key + "-hid", hid_dev.id, bt_sub),
         create_ent("button", hid_key + "-device-connect", hid_dev.id, bt_sub),
     ]
 
@@ -1174,6 +1207,7 @@ async def test_upgrade_from_012_groups_preserves_devices_and_entities(hass, old)
                     entry.entry_id: {expected_sub}
                 }
 
+        assert entities.async_get(retired.entity_id) is None
         for ents, expected_sub in (
             (speaker_ents, audio_sub),
             (mic_ents, audio_sub),

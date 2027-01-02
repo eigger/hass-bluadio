@@ -2,12 +2,13 @@
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import BridgeError
 from .const import DOMAIN
-from .registry import INPUT, PROXY, device_subentry, group
+from .registry import INPUT, PROXY, device_subentry, group, optional_control
 from .update import eligible
 
 
@@ -41,6 +42,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     added_devices = set()
     added_assist = set()
     added_recovery = set()
+    registry = er.async_get(hass)
 
     def discover_devices():
         for key in sessions.data.get("bluetooth_devices", {}):
@@ -57,19 +59,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     config_subentry_id=target,
                 )
             record = sessions.data["bluetooth_devices"][key]
-            stream = sessions.device_streams.get(record["bridge_id"])
-            if (
-                key not in added_recovery
-                and record.get("group") != INPUT
-                and stream
-                and stream.supported()
-                and "output_recovery" in stream.bridge.data.get("capabilities", [])
-            ):
-                added_recovery.add(key)
-                async_add_entities(
-                    [DeviceAction(sessions, key, "restore-output")],
-                    config_subentry_id=device_subentry(sessions, record),
+            if record.get("group") != INPUT:
+                recovery = DeviceAction(sessions, key, "restore-output")
+                needed = optional_control(
+                    registry, "button", recovery.unique_id, recovery.available
                 )
+                if needed is False:
+                    added_recovery.discard(key)
+                elif needed and key not in added_recovery:
+                    recovery.rediscover = discover_devices
+                    added_recovery.add(key)
+                    async_add_entities(
+                        [recovery],
+                        config_subentry_id=device_subentry(sessions, record),
+                    )
             if key in sessions.data.get("audio_assist", {}) and key not in added_assist:
                 added_assist.add(key)
                 async_add_entities(
@@ -80,8 +83,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
 
     def reset_devices():
-        from homeassistant.helpers import entity_registry as er
-
         registry = er.async_get(hass)
         added_devices.intersection_update(
             key
@@ -228,7 +229,11 @@ class DeviceAction(ButtonEntity):
         finally:
             self.sessions.device_changed()
 
+    rediscover = None
+
     async def async_added_to_hass(self):
+        if self.rediscover and not self.available:
+            self.hass.loop.call_soon(self.rediscover)
         self.sessions.device_callbacks.append(self.async_write_ha_state)
         self.async_on_remove(
             lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)

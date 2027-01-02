@@ -28,6 +28,7 @@ from .registry import (
     device_uses_speaker,
     group,
     reconcile,
+    refresh_proxy_device_name,
     remove_proxy,
     schedule_sync,
     setup_proxies,
@@ -91,6 +92,13 @@ async def async_setup_entry(hass, entry):
     # Move registry records before loading the platforms.
     reconcile(entry.runtime_data)
     entry.async_on_unload(entry.add_update_listener(updated))
+    # Update names before speaker selects publish the same bridge report.
+    for bid, bridge in bridges.items():
+        entry.async_on_unload(
+            bridge.async_add_listener(
+                lambda bid=bid: refresh_proxy_device_name(entry.runtime_data, bid)
+            )
+        )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if entry.runtime_data.data.get("audio_assist"):
         await setup_assist_platform(hass, entry)
@@ -190,7 +198,9 @@ async def async_remove_config_entry_device(hass, entry, device):
         if ident.startswith("bluetooth:"):
             key = ident.removeprefix("bluetooth:")
             if key in records:
-                await remove_device_registration(rt, key)
+                if device_uses_speaker(rt, records[key]):
+                    raise BridgeError.translated("linked_player")
+                await remove_device_registration(rt, key, unpair=True, notify=True)
             return True
         if ident in entry.data["speakers"]:
             speaker = entry.data["speakers"][ident]
@@ -210,7 +220,7 @@ async def async_remove_config_entry_device(hass, entry, device):
             ):
                 raise BridgeError.translated("speaker_devices")
             for key in linked:
-                await remove_device_registration(rt, key)
+                await remove_device_registration(rt, key, unpair=False)
             if (
                 rt.closed
                 or entry.runtime_data is not rt
@@ -223,21 +233,20 @@ async def async_remove_config_entry_device(hass, entry, device):
     return False
 
 
-async def remove_device_registration(rt, key, *, unpair=False):
+async def remove_device_registration(rt, key, *, unpair, notify=False):
     """Keep HA's device until deletion is confirmed, including after a timeout."""
     if key in rt.device_removal_tasks:
         raise BridgeError.translated("device_remove_flow")
     rt.device_removal_tasks.add(key)
     try:
-        operation = await rt.device_registrations.queue_remove(key, unpair=unpair)
-        await rt.process_device_removal(key)
+        await rt.device_registrations.queue_remove(key, unpair=unpair)
+        await rt.process_device_removal(key, notify=notify)
     except BridgeError:
         raise BridgeError.translated("device_remove_flow") from None
     finally:
         rt.device_removal_tasks.discard(key)
     if key in rt.data.get("bluetooth_devices", {}):
         raise BridgeError.translated("device_remove_flow")
-    return operation.get("unpair_status")
 
 
 async def setup_assist_platform(hass, entry):

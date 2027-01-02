@@ -1,8 +1,52 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 · 2027-01-02
 
-- Choose ducking, fade time and volume per announcement with `announce: true` and `extra` in `media_player.play_media`. Update both Bluadio and hass-bluadio to enable these options. Pausing remains the default.
+Use `media_player.play_media` with `announce: true` and `extra.announcement_mode: duck` to lower music during speech or chimes. Pausing remains the default. Update the proxy first and then the Home Assistant integration to 0.17.0. Older proxies retain their existing behavior.
+
+`media_player.play_media`에 `announce: true`와 `extra.announcement_mode: duck`을 지정하면 안내 중 음악 볼륨을 낮춥니다. 기본값은 일시정지입니다. 프록시부터 업데이트한 뒤 HA 통합을 0.17.0으로 업데이트하세요. 구형 프록시는 기존 방식으로 동작합니다.
+
+Back up Home Assistant first. To roll back, reinstall 0.16.3 in HACS and restart HA. See the usage guide for TTS and chime examples. Tested with simulated speakers only.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 0.16.3을 다시 설치하고 HA를 재시작하세요. 사용 가이드에 TTS와 알림음 예시가 있습니다. 실물 스피커는 미검증입니다.
+
+## 0.16.3 · 2027-01-02
+
+- Recover from interrupted microphone setup when the service confirms a missing request was cancelled. Update the Bluadio service first.
+- Prevent ambiguous proxy names from routing audio to another proxy. Long labels are shortened. If an automation rejects an old name, check the intended proxy and select its current label.
+- Back up Home Assistant before updating. To roll back, reinstall 0.16.2 in HACS and restart Home Assistant. Tested with simulated devices only.
+
+- 마이크 설정 중 연결이 끊겨도 서비스가 미수신 요청의 취소를 확인하면 대기 상태를 해제합니다. Bluadio 서비스를 먼저 업데이트하세요.
+- 프록시 이름이 겹쳐 다른 출력이 선택되는 문제를 수정하고 긴 이름은 줄여 표시합니다. 자동화에서 이전 이름이 거부되면 대상 프록시를 확인하고 현재 이름으로 다시 선택하세요.
+- 업데이트 전 Home Assistant를 백업하세요. 복구하려면 HACS에서 0.16.2를 다시 설치하고 Home Assistant를 재시작하세요. 모의 장치로만 검증했습니다.
+
+## 0.16.2 · 2027-01-02
+
+- Show Bluetooth adapter names on proxy devices and in proxy settings, re-registration and speaker proxy lists. User-defined names take precedence. Update automations that compare the selector state with an old label.
+- Deleting a standalone Bluetooth device from its Home Assistant page now also requests removal of the pairing created by Bluadio. To keep it, choose **Delete device but keep pairing** in device configuration. External and potentially shared pairings are preserved.
+
+## 0.16.1 · 2027-01-01
+
+- Skip the action picker when editing devices. New input devices accept all standard inputs by default. Select only the ones to exclude.
+- Battery, physical volume, mute and approved input events retain the last reading during disconnects. Check the connection sensor before relying on a reading.
+- Output recovery and physical volume sync appear when usable. Customized entities keep their settings. Tested with simulated devices. Back up Home Assistant before updating. To roll back, reinstall 0.16.0 through HACS and restart Home Assistant.
+
+- 기기 설정에서 동작 선택 단계를 없앴습니다. 새 입력 장치는 기본으로 표준 입력 전체를 허용하며 등록할 때 제외할 키만 선택할 수 있습니다.
+- 연결이 끊겨도 배터리, 물리 음량·음소거와 승인된 입력 이벤트의 마지막 값을 표시합니다. 현재 연결 여부는 연결 센서에서 확인하세요.
+- 원래 출력 복구와 물리 음량 동기화는 사용할 수 있을 때 표시합니다. 사용자 설정은 유지합니다. 모의 장치로 검증했습니다. 업데이트 전 Home Assistant를 백업하세요. 되돌리려면 HACS에서 0.16.0을 다시 설치하고 Home Assistant를 재시작하세요.
+
+## 0.16.0 · 2027-01-01
+
+- Update the Bluadio service to 0.16.0 for 626 standard keys and buttons without the 64-control limit. Existing approvals stay unchanged. New input devices enable keys on save. Configure mouse movement and gamepad analog axes separately. Both start off.
+- Approved presses appear in HA Activity. Avoid keyboards used for passwords. Check automations for the new default `_input_event` suffix. Device settings now include back navigation. Confirm physical volume sync in Repairs on first use. Output recovery appears when needed.
+- Back up HA before upgrading. To roll back, clear expanded approvals and reinstall 0.15.0 through HACS. Tested with simulated Bluetooth devices only.
+
+- Bluadio 서비스도 0.16.0으로 업데이트하면 64개 제한 없이 표준 키와 버튼 626개를 지원합니다. 기존 승인은 유지됩니다. 마우스 이동량 토글과 게임패드 아날로그 축 다중 선택은 기본으로 꺼져 있습니다.
+
+- 장치 메뉴와 설정 폼에 이전 단계 이동을 추가했습니다. 전용 입력 장치는 별도 HID 스위치 없이 등록 설정을 저장하면 입력을 받습니다. 오디오 장치의 선택적 HID 권한은 유지합니다.
+- **업데이트 전 확인** — 허용한 키와 버튼 누름이 HA 로그북에 기록됩니다. 민감한 키보드는 등록 해제하세요. **입력 이벤트** 기본 ID가 `_input_event`로 바뀌므로 자동화 참조를 확인하세요.
+- 물리 음량 동기화의 첫 확인은 수리 화면에서 진행합니다. 출력 복구 버튼은 복구가 필요할 때 표시합니다.
+- 업데이트 전에 HA를 백업하세요. 복구하려면 확장된 승인을 해제하고 HACS에서 0.15.0을 다시 설치하세요. 모의 Bluetooth 환경에서 검증했으며 실기기는 미확인입니다.
 
 ## 0.15.0 · 2027-01-01
 

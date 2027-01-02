@@ -303,7 +303,29 @@ class AudioInputManager:
                 return
             session_id = operation.get("session_id")
             if not session_id:
-                result = await bridge.client.lookup(operation["request_id"])
+                rid = operation["request_id"]
+                try:
+                    result = await bridge.client.lookup(rid)
+                except BridgeError as err:
+                    if (
+                        err.status != 404
+                        or err.code != "not_found"
+                        or "audio_input_cancel_missing"
+                        not in bridge.data["capabilities"]
+                    ):
+                        raise
+                    # A lookup can overtake creation. Only a durable fence
+                    # against that late POST proves the request cannot run.
+                    result = await bridge.client.request(
+                        "POST",
+                        "audio-input/cancel-missing",
+                        {"request_id": rid, "device_id": operation["device_id"]},
+                    )
+                    if (
+                        result.get("request_id") != rid
+                        or result.get("status") != "cancelled"
+                    ):
+                        return
                 if result.get("kind") != "audio_input_session" or result.get(
                     "device_id"
                 ) != operation.get("device_id"):
@@ -313,8 +335,10 @@ class AudioInputManager:
                     and result.get("error_code") != "outcome_unknown"
                 ):
                     session_id = None
-                elif result.get("status") == "succeeded" and isinstance(
-                    result.get("session_id"), str
+                elif (
+                    result.get("status") == "succeeded"
+                    and isinstance(result.get("session_id"), str)
+                    and result["session_id"]
                 ):
                     session_id = result["session_id"]
                 else:

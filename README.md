@@ -15,6 +15,8 @@ Play Home Assistant music and announcements on Bluetooth speakers or wired outpu
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
+During development, update the Bluadio service first, then the Home Assistant integration. This guide covers current features. Version-specific compatibility and migration guidance will start with the first stable release.
+
 ## Requirements
 
 - **Home Assistant:** 2026.8.0 or later, with an internal URL the proxy can reach.
@@ -48,7 +50,7 @@ Devices are grouped under **Proxies**, **Audio devices** and **Input devices**.
 - **Audio devices** — Select **Add audio device** for speakers, headsets, microphones and wired outputs (USB DAC, AUX or HDMI). Put Bluetooth devices in pairing mode, select a device from the live scan list, and confirm **Use as speaker**, **Add Bluetooth features**, or both. Wired outputs and audio-only proxies register immediately after confirmation. If a wired output is missing, check **Audio → Sinks** in `wpctl status` on the proxy.
 - **Input devices** — Select **Add input device** for mice, trackballs, keyboards, remotes, gamepads and media controls. After pairing, review exclusions before saving. Keyboard input may include passwords. Relative movement is off by default.
 
-If a previous registration is still pending, reopen the matching flow and choose **Check a previous registration**. Configure roles, HID approvals, learned buttons and Assist from the gear icon (**Configure**) on **Audio devices** or **Input devices**. To remove a device, open its device page and select **Delete**.
+If a previous registration is still pending, reopen the matching flow and choose **Check a previous registration**. Configure roles, HID approvals, learned buttons and Assist from the gear icon (**Configure**) on **Audio devices** or **Input devices**. On the device page, **Delete** also removes the pairing created by Bluadio. For standalone Bluetooth devices, use **Configure → device → Delete device but keep pairing** to keep it.
 
 ## Play
 
@@ -73,9 +75,9 @@ Under **Settings → Devices & services → Bluadio → Configure**, you can opt
 
 For Assist on the same headset, explicitly allow headset profile switching in Assist settings. With a compatible proxy, a fully received, seekable track of at most 8 MiB can be paused and restored after the response; a track that was already paused stays paused. Other tracks require playback to be stopped first. If suspension fails, the player may remain paused: resume it yourself or stop playback and start Assist again. If output recovery fails, reconnect the original headset and use **Restore original output** when available; start playback yourself afterward. Check an unconfirmed recovery request on the proxy before retrying.
 
-After you verify the device volume behavior yourself, enable **I verified physical volume for this device**. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
+Lower the volume and turn on **Sync physical volume** while playing or paused. Confirm the first request in **Settings → System → Repairs** without changing outputs. Previously verified devices keep their consent. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
 
-For optional mouse and trackball movement, update to service 0.15.0 and integration 0.14.0 or later. From integration 0.15.0, approved key codes can appear in HA state, restore snapshots and automation traces. Disable HID input on sensitive keyboards. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
+Saving a new **Input device** enables standard keys, buttons, the D-pad and wheel. Use **Keys and buttons** to exclude controls. Enable mouse or trackball movement and analog gamepad axes separately. **Allowed key and button presses are logged in HA Activity.** Do not connect keyboards used for passwords. See [feature settings and diagnostics](GUIDE.md#feature-settings-and-diagnostics).
 
 <!-- hass-standards:support:start -->
 ## Support

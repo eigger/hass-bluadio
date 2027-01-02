@@ -87,6 +87,7 @@ class Sessions:
         self.seen = set()
         self.device_removal_tasks = set()
         self.device_disable_tasks = set()
+        self.volume_switches = {}
         self.closed = False
         self.retired = False
 
@@ -254,11 +255,11 @@ class Sessions:
                 found[key] = bid, latest
         return found
 
-    def proxy_name(self, bid):
-        return proxy_name(self.hass, self.entry, bid)
+    def proxy_name(self, bid, *, include_adapters=False):
+        return proxy_name(self.hass, self.entry, bid, include_adapters=include_adapters)
 
-    def proxy_choice(self, bid):
-        return proxy_choice(self.hass, self.entry, bid)
+    def proxy_choice(self, bid, *, adapter=None):
+        return proxy_choice(self.hass, self.entry, bid, adapter=adapter)
 
     async def load(self):
         try:

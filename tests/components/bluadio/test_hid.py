@@ -124,9 +124,14 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
     )
     event_id = registry.async_get_entity_id("event", "bluadio", key + "-hid")
     assert event_id and registry.async_get(event_id).device_id == old.device.id
+    assert event_id.endswith("_input_event")
     entity = hass.data["event"].get_entity(event_id)
     assert entity.extra_restore_state_data is None
     assert {"event_type", "control", "value"} <= entity._unrecorded_attributes
+    logs = []
+    stop_logs = hass.bus.async_listen(
+        "logbook_entry", lambda event: logs.append(event.data)
+    )
     details = []
     unsub = hass.bus.async_listen(
         HID_EVENT, lambda event: details.append(dict(event.data))
@@ -152,6 +157,8 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         and "value" not in hass.states.get(event_id).attributes
     )
     assert len(details) == 1 and details[0]["control"] == "key_f1"
+    assert len(logs) == 1 and logs[0]["entity_id"] == event_id
+    assert "F1" in logs[0]["message"]
     from homeassistant.helpers.restore_state import async_get as restore_data
 
     saved = next(
@@ -172,6 +179,8 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         assert await stream.process(payload)
         await hass.async_block_till_done()
         assert hass.states.get(event_id).attributes["event_type"] == "release"
+        assert len(logs) == 1
+        stop_logs()
         assert len(details) == 1  # Recorder would store detail, so do not publish it.
         hass.data[DATA_INSTANCE].exclude_event_types.add(HID_EVENT)
         payload["sequence"] = 4
@@ -220,9 +229,22 @@ async def test_approved_hid_switch_and_private_events(hass, old, contract, monke
         device["input_allowlist"] = controls
         await rt.hid.handle(old.bid, payload)
         epoch = device["connection_epoch"]
+        last_event = hass.states.get(event_id).state
+        device["connected"] = False
+        rt.device_changed()
+        assert hass.states.get(event_id).state == last_event
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        device["connected"] = True
         device["connection_epoch"] = "new"
         rt.device_changed()
+        assert hass.states.get(event_id).state == last_event
+        assert hass.states.get(event_id).attributes["control"] == "key_f1"
+        device["connected"] = False
+        device["input_allowlist"] = []
+        rt.device_changed()
         assert "control" not in hass.states.get(event_id).attributes
+        device["input_allowlist"] = controls
+        device["connected"] = True
         device["connection_epoch"] = epoch
         await rt.hid.handle(old.bid, payload)
         assert hass.states.get(event_id).attributes["control"] == "key_f1"
@@ -717,3 +739,29 @@ async def test_hid_disable_keeps_uncertain_rejected_operation_blocked():
     assert pending["submitted"] is True and pending["request_id"] == "uncertain"
     assert pending["rejected"] == "busy" and pending["next_hid"] is True
     assert sessions.data["hid_enabled"]["key"] is False
+
+
+async def test_input_id_migration_preserves_custom_ids_and_conflicts(hass, old):
+    from custom_components.bluadio.event import migrate_input_id
+
+    registry = er.async_get(hass)
+
+    def create(key, name):
+        return registry.async_get_or_create(
+            "event",
+            "bluadio",
+            key + "-hid",
+            suggested_object_id=name,
+            device_id=old.device.id,
+        )
+
+    original = create("first", "my_room_approved_input")
+    custom = create("custom", "desk_shortcut")
+    conflict = create("other", "my_room_input_event")
+    migrate_input_id(hass, "first")
+    assert registry.async_get(original.entity_id).id == original.id
+    registry.async_remove(conflict.entity_id)
+    migrate_input_id(hass, "first")
+    migrate_input_id(hass, "custom")
+    assert registry.async_get("event.my_room_input_event").id == original.id
+    assert registry.async_get(custom.entity_id).id == custom.id

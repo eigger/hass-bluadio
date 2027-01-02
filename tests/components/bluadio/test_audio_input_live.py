@@ -185,6 +185,18 @@ async def test_microphone_with_service_and_fake_source(
             assert not sessions.data["audio_input_pending"]
             from uuid import uuid4
 
+            if "audio_input_cancel_missing" in bridge.data["capabilities"]:
+                missing = {"request_id": str(uuid4()), "device_id": record["device_id"]}
+                sessions.data["audio_input_pending"][key] = {
+                    **missing,
+                    "bridge_id": bridge.bridge_id,
+                }
+                await manager.reconcile(key)
+                assert key not in sessions.data["audio_input_pending"]
+                assert (await client.lookup(missing["request_id"]))[
+                    "status"
+                ] == "cancelled"
+
             unclaimed = await client.request(
                 "POST",
                 "audio-input/sessions",

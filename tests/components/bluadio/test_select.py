@@ -23,7 +23,10 @@ async def test_choosing_a_proxy(hass, old, two):
     assert record.unique_id == SID + "-proxy"
     assert record.entity_category is EntityCategory.CONFIG
     assert record.config_subentry_id == group(entry, "audio").subentry_id
-    first, second = (entry.runtime_data.proxy_name(b) for b in (old.bid, "second"))
+    first, second = (
+        entry.runtime_data.proxy_name(b, include_adapters=True)
+        for b in (old.bid, "second")
+    )
     assert state.attributes["options"] == ["auto", first, second]
     assert state.state == "auto" and via(hass, entry) is None
 
@@ -42,6 +45,35 @@ async def test_choosing_a_proxy(hass, old, two):
     await settled(hass, entry)
     assert entry.data["speakers"][SID]["fixed"] is None
     assert source(hass).state == "auto" and via(hass, entry) is None
+
+
+async def test_proxy_adapter_labels_and_legacy_selection(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    base = f"Bluadio {old.bid[:8]}"
+    radio = bridge.data["adapters"][0]
+    old.peer.state["adapters"] = [dict(radio, name="pi")]
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[dict(radio, name="pi")]))
+    assert source(hass).attributes["options"] == [
+        "auto",
+        base + " - pi",
+        "Bluadio second",
+    ]
+    await choose(hass, base)
+    await settled(hass, entry)
+    assert source(hass).state == base + " - pi"
+    old.peer.state["adapters"] = [dict(radio, name="homeassistant")]
+    bridge.async_set_updated_data(
+        dict(bridge.data, adapters=[dict(radio, name="homeassistant")])
+    )
+    assert source(hass).state == base + " - homeassistant"
+    with pytest.raises(HomeAssistantError):
+        await choose(hass, base + " - pi")
+    assert entry.data["speakers"][SID]["fixed"] == old.bid
+    await choose(hass, "auto")
+    await choose(hass, base + " - homeassistant")
+    assert entry.data["speakers"][SID]["fixed"] == old.bid
 
 
 async def test_choice_needs_an_idle_speaker(hass, old, two):
@@ -192,3 +224,49 @@ async def test_codec_choice_is_refused_at_once_while_pairing(hass, old, two):
     del rt.data["pending"][key]
     assert err.value.translation_key == "output_pairing"
     assert entry.data["speakers"][SID].get("output_preference", "auto") == "auto"
+
+
+@pytest.mark.parametrize("suffix", ["", " - old-adapter"])
+async def test_previous_name_cannot_route_to_another_proxy(hass, old, two, suffix):
+    entry = old.entry
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    base = f"Bluadio {old.bid[:8]}{suffix}"
+    other = find_device(entry.runtime_data, "second")
+    dr.async_get(hass).async_update_device(other.id, name_by_user=base)
+    radio = bridge.data["adapters"][0]
+    bridge.async_set_updated_data(dict(bridge.data, adapters=[dict(radio, name="pi")]))
+    assert base not in source(hass).attributes["options"]
+    with pytest.raises(HomeAssistantError):
+        await choose(hass, base)
+    assert entry.data["speakers"][SID].get("fixed") is None
+    await choose(hass, "[second] " + base)
+    assert entry.data["speakers"][SID]["fixed"] == "second"
+
+
+async def test_removed_proxy_label_is_reserved(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    other = find_device(entry.runtime_data, "second")
+    stale = "Bluadio deadbeef - previous"
+    dr.async_get(hass).async_update_device(other.id, name_by_user=stale)
+    entry.runtime_data.bridges[old.bid].async_update_listeners()
+    assert stale not in source(hass).attributes["options"]
+    with pytest.raises(HomeAssistantError):
+        await choose(hass, stale)
+    assert entry.data["speakers"][SID].get("fixed") is None
+
+
+async def test_long_adapter_names_fit_state(hass, old, two):
+    entry = old.entry
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    radio = bridge.data["adapters"][0]
+    radios = [dict(radio, adapter_id=c, name=c * 120) for c in "xy"]
+    old.peer.state["adapters"] = radios
+    bridge.async_set_updated_data(dict(bridge.data, adapters=radios))
+    option = source(hass).attributes["options"][1]
+    assert len(option) == 255
+    await choose(hass, option)
+    await settled(hass, entry)
+    assert source(hass).state == option

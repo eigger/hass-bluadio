@@ -131,6 +131,37 @@ def device_group(runtime, record):
     return INPUT
 
 
+def optional_control(registry, domain, uid, active):
+    """Keep temporary controls out of the device page when there is no action."""
+    entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+    if not entity_id:
+        # An add may still be queued. Its completion rechecks availability.
+        return True if active else None
+    item = registry.async_get(entity_id)
+    if not active and not item.translation_key:
+        # Leave migrated registry entries untouched until first actual use.
+        return False
+    if item.hidden_by is er.RegistryEntryHider.INTEGRATION:
+        item = registry.async_update_entity(entity_id, hidden_by=None)
+    if active:
+        return True
+    if (
+        item.disabled_by
+        or item.hidden_by
+        or item.name
+        or item.icon
+        or any(isinstance(alias, str) for alias in item.aliases)
+        or item.labels
+        or item.area_id
+        or item.categories
+        or item.options
+    ):
+        # A customized control keeps its registry identity and availability checks.
+        return True
+    registry.async_remove(entity_id)
+    return False
+
+
 def device_subentry(runtime, record):
     """Group by device family, independently of enabled roles."""
     return ensure_group(runtime, device_group(runtime, record))
@@ -180,19 +211,55 @@ def default_name(bid):
     return "Bluadio " + bid[:8]
 
 
-def proxy_name(hass, entry, bid):
+def proxy_name(hass, entry, bid, *, include_adapters=False):
     """The name the user gave the proxy, or its default name."""
     device = dr.async_get(hass).async_get_device_by_identifier(
         (DOMAIN, bid), entry.entry_id
     )
-    return (device and device.name_by_user) or default_name(bid)
+    if device and device.name_by_user:
+        return device.name_by_user
+    base = default_name(bid)
+    if include_adapters and device and (device.name or "").startswith(base + " - "):
+        return device.name
+    return base
 
 
-def proxy_choice(hass, entry, bid):
+def proxy_choice(hass, entry, bid, *, adapter=None):
     """The name in a form, with the address that tells the devices apart."""
-    name = proxy_name(hass, entry, bid)
+    name = proxy_name(hass, entry, bid, include_adapters=adapter is None)
     config = entry.data["bridges"].get(bid)
-    return f"{name} ({proxy_label(config['address'])})" if config else name
+    if config:
+        name = f"{name} ({proxy_label(config['address'])})"
+    return f"{name} · {adapter}" if adapter else name
+
+
+def proxy_device_name(bridge, previous=None):
+    """Show radio names on the device without duplicating them in pickers."""
+    base = default_name(bridge.bridge_id)
+    if not bridge.last_update_success or not bridge.data:
+        return previous if previous and previous.startswith(base + " - ") else base
+    names = sorted(
+        {
+            name.strip()
+            for adapter in bridge.data.get("adapters", [])
+            if adapter.get("transport") != "local"
+            and isinstance(name := adapter.get("name"), str)
+            and name.strip()
+        }
+    )
+    return base + " - " + ", ".join(names) if names else base
+
+
+def refresh_proxy_device_name(runtime, bid):
+    bridge = runtime.bridges.get(bid)
+    if not bridge or not bridge.last_update_success:
+        return
+    registry = dr.async_get(runtime.hass)
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, bid), runtime.entry.entry_id
+    )
+    if device and device.name != (name := proxy_device_name(bridge, device.name)):
+        registry.async_update_device(device.id, name=name)
 
 
 def setup_proxies(runtime):
@@ -209,12 +276,13 @@ def setup_proxies(runtime):
             target,
             [(domain, bid + suffix) for domain, suffix in PROXY_MEMBERS],
         )
+        existing = find_device(runtime, bid)
         dr.async_get(runtime.hass).async_get_or_create(
             config_entry_id=runtime.entry.entry_id,
             config_subentry_id=target,
             identifiers={(DOMAIN, bid)},
             model="Proxy",
-            name=default_name(bid),
+            name=proxy_device_name(runtime.bridges[bid], existing and existing.name),
         )
 
 

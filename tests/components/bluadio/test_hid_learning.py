@@ -436,8 +436,9 @@ async def test_learning_flow_requires_confirmation(hass, old, contract, monkeypa
         {"name": "Renamed", "actions": ["long_press"], "delete": True},
     )
     assert form["step_id"] == "delete_button"
+    assert rt.data["hid_buttons"][key]
     fail_delete = True
-    done = await flow.async_configure(form["flow_id"], {"confirm": True})
+    done = await flow.async_configure(form["flow_id"], {})
     assert done["reason"] == "button_cleanup_pending"
     assert rt.data["hid_buttons"][key] == []
     assert "key_f1" not in rt.data["hid_controls"][key]

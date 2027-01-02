@@ -1,5 +1,6 @@
 """Physical volume observations never alter the active playback gain."""
 
+import asyncio
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
@@ -117,8 +118,11 @@ async def test_volume_and_mute_are_separate_from_player(
     assert not await stream.process(event)
     assert hass.states.get(volume_id).state == "100.0"
     stream.invalidate()
-    assert hass.states.get(volume_id).state == "unavailable"
-    assert hass.states.get(mute_id).state == "unavailable"
+    assert hass.states.get(volume_id).state == "100.0"
+    assert hass.states.get(mute_id).state == "off"
+    from custom_components.bluadio.volume import physical_volume_state
+
+    assert physical_volume_state(rt, key) is None
     sent.assert_not_awaited()
 
     async def finish_removal(_key):
@@ -247,3 +251,126 @@ def test_identical_device_ids_on_two_proxies_keep_separate_volume():
     assert physical_volume_state(sessions, "two/did")["volume"] == 0.9
     sessions.device_streams["one"].devices["did"]["avrcp_volume"]["volume"] = 0
     assert physical_volume_state(sessions, "two/did")["volume"] == 0.9
+
+
+async def test_consent_and_recovery_lifecycle(hass, old, contract, monkeypatch):
+    import pytest
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.bluadio.api import BridgeError
+    from custom_components.bluadio.repairs import async_create_fix_flow
+
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    rt = entry.runtime_data
+    bridge = rt.bridges[old.bid]
+    bridge.data["capabilities"] = [
+        "bluetooth_devices",
+        "avrcp",
+        "device_volume",
+        "output_recovery",
+    ]
+    bridge.data["scopes"] = ["control"]
+    device = deepcopy(
+        contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
+    )
+    device.update(
+        speaker_id=SID,
+        enabled_features=["avrcp"],
+        connected=True,
+        profile_transition="idle",
+    )
+    device["avrcp_volume"].update(volume=0.5, available=True, write_enabled=True)
+    key = old.bid + "/" + device["device_id"]
+    rt.data.setdefault("bluetooth_devices", {})[key] = {
+        "bridge_id": old.bid,
+        "device_id": device["device_id"],
+        "device_key": device["device_key"],
+        "adapter_id": device["adapter_id"],
+        "speaker_id": SID,
+    }
+    rt.data.setdefault("avrcp_modes", {})[key] = "event"
+    stream = rt.device_streams[old.bid]
+    stream.snapshot({"devices": [device]})
+    rt.device_changed()
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    uid = key + "-device-restore-output"
+    assert not registry.async_get_entity_id("button", "bluadio", uid)
+    assert not registry.async_get_entity_id(
+        "switch", "bluadio", key + "-physical-volume-verified"
+    )
+    assert key not in rt.volume_switches
+    owner = {"lease_id": "old"}
+    target = ({}, rt.players[SID], owner, {"connection_epoch": "one"})
+    monkeypatch.setattr(
+        "custom_components.bluadio.volume.available_target", lambda *_: target
+    )
+    rt.device_changed()
+    await hass.async_block_till_done()
+    switch = rt.volume_switches[key]
+    assert switch.available and not switch.is_on
+    with pytest.raises(BridgeError, match=".*") as exc:
+        await switch.async_turn_on()
+    assert exc.value.translation_key == "volume_consent"
+    issue = ir.async_get(hass).async_get_issue("bluadio", switch.issue_id)
+    flow = await async_create_fix_flow(hass, switch.issue_id, issue.data)
+    flow.hass, flow.handler, flow.issue_id = hass, "bluadio", switch.issue_id
+    assert (await flow.async_step_init())["step_id"] == "confirm"
+    target[3]["connection_epoch"] = "two"
+    assert (await flow.async_step_confirm({}))["reason"] == "volume_changed"
+    assert not rt.data.get("volume_verified", {}).get(key)
+    assert not ir.async_get(hass).async_get_issue("bluadio", switch.issue_id)
+    current = stream.devices[device["device_id"]]
+    current["profile_transition"] = "restore_failed"
+    stream.capture_states[device["device_id"]] = (False, None)
+    rt.device_changed()
+    await hass.async_block_till_done()
+    button = registry.async_get_entity_id("button", "bluadio", uid)
+    assert button and registry.async_get(button).hidden_by is None
+    current["profile_transition"] = "idle"
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get(button) is None
+    with pytest.raises(BridgeError):
+        await switch.async_turn_on()
+    issue_id = switch.issue_id
+    issue = ir.async_get(hass).async_get_issue("bluadio", issue_id)
+    flow = await async_create_fix_flow(hass, issue_id, issue.data)
+    flow.hass, flow.handler, flow.issue_id = hass, "bluadio", issue_id
+    async with rt.locks[target[1].key]:
+        confirming = asyncio.create_task(flow.async_step_confirm({}))
+        await asyncio.sleep(0)
+        assert not confirming.done()
+        monkeypatch.setattr(
+            "custom_components.bluadio.volume.available_target", lambda *_: None
+        )
+        rt.device_changed()
+        await hass.async_block_till_done()
+    assert (await confirming)["reason"] == "volume_changed"
+    assert not ir.async_get(hass).async_get_issue("bluadio", issue_id)
+    assert key not in rt.volume_switches
+    assert not registry.async_get_entity_id(
+        "switch", "bluadio", key + "-physical-volume-sync"
+    )
+    current["profile_transition"] = "restore_failed"
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get(button).hidden_by is None
+    registry.async_update_entity(button, name="Headset recovery")
+    current["profile_transition"] = "idle"
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get(button).name == "Headset recovery"
+    assert hass.states.get(button).state == "unavailable"
+    registry.async_update_entity(button, name=None)
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get(button) is None
+    current["profile_transition"] = "restore_failed"
+    rt.device_changed()
+    current["profile_transition"] = "idle"
+    rt.device_changed()
+    await hass.async_block_till_done()
+    assert registry.async_get(button) is None

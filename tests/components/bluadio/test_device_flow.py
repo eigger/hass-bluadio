@@ -1,7 +1,7 @@
 """Exercise device approval through the real Home Assistant subentry flow."""
 
 from copy import deepcopy
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -209,6 +209,7 @@ async def test_input_scan_pin_configuration_and_device_removal(
                 enabled_features=body["enabled_features"],
                 input_allowlist=body["input_allowlist"],
                 pointer_interval_ms=body.get("pointer_interval_ms", 250),
+                gesture_controls=body.get("gesture_controls", []),
             )
             return device
         if path == "pairings/job":
@@ -216,7 +217,7 @@ async def test_input_scan_pin_configuration_and_device_removal(
         if path == "devices/" + device["device_id"]:
             if method == "DELETE":
                 assert kwargs["params"]["unpair"] == ("true" if status else "false")
-                device["unpair_status"] = status
+                device["unpair_status"] = status or "not_requested"
                 sent.append("delete")
             return device
         raise AssertionError((method, path))
@@ -261,31 +262,23 @@ async def test_input_scan_pin_configuration_and_device_removal(
     form = await flow.async_configure(fid, {})
     assert form["step_id"] == "roles"
     fields = form["data_schema"].schema
-    assert set(fields) == {"hid_input", "excluded"}
-    assert form["data_schema"]({}) == {"hid_input": True, "excluded": []}
-    mouse = [
-        "btn_left",
-        "btn_right",
-        "btn_middle",
-        "btn_side",
-        "btn_extra",
-        "rel_wheel",
-    ]
+    assert form["data_schema"]({}) == {"excluded": []}
+    from custom_components.bluadio.hid_keys import KEY_NAMES
+
+    mouse = [*KEY_NAMES.values(), "rel_wheel", "abs_hat0x", "abs_hat0y"]
     assert fields["excluded"].config["options"] == mouse
-    assert fields["excluded"].config["translation_key"] == "hid_control"
-    assert (await flow.async_configure(fid, {"excluded": mouse}))["errors"] == {
-        "excluded": "select_controls"
-    }
-    assert (await flow.async_configure(fid, {"excluded": ["btn_right"]}))[
+    initial = ["key_f1"] if status is None else []
+    assert (await flow.async_configure(fid, {"excluded": initial}))[
         "reason"
     ] == "settings_saved"
-    assert rt.data["hid_controls"][key] == [k for k in mouse if k != "btn_right"]
+    assert rt.data["hid_controls"][key] == [k for k in mouse if k not in initial]
     assert rt.data["hid_enabled"][key]
     assert len(sent) == 1
     rt.device_streams[old.bid].snapshot({"devices": [device]})
     await hass.async_block_till_done()
     entities = er.async_get(hass)
     assert not entities.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    assert not entities.async_get_entity_id("switch", "bluadio", key + "-hid")
     assert rt.data["bluetooth_devices"][key]["group"] == "input"
     for kind in ("audio", "input"):
         sub = group(entry, kind)
@@ -298,11 +291,15 @@ async def test_input_scan_pin_configuration_and_device_removal(
         assert (SID in options) == (kind == "audio")
         if kind == "input":
             fid = form["flow_id"]
+            menu = await flow.async_configure(fid, {"device": key})
+            assert "roles" not in menu["menu_options"]
+            back = await flow.async_configure(fid, {"next_step_id": "reconfigure"})
+            assert back["step_id"] == "reconfigure"
             await flow.async_configure(fid, {"device": key})
             controls = await flow.async_configure(fid, {"next_step_id": "hid_controls"})
             assert controls["data_schema"]({}) == {
-                "excluded": ["btn_right"],
-                "additional": [],
+                "excluded": initial,
+                "pointer_motion": False,
                 "pointer_interval_ms": 250,
             }
             assert (
@@ -310,16 +307,71 @@ async def test_input_scan_pin_configuration_and_device_removal(
                     fid,
                     {
                         "excluded": [],
-                        "additional": ["rel_motion"],
+                        "pointer_motion": True,
                         "pointer_interval_ms": 100,
                     },
                 )
             )["reason"] == "settings_saved"
             assert device["pointer_interval_ms"] == 100
             assert rt.data["hid_controls"][key] == [*mouse, "rel_motion"]
+            rt.data.setdefault("hid_buttons", {})[key] = [{"control": "btn_left"}]
+            for excluded in [mouse, []]:
+                form = await flow.async_init(
+                    (entry.entry_id, kind),
+                    context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+                )
+                fid = form["flow_id"]
+                await flow.async_configure(fid, {"device": key})
+                settings = await flow.async_configure(
+                    fid, {"next_step_id": "hid_controls"}
+                )
+                assert settings["data_schema"]({})["pointer_motion"] == bool(excluded)
+                result = await flow.async_configure(
+                    fid, {"excluded": excluded, "pointer_motion": False}
+                )
+                assert result["reason"] == "settings_saved"
+                assert rt.data["hid_enabled"][key] == (not excluded)
+                assert device["gesture_controls"] == ([] if excluded else ["btn_left"])
+            del rt.data["hid_buttons"][key]
+            device["hid"]["subtype"] = "gamepad"
+            for before, after in [([], ["abs_x", "abs_ry"]), (["abs_x", "abs_ry"], [])]:
+                form = await flow.async_init(
+                    (entry.entry_id, kind),
+                    context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+                )
+                fid = form["flow_id"]
+                await flow.async_configure(fid, {"device": key})
+                axes_form = await flow.async_configure(
+                    fid, {"next_step_id": "hid_controls"}
+                )
+                schema = axes_form["data_schema"]
+                assert schema({})["analog_axes"] == before
+                assert "pointer_motion" not in schema.schema
+                assert "pointer_interval_ms" not in schema.schema
+                selector = schema.schema["analog_axes"]
+                assert selector.config["multiple"]
+                assert set(selector.config["options"]) == {
+                    "abs_x",
+                    "abs_y",
+                    "abs_z",
+                    "abs_rx",
+                    "abs_ry",
+                    "abs_rz",
+                }
+                result = await flow.async_configure(
+                    fid, {"excluded": [], "analog_axes": after}
+                )
+                assert result["reason"] == "settings_saved"
+                assert rt.data["hid_controls"][key] == [
+                    *mouse,
+                    *after,
+                ]
+            device["hid"]["subtype"] = None
             continue
         flow.async_abort(form["flow_id"])
-    if status:
+    notify = Mock()
+    monkeypatch.setattr(rt, "_notify_unpair", notify)
+    if not status:
         form = await flow.async_init(
             (entry.entry_id, "input"),
             context={
@@ -330,12 +382,13 @@ async def test_input_scan_pin_configuration_and_device_removal(
         fid = form["flow_id"]
         await flow.async_configure(fid, {"device": key})
         confirm = await flow.async_configure(fid, {"next_step_id": "remove_device"})
-        assert confirm["data_schema"]({}) == {"unpair": False}
-        assert (await flow.async_configure(fid, {"unpair": True}))[
-            "reason"
-        ] == "unpair_" + status
+        assert confirm["data_schema"]({}) == {}
+        assert len(sent) == 1
+        assert (await flow.async_configure(fid, {}))["reason"] == "device_removed"
+        notify.assert_not_called()
     else:
         assert (await remove(hass, entry, "bluetooth:" + key))["success"]
+        notify.assert_called_once_with(status)
     assert sent[1:] == ["delete"]
     assert key not in rt.data["bluetooth_devices"]
     assert SID in entry.data["speakers"] and len(entry.subentries) == 3
@@ -357,6 +410,12 @@ async def test_pending_registration_blocks_shared_delete_before_cleanup(
             "device_key": old.record["device_key"],
         }
     }
+    from custom_components.bluadio import BridgeError, async_remove_config_entry_device
+
+    stale = Mock(identifiers={("bluadio", "bluetooth:" + key)})
+    with pytest.raises(BridgeError) as exc:
+        await async_remove_config_entry_device(hass, entry, stale)
+    assert exc.value.translation_key == "linked_player"
     rt.data["device_registrations"] = {
         "pending": {"body": {"device_key": old.record["device_key"]}}
     }
@@ -400,6 +459,26 @@ def test_input_flow_translation_keys_present():
         assert aborts <= set(section["abort"]), filename
 
 
+def test_standalone_removal_menu_is_consistent():
+    """Audio and input share one explicit keep-pairing action without a toggle."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
+    for filename in ("strings.json", "translations/en.json", "translations/ko.json"):
+        groups = json.loads((root / filename).read_text(encoding="utf-8"))[
+            "config_subentries"
+        ]
+        audio, inputs = (groups[name]["step"] for name in ("audio", "input"))
+        confirmation = audio["remove_device"]
+        assert confirmation == inputs["remove_device"]
+        assert "data" not in confirmation
+        for steps in (audio, inputs):
+            menu = steps["manage"]["menu_options"]
+            assert menu["remove_device"] == confirmation["title"]
+            assert menu["hid_controls"] == audio["hid_controls"]["title"]
+
+
 def test_hid_defaults_and_labels():
     import json
     from pathlib import Path
@@ -410,8 +489,18 @@ def test_hid_defaults_and_labels():
     assert len(keys) == 64 and all(k.startswith("key_") for k in keys)
     assert "rel_wheel" in default_controls({"name": "Bluetooth Trackball"})
     pads = default_controls({"hid": {"subtype": "gamepad"}})
-    assert "btn_south" in pads and "abs_x" in pads
+    assert "btn_south" in pads and "abs_x" not in pads
     assert "btn_left" not in pads and not any(k.startswith("key_") for k in pads)
+    expanded = default_controls(
+        {
+            "standard_hid_keys": True,
+            "name": "Wireless Controller",
+            "hid": {"subtype": None},
+        }
+    )
+    assert {"abs_hat0x", "abs_hat0y"} <= set(expanded)
+    assert {"key_0", "key_kp1", "key_leftctrl", "key_f24", "btn_south"} <= set(expanded)
+    assert not {"abs_x", "rel_motion"}.intersection(expanded)
     for lang in ("ko", "en"):
         path = (
             Path(__file__).resolve().parents[3]

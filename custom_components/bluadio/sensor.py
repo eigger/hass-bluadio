@@ -18,7 +18,7 @@ from .registry import (
     proxy_label,
     speaker_device,
 )
-from .volume import physical_volume_state, valid_volume
+from .volume import physical_volume_state, valid_volume, volume_observation_allowed
 
 ERRORS = (
     "adapter_unavailable",
@@ -158,6 +158,8 @@ class DeviceBattery(SensorEntity):
         self._attr_unique_id = key + "-battery"
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
+    _last_percentage = None
+
     @property
     def native_value(self):
         record = self.sessions.data.get("bluetooth_devices", {}).get(self.key)
@@ -168,22 +170,22 @@ class DeviceBattery(SensorEntity):
             .get(self.key, {})
             .get("battery", False)
         ):
+            self._last_percentage = None
             return None
         stream = self.sessions.device_streams.get(record["bridge_id"])
-        if (
-            not stream
-            or not stream.available
-            or not stream.supported()
-            or "battery" not in stream.bridge.data.get("capabilities", [])
-        ):
-            return None
+        if not stream or not stream.available or not stream.bridge.last_update_success:
+            return self._last_percentage
         device = stream.devices.get(record["device_id"])
         if (
-            not isinstance(device, dict)
-            or device.get("connected") is not True
+            not stream.supported()
+            or "battery" not in stream.bridge.data.get("capabilities", [])
+            or not isinstance(device, dict)
             or not supports_device_battery(device)
         ):
+            self._last_percentage = None
             return None
+        if device.get("connected") is not True:
+            return self._last_percentage
         battery = device.get("battery")
         epoch = device.get("connection_epoch")
         if (
@@ -193,9 +195,11 @@ class DeviceBattery(SensorEntity):
             or battery.get("connection_epoch") != epoch
             or battery.get("available") is not True
         ):
-            return None
+            return self._last_percentage
         value = battery.get("percentage")
-        return value if type(value) is int and 0 <= value <= 100 else None
+        if type(value) is int and 0 <= value <= 100:
+            self._last_percentage = value
+        return self._last_percentage
 
     @property
     def available(self):
@@ -226,11 +230,17 @@ class PhysicalVolume(SensorEntity):
         self._attr_unique_id = key + "-physical-volume"
         self._attr_device_info = DeviceConnection(sessions, key).device_info
 
+    _last_value = None
+
     @property
     def native_value(self):
         report = physical_volume_state(self.sessions, self.key)
         value = report.get("volume") if report else None
-        return round(value * 100, 1) if valid_volume(value) else None
+        if valid_volume(value):
+            self._last_value = round(value * 100, 1)
+        elif not volume_observation_allowed(self.sessions, self.key):
+            self._last_value = None
+        return self._last_value
 
     @property
     def available(self):
