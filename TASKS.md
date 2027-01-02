@@ -754,3 +754,18 @@ M1–M5 검증 기록
   - 현재 HA (`requirements_test.txt`): `pip check`, `ruff check`, `ruff format --check`(변경 2개 파일), `pytest -q tests/components/bluadio` **617 passed in 52.20s**.
   - 최소 HA (`requirements_test_min.txt`): `pip check`, `pytest -q tests/components/bluadio` **617 passed in 47.99s**.
 - **후속 범위:** `S-R11`(부분 `stream/clear`의 PipeWire 미래 프레임 회수), 실시간 동기화·자연 종료·포맷 변경, 실제 HA 화면·MA 페어링·TTS·Bluetooth 실측. 원격 `Bluadio cross tests`는 서비스 PR #71(`main`) 병합 후 재실행해야 한다.
+
+### Sendspin 재생 수명 주기 교차 시험과 양쪽 구현 검토
+
+- [x] 서비스 PR #72(`115e9ca`)와 HA `ad71693` 기반 작업본에서 자연 종료 시 마지막 청크 처리 후 idle, 48→44.1kHz 전환 중 동일 임대·재생 유지, 시각 동기화 상실 시 오류·출력 종료를 확인했다. HA Sessions의 실제 갱신 주기만 0.15초로 줄여 종료 후 소유권, 저장 기록, 갱신 작업, 기한 정리를 확인했다. 실제 HTTPS와 WebSocket, HA Player 상태 속성을 사용하고 서버 시계·오디오·무선 장치는 모의 구현을 사용했다.
+- WSL에서 `BLUADIO_TEST_SERVICE=../bluadio PYTHONPATH=.:../bluadio/src python -m pytest tests/components/bluadio/test_sendspin*.py -q` 실행. HA 2026.8.0과 2026.10.4 각각 28건 통과. 서비스 origin/main(`bf9c3c7`) 대조 실행에서는 기존 교차 시험 1건 통과, 새 3건 실패. 원격 교차 시험은 서비스 main을 사용하므로 #72 반영 후 재확인한다.
+- [x] 임시 진단에서 재현한 순번 누락, 전용 채널 단절 후 준비 상태 유지, 이전 곡 제목 잔존을 수정했다. 교차 시험에 구독자 추가, 각 채널 단절·복귀, 소유권 불확실·메타데이터 소실·자연 종료 시 진행률 정리를 포함했다. 동일한 곡 정보가 반복되어도 HA의 진행 시각을 변경하지 않는다.
+- [x] 서비스 재연결 오류 해제와 시작 거절 후 참여 불가 전파를 검증했다. 양쪽 공개 API는 유지했다. 서비스 후속 변경까지 반영한 작업본이 필요하다. 원격 교차 시험은 상대 저장소 main을 사용한다.
+- [x] 양방향 선점 검토. [Sendspin 규격 10.21](https://github.com/Sendspin/spec#1021-server--client-groupupdate)의 그룹 ID·이름·재생 상태와 aiosendspin 14.0.2 모델만으로 구성원 수를 검증할 수 없다. HA의 MA 엔티티 정보는 관측 후 바뀔 수 있다. 현재 단일 대상 증명이 없으면 자동 선점과 그룹 제어를 차단한다. 향후 서버에서 대상과 그룹 변경 여부를 실행 순간에 확인할 수 있을 때 조건부 전환을 검토한다.
+- [ ] 실제 HA 화면, MA 페어링·그룹 동작·안내 방송, PipeWire·Bluetooth 장시간 동기화와 출력 경로는 미검증이다.
+
+검증은 WSL의 양쪽 로컬 작업본으로 진행했다. MA 서버·무선 장치·오디오 출력은 모의 구현이다.
+
+- 서비스 Python 3.14.7, aiosendspin 14.0.2에서 `python -m pytest -q` 628건 통과(Sendspin 38건 포함). `ruff check src tests`, `ruff format --check src tests`, `mypy src` 통과.
+- HA 2026.8.0과 2026.10.4에서 `BLUADIO_TEST_SERVICE=../bluadio PYTHONPATH=.:../bluadio/src python -m pytest -q tests/components/bluadio` 각각 627건 통과(Sendspin 교차 시험 11건 포함). `ruff check custom_components tests`, `ruff format --check custom_components tests` 통과.
+- 독립 정적 리뷰에서 이전 거절 보고와 신규 시작 간 경합, 상태 보고 대기 상한 누락을 발견해 수정했다. 재검토에서 추가 차단 결함은 발견되지 않았다.

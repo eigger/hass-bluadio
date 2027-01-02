@@ -83,6 +83,8 @@ Saving a new **Input device** enables standard keys, buttons, the D-pad and whee
 
 Sendspin is **disabled by default** on both the proxy and Home Assistant and never auto-enables on upgrade. Under **Configure**, select **Sendspin automatic switching** on a supported proxy to register an approved server (`ws://` or `wss://` URL and server ID). Then configure each speaker in **Audio devices → Configure → device → Sendspin automatic switching** with a single approved route. Idle server connections hold no playback lease. Bidirectional preemption defaults to **off**; when enabled, switching stops existing playback and never auto-resumes if it fails. Group playback, unknown scope, paused playback, announcements, calls, draining states, and routes without `keep_connected` remain protected. While Sendspin is active, use Music Assistant for transport control; individual volume/mute still targets only that speaker. Direct TTS announcements are blocked unless you explicitly approve a non-circular single-speaker Music Assistant entity. Disabling or removing Sendspin keeps existing Bluetooth pairings and Music Assistant entities intact.
 
+The current Sendspin client cannot verify the number of group members. Even with preemption enabled, it leaves existing playback running. To switch sources, stop playback in the original app, wait for the speaker to become idle, then start in the other app. If a start request fails, check the connection between Home Assistant and the proxy and wait until the speaker is ready before trying again.
+
 <!-- hass-standards:support:start -->
 ## Support
 
