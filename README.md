@@ -15,6 +15,8 @@ Play Home Assistant music and announcements on Bluetooth speakers or wired outpu
 <!-- hass-standards:badges:end -->
 <!-- hass-standards:header:end -->
 
+During development, update the Bluadio service first, then the Home Assistant integration. This guide covers current features. Version-specific compatibility and migration guidance will start with the first stable release.
+
 ## Requirements
 
 - **Home Assistant:** 2026.8.0 or later, with an internal URL the proxy can reach.
@@ -75,7 +77,7 @@ For Assist on the same headset, explicitly allow headset profile switching in As
 
 Lower the volume and turn on **Sync physical volume** while playing or paused. Confirm the first request in **Settings → System → Repairs** without changing outputs. Previously verified devices keep their consent. On a supported active Bluetooth output, **Sync physical volume** selects the device volume control for that playback session. Start at a low volume. The switch preserves the current gain when selecting the control; mute remains a separate player control. If a change cannot be confirmed, stop playback before starting a new session. Hardware behavior has not yet been verified.
 
-For optional mouse and trackball movement, update to service 0.15.0 and integration 0.14.0 or later. Saving registration settings enables input on dedicated input devices. **Allowed key and button presses are logged in HA Activity.** Do not connect keyboards used for passwords. Review exclusions before upgrading and update automations that reference the previous event entity ID. See [compatibility and diagnostics](GUIDE.md#compatibility-and-diagnostics).
+Saving a new **Input device** enables standard keys, buttons, the D-pad and wheel. Use **Keys and buttons** to exclude controls. Enable mouse or trackball movement and analog gamepad axes separately. **Allowed key and button presses are logged in HA Activity.** Do not connect keyboards used for passwords. See [feature settings and diagnostics](GUIDE.md#feature-settings-and-diagnostics).
 
 <!-- hass-standards:support:start -->
 ## Support
