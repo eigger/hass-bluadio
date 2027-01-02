@@ -107,6 +107,8 @@ class Sessions:
         """Notify device entities and discovery after a confirmed state change."""
         if audio := getattr(self, "audio_input", None):
             audio.device_changed()
+        if volume_sync := getattr(self, "volume_sync", None):
+            volume_sync.schedule()
         for callback in tuple(self.device_callbacks):
             callback()
         self.schedule_device_cleanup()
@@ -446,7 +448,11 @@ class Sessions:
                     "device_key": key,
                     "revision": 1,
                     "routes": {},
-                    "keep_connected": not pending.get("output_type"),
+                    "keep_connected": (
+                        False
+                        if pending.get("output_type")
+                        else pending.get("keep_connected", True)
+                    ),
                     **(
                         {"output_type": pending["output_type"]}
                         if pending.get("output_type")
@@ -471,8 +477,6 @@ class Sessions:
             link(self, sid)
             if first and hasattr(self, "add"):
                 self.add(sid)
-            if first and hasattr(self, "add_switch"):
-                self.add_switch(sid)
             if first:
                 for add in self.adders[SPEAKER]:
                     add(sid)

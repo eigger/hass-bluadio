@@ -60,6 +60,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.adapter_id = None
         self.selected = None
         self.include_device = False
+        self.keep_connected = True
         self.auto_reconnect = False
         self.sid = None
         self.request_id = None
@@ -67,6 +68,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.waiting = False
         self.dialog_closed = False
         self.candidates = {}
+        self.local_candidates = {}
         self.settings_key = None
         self.settings_revision = None
         self.hid_label = None
@@ -160,9 +162,11 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             description_placeholders={"code": self.pair_code or ""},
         )
 
-    async def _start_speaker_pair(self, bid, c):
+    async def _start_speaker_pair(self, bid, c, *, keep_connected_opt=True):
         self.pair_task = self.entry.async_create_background_task(
-            self.hass, self.run_pair(bid, c, c["name"]), "Bluadio pairing"
+            self.hass,
+            self.run_pair(bid, c, c["name"], keep_connected_opt=keep_connected_opt),
+            "Bluadio pairing",
         )
         return await self.async_step_pairing()
 
@@ -195,6 +199,12 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         fields = {
             vol.Required("name", default=speaker["name"]): str,
         }
+        if not speaker.get("output_type"):
+            fields[
+                vol.Required(
+                    "keep_connected", default=speaker.get("keep_connected", True)
+                )
+            ] = bool
         if len(speaker["routes"]) > 1:
             names = {bid: self.runtime.proxy_choice(bid) for bid in speaker["routes"]}
             auto = {"auto": self.text("Automatic", "자동"), **names}
@@ -220,7 +230,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         # Select a radio only when more than one path is available. Legacy
         # audio-only proxies still use their original multi-proxy live list.
         bridges = {
-            bid: b for bid, b in self.runtime.bridges.items() if b.last_update_success
+            bid: b
+            for bid, b in self.runtime.bridges.items()
+            if b.last_update_success and bid not in self.runtime.removing
         }
         capable = {
             bid
@@ -229,12 +241,35 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         }
         if self.family == INPUT and not capable:
             return self.async_abort(reason="unsupported")
-        if capable or user_input:
+        if self.family == AUDIO:
+            if capable or user_input:
+                proxies = {
+                    bid: self.runtime.proxy_choice(bid)
+                    for bid, b in bridges.items()
+                    if b.data.get("adapters")
+                }
+                if len(proxies) > 1 and user_input is None:
+                    self.rt = self.runtime
+                    return self.async_show_form(
+                        step_id="discover",
+                        data_schema=vol.Schema(
+                            {vol.Required("proxy"): vol.In(proxies)}
+                        ),
+                    )
+                if not proxies:
+                    return self.async_abort(reason="no_adapter")
+                choice = user_input.get("proxy") if user_input else next(iter(proxies))
+                if choice not in proxies:
+                    return self.async_abort(reason="no_adapter")
+                self.bridge_id = choice
+                self.adapter_id = None
+                self.device_scan = choice in capable
+        elif capable or user_input:
             paths = {}
             for bid, bridge in bridges.items():
                 for adapter in bridge.data.get("adapters", []):
                     radio = bid in capable and adapter.get("transport") != "local"
-                    if self.family == INPUT and not radio:
+                    if not radio:
                         continue
                     aid = adapter["adapter_id"]
                     label = adapter.get("name") or aid
@@ -266,12 +301,119 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         return await self._scan_step_user()
 
     def scan_body(self, bridge):
-        if not self.adapter_id:
-            return {}
-        body = {"adapter_id": self.adapter_id}
         if self.device_scan:
-            body["scope"] = "devices"
-        return body
+            body = {"scope": "devices"}
+            if self.adapter_id:
+                body["adapter_id"] = self.adapter_id
+            return body
+        if self.adapter_id:
+            return {"adapter_id": self.adapter_id}
+        return {}
+
+    async def _scan_wired(self, bridge, wired_ids):
+        """Query local wired outputs on this proxy so they appear alongside BT devices."""
+        found = {}
+        failed = None
+        any_ok = False
+        for aid in wired_ids:
+            post = self.hass.async_create_background_task(
+                bridge.client.request("POST", "scans", {"adapter_id": aid}),
+                "Bluadio wired scan request",
+            )
+            post.add_done_callback(lambda t: t.cancelled() or t.exception())
+            self.open[post] = bridge
+            try:
+                scan_id = (await asyncio.shield(post))["scan_id"]
+                path = "scans/" + quote(scan_id, safe="")
+                async with asyncio.timeout(self.scan_timeout):
+                    while True:
+                        result = await bridge.client.request("GET", path)
+                        for c in result.get("candidates", []):
+                            if (
+                                isinstance(c, dict)
+                                and c.get("capability") == "local_output"
+                                and c.get("output_type")
+                                and all(
+                                    c.get(k)
+                                    for k in ("device_key", "candidate_id", "scan_id")
+                                )
+                            ):
+                                item = dict(
+                                    c,
+                                    adapter_id=c.get("adapter_id") or aid,
+                                    name=c.get("name") or c["output_type"],
+                                    address_suffix=c.get("address_suffix") or "?",
+                                )
+                                found[
+                                    f"{bridge.bridge_id}/{item['adapter_id']}/{item['device_key']}"
+                                ] = (bridge.bridge_id, item)
+                        if result.get("status") != "running":
+                            break
+                        await asyncio.sleep(self.scan_interval)
+                if result.get("status") == "completed":
+                    any_ok = True
+                elif failed is None:
+                    failed = "scan_failed"
+            except BridgeError as err:
+                if failed is None:
+                    failed = "scan_busy" if err.status == 409 else "scan_failed"
+            except (AttributeError, KeyError, TypeError, TimeoutError):
+                if failed is None:
+                    failed = "scan_failed"
+            finally:
+                self.open.pop(post, None)
+        if any_ok or not wired_ids:
+            prefix = f"{bridge.bridge_id}/"
+            removed = {k for k in self.local_candidates if k.startswith(prefix)}
+            if removed:
+                self.local_candidates = {
+                    k: v for k, v in self.local_candidates.items() if k not in removed
+                }
+                self.found -= removed
+                self.fresh -= removed
+        if found:
+            self.local_candidates.update(found)
+            self.fresh.update(found)
+            self.publish()
+        return None if any_ok else failed
+
+    async def scan_one(self, bridge, again=True):
+        if (
+            self.family == AUDIO
+            and self.bridge_id is not None
+            and self.adapter_id is None
+            and self.device_scan
+        ):
+            adapters = bridge.data.get("adapters", [])
+            wired_ids = [
+                a["adapter_id"]
+                for a in adapters
+                if a.get("transport") == "local" and a.get("available", True)
+            ]
+            bt_ids = [
+                a["adapter_id"] for a in adapters if a.get("transport") != "local"
+            ]
+            wired_reason = None
+            if wired_ids:
+                wired_reason = await self._scan_wired(bridge, wired_ids)
+            else:
+                prefix = f"{bridge.bridge_id}/"
+                removed = {k for k in self.local_candidates if k.startswith(prefix)}
+                if removed:
+                    self.local_candidates = {
+                        k: v
+                        for k, v in self.local_candidates.items()
+                        if k not in removed
+                    }
+                    self.found -= removed
+                    self.fresh -= removed
+            if not bt_ids:
+                return wired_reason
+            bt_reason = await super().scan_one(bridge, again=again)
+            if bt_reason and any(k in self.local_candidates for k in self.options()):
+                return None
+            return bt_reason
+        return await super().scan_one(bridge, again=again)
 
     def scan_candidates(self):
         if self.bridge_id is None:
@@ -281,12 +423,18 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return {}
         if self.scan_body(bridge).get("scope") == "devices":
             return {
-                k: pair for k, pair in self.candidates.items() if self.accepts(pair[1])
+                **self.local_candidates,
+                **{
+                    k: pair
+                    for k, pair in self.candidates.items()
+                    if self.accepts(pair[1])
+                },
             }
         return {
             k: (bid, c)
             for k, (bid, c) in super().scan_candidates().items()
-            if bid == self.bridge_id and c["adapter_id"] == self.adapter_id
+            if bid == self.bridge_id
+            and (self.adapter_id is None or c["adapter_id"] == self.adapter_id)
         }
 
     def accepts(self, c):
@@ -319,7 +467,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         if self.scan_body(bridge).get("scope") != "devices":
             return await super().seen(bridge, candidates)
         self.candidates = {
-            f"{bridge.bridge_id}/{self.adapter_id}/{c['device_key']}": (
+            f"{bridge.bridge_id}/{c['adapter_id']}/{c['device_key']}": (
                 bridge.bridge_id,
                 dict(
                     c,
@@ -329,7 +477,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 ),
             )
             for c in candidates
-            if c.get("adapter_id") == self.adapter_id
+            if isinstance(c.get("adapter_id"), str)
+            and c["adapter_id"]
+            and (self.adapter_id is None or c.get("adapter_id") == self.adapter_id)
             and c.get("capability") in ("a2dp_sink", "bluetooth_device", "unknown")
             and isinstance(c.get("detected_capabilities", []), list)
             and all(isinstance(cap, str) for cap in c.get("detected_capabilities", []))
@@ -372,6 +522,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 fields[
                     vol.Required("speaker", default=c["capability"] == "a2dp_sink")
                 ] = bool
+            if can_play and not speaker:
+                fields[vol.Required("keep_connected", default=True)] = bool
             if can_play and not self.output_only:
                 fields[
                     vol.Required("features", default=c["capability"] != "a2dp_sink")
@@ -393,6 +545,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         self.include_device = (
             user_input.get("features", not can_play) and not self.output_only
         )
+        self.keep_connected = bool(user_input.get("keep_connected", True))
         self.auto_reconnect = (
             self.family == INPUT and user_input.get("reconnect") is True
         )
@@ -400,7 +553,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         if user_input.get("speaker") and can_play:
             if user_input.get("display_pin"):
                 return self.async_abort(reason="speaker_pin")
-            return await self._start_speaker_pair(bid, c)
+            return await self._start_speaker_pair(
+                bid, c, keep_connected_opt=self.keep_connected
+            )
         if not self.include_device:
             return self.async_abort(reason="cancelled")
         return await self.register_device()
@@ -740,6 +895,24 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     != "off",
                 )
             ] = bool
+        rec = self.runtime.data.get("bluetooth_devices", {}).get(self.settings_key)
+        bridge = self.runtime.bridges.get(rec["bridge_id"]) if rec else None
+        if (
+            self.family == AUDIO
+            and rec
+            and device_uses_speaker(self.runtime, rec)
+            and "avrcp" in caps
+            and bridge
+            and "device_volume" in bridge.data.get("capabilities", [])
+        ):
+            fields[
+                vol.Required(
+                    "physical_volume_sync",
+                    default=self.runtime.data.get("volume_sync_enabled", {}).get(
+                        self.settings_key, False
+                    ),
+                )
+            ] = bool
         return fields
 
     async def async_step_roles(self, user_input=None):
@@ -813,33 +986,55 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         choices = self.role_choices
         key = self.settings_key
         mode = None
+        current_mode = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
+        current_sync = self.runtime.data.get("volume_sync_enabled", {}).get(key) is True
+        new_sync = choices.get("physical_volume_sync")
         if "avrcp" in choices:
-            mode = self.runtime.data.get("avrcp_modes", {}).get(key, "off")
             mode = (
-                ("control" if mode == "control" else "event")
+                ("control" if current_mode == "control" else "event")
                 if choices["avrcp"]
                 else "off"
             )
+        if choices.get("avrcp") is False:
+            new_sync = False if current_sync else None
+        elif new_sync is True and current_mode == "off" and mode is None:
+            mode = "event"
+        needs_configure = (
+            any(k in choices for k in ("audio_input", "hid_input", "avrcp"))
+            or mode is not None
+            or controls is not None
+            or interval is not None
+        )
+        disabled_sync_first = False
+        volume_sync = getattr(self.runtime, "volume_sync", None)
         try:
-            if choices.get("audio_input") is False:
-                await self.runtime.audio_input.stop(key)
-            if choices.get("hid_input") is False and (
-                task := getattr(self.runtime, "hid_learning_tasks", {}).get(key)
-            ):
-                task.cancel()
-            await self.runtime.device_registrations.configure(
-                key,
-                self.settings_revision,
-                "battery" in device["enabled_features"],
-                device.get("reconnect_policy") == "auto",
-                mode,
-                hid_controls=controls,
-                hid_enabled=choices.get("hid_input"),
-                pointer_interval_ms=interval,
-                audio_input_enabled=choices.get("audio_input"),
-            )
+            if new_sync is False and mode == "off" and volume_sync is not None:
+                await volume_sync.set_enabled(key, False)
+                disabled_sync_first = True
+            if needs_configure:
+                if choices.get("audio_input") is False:
+                    await self.runtime.audio_input.stop(key)
+                if choices.get("hid_input") is False and (
+                    task := getattr(self.runtime, "hid_learning_tasks", {}).get(key)
+                ):
+                    task.cancel()
+                await self.runtime.device_registrations.configure(
+                    key,
+                    self.settings_revision,
+                    "battery" in device["enabled_features"],
+                    device.get("reconnect_policy") == "auto",
+                    mode,
+                    hid_controls=controls,
+                    hid_enabled=choices.get("hid_input"),
+                    pointer_interval_ms=interval,
+                    audio_input_enabled=choices.get("audio_input"),
+                )
         except BridgeError:
+            if disabled_sync_first and current_sync and volume_sync is not None:
+                await volume_sync.set_enabled(key, True, apply=False)
             return self.async_abort(reason="settings_unknown")
+        if new_sync is not None and not disabled_sync_first and volume_sync is not None:
+            await volume_sync.set_enabled(key, new_sync)
         return self.async_abort(reason="settings_saved")
 
     async def async_step_connection(self, user_input=None):
@@ -879,7 +1074,18 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         if not device or type(self.settings_revision) is not int:
             return self.async_abort(reason="settings_unavailable")
         if user_input is not None:
+            volume_sync = getattr(self.runtime, "volume_sync", None)
+            disable_sync = (
+                user_input.get("avrcp_mode") == "off"
+                and self.runtime.data.get("volume_sync_enabled", {}).get(
+                    self.settings_key
+                )
+                is True
+                and volume_sync is not None
+            )
             try:
+                if disable_sync:
+                    await volume_sync.set_enabled(self.settings_key, False)
                 await self.runtime.device_registrations.configure(
                     self.settings_key,
                     self.settings_revision,
@@ -890,6 +1096,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                     user_input.get("avrcp_mode"),
                 )
             except BridgeError:
+                if disable_sync:
+                    await volume_sync.set_enabled(self.settings_key, True, apply=False)
                 return self.async_abort(reason="settings_unknown")
             return self.async_abort(reason="settings_saved")
         fields = {
@@ -1217,7 +1425,11 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                         in ("sendspin_announce_blocked", "sendspin_not_supported")
                         else "sendspin_apply_failed"
                     )
-        keep = "on" if speaker.get("keep_connected") else "off"
+        keep = (
+            "on"
+            if (not speaker.get("output_type") and speaker.get("keep_connected", True))
+            else "off"
+        )
         fields = {
             vol.Required("enabled", default=bool(current.get("enabled", False))): bool,
             vol.Required("route", default=default_route): vol.In(routes),
@@ -1247,26 +1459,52 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
     async def async_step_offline_settings(self, user_input=None):
         if not self.current:
             return self.async_abort(reason="not_loaded")
+        sync_on = (
+            self.family == AUDIO
+            and self.runtime.data.get("volume_sync_enabled", {}).get(self.settings_key)
+            is True
+        )
         if user_input is None:
+            fields = {
+                vol.Optional("battery", default=False): bool,
+                vol.Optional("reconnect", default=False): bool,
+                vol.Optional("avrcp", default=False): bool,
+            }
+            if self.family == AUDIO:
+                fields[vol.Optional("audio_input", default=False)] = bool
+            if sync_on:
+                fields[vol.Optional("physical_volume_sync", default=False)] = bool
             return self.async_show_form(
                 step_id="offline_settings",
-                data_schema=vol.Schema(
-                    {
-                        vol.Optional("battery", default=False): bool,
-                        vol.Optional("reconnect", default=False): bool,
-                        vol.Optional("avrcp", default=False): bool,
-                    }
-                ),
+                data_schema=vol.Schema(fields),
             )
+        disable_sync = bool(user_input.get("physical_volume_sync", False))
+        remote_fields = (
+            user_input.get("battery", False),
+            user_input.get("reconnect", False),
+            user_input.get("avrcp", False),
+            user_input.get("audio_input", False),
+        )
+        if disable_sync and not any(remote_fields):
+            if volume_sync := getattr(self.runtime, "volume_sync", None):
+                await volume_sync.set_enabled(self.settings_key, False, apply=False)
+            return self.async_abort(reason="settings_saved")
         try:
             await self.runtime.device_registrations.queue_disable(
                 self.settings_key,
                 user_input.get("battery", False),
                 user_input.get("reconnect", False),
                 user_input.get("avrcp", False),
+                audio_input=user_input.get("audio_input", False),
             )
         except BridgeError:
             return self.async_abort(reason="settings_unknown")
+        if (
+            disable_sync
+            and not user_input.get("avrcp", False)
+            and (volume_sync := getattr(self.runtime, "volume_sync", None))
+        ):
+            await volume_sync.set_enabled(self.settings_key, False, apply=False)
         return self.async_abort(reason="disable_queued")
 
     async def async_step_assist_settings(self, user_input=None):

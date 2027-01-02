@@ -25,7 +25,6 @@ INPUT = "input"
 # Everything on a speaker's device page, as platform and unique ID suffix.
 MEMBERS = (
     ("media_player", ""),
-    ("switch", "-keep-connected"),
     ("select", "-proxy"),
     ("select", "-output-preference"),
     ("binary_sensor", "-bluetooth"),
@@ -50,9 +49,6 @@ DEVICE_MEMBERS = (
     ("event", "-avrcp"),
     ("event", "-hid"),
     ("switch", "-hid"),
-    ("switch", "-microphone"),
-    ("switch", "-physical-volume-verified"),
-    ("switch", "-physical-volume-sync"),
     ("button", "-device-connect"),
     ("button", "-device-disconnect"),
     ("button", "-device-restore-output"),

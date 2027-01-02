@@ -122,18 +122,8 @@
       }
     },
     "switch": {
-      "keep_connected": {
-        "default": "mdi:bluetooth-connect",
-        "state": {
-          "off": "mdi:bluetooth-off"
-        }
-      },
       "hid_input": {
         "default": "mdi:keyboard"
-      },
-      "physical_volume_sync": {"default": "mdi:volume-high"},
-      "microphone": {
-        "default": "mdi:microphone-settings"
       }
     },
     "event": {

@@ -350,11 +350,10 @@ async def test_microphone_platforms_default_off_and_show_confirmed_capture(
     )
     await hass.async_block_till_done()
     registry = er.async_get(hass)
-    switch_id = registry.async_get_entity_id("switch", "bluadio", key + "-microphone")
+    assert not registry.async_get_entity_id("switch", "bluadio", key + "-microphone")
     sensor_id = registry.async_get_entity_id(
         "binary_sensor", "bluadio", key + "-microphone-capturing"
     )
-    assert hass.states.get(switch_id).state == "off"
     assert hass.states.get(sensor_id).state == "off"
     writes = []
 
@@ -369,8 +368,12 @@ async def test_microphone_platforms_default_off_and_show_confirmed_capture(
         return deepcopy(device)
 
     monkeypatch.setattr(bridge.client, "request", request)
-    await hass.services.async_call(
-        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    await rt.device_registrations.configure(
+        key,
+        device["config_revision"],
+        "battery" in device["enabled_features"],
+        device.get("reconnect_policy") == "auto",
+        audio_input_enabled=True,
     )
     assert writes and "audio_input" in writes[0]["enabled_features"]
     assert not rt.data.get("audio_input_pending")

@@ -1,7 +1,5 @@
-"""Per-speaker keep-connected switch behavior and legacy cleanup."""
+"""Removed switches stay absent, legacy entities clean up, and keep_connected works in output settings."""
 
-from homeassistant.const import EntityCategory
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.bluadio.registry import group
@@ -10,7 +8,11 @@ from .test_pairing import rig  # noqa: F401
 from .test_subentries import SID, edit, old, settled  # noqa: F401
 
 
-async def test_keep_connected_switch_on_speaker_and_sync(hass, old, monkeypatch):  # noqa: F811
+async def test_keep_connected_configured_in_output_settings_and_no_switches(
+    hass,
+    old,  # noqa: F811
+    monkeypatch,
+):
     entry, peer = old.entry, old.peer
     patches = []
     respond = peer.respond
@@ -24,58 +26,64 @@ async def test_keep_connected_switch_on_speaker_and_sync(hass, old, monkeypatch)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await settled(hass, entry)
 
-    (switch,) = hass.states.async_all("switch")
-    assert switch.state == "on"
-    entities = er.async_get(hass)
-    record = entities.async_get(switch.entity_id)
-    assert record.unique_id == SID + "-keep-connected"
-    assert record.entity_category is EntityCategory.CONFIG
-    assert record.config_subentry_id == group(entry, "audio").subentry_id
-    assert dr.async_get(hass).async_get(record.device_id).identifiers == {
-        ("bluadio", SID)
-    }
-
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True
-    )
-    await settled(hass, entry)
-    assert hass.states.get(switch.entity_id).state == "off"
-    assert entry.data["speakers"][SID]["keep_connected"] is False
-    assert patches and patches[-1]["keep_connected"] is False
-
-    # Speaker settings no longer hold it, and saving them keeps the switch as it is.
-    peer.state["speakers"][0]["keep_connected"] = False
-    peer.state["speakers"][0]["name_revision"] = patches[-1]["name_revision"]
-    result = await edit(hass, entry, SID, name="New room")
-    assert result["reason"] == "reconfigure_successful"
-    await settled(hass, entry)
-    assert hass.states.get(switch.entity_id).state == "off"
-    assert patches[-1]["keep_connected"] is False
-
-    # Turning off via switch and then back on via service call.
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": switch.entity_id}, blocking=True
-    )
-    await hass.services.async_call(
-        "switch", "turn_on", {"entity_id": switch.entity_id}, blocking=True
-    )
-    await settled(hass, entry)
-    assert hass.states.get(switch.entity_id).state == "on"
-    assert patches[-1]["keep_connected"] is True
-
-
-async def test_keep_connected_switch_removed_with_speaker(hass, old, remove):  # noqa: F811
-    entry = old.entry
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await settled(hass, entry)
-    assert len(hass.states.async_all("switch")) == 1
-    assert (await remove(hass, entry, SID))["success"]
-    await settled(hass, entry)
+    # No keep_connected, microphone, or physical_volume_sync switch entities are created.
     assert not hass.states.async_all("switch")
     entities = er.async_get(hass)
     assert not entities.async_get_entity_id(
         "switch", "bluadio", SID + "-keep-connected"
     )
+
+    result = await edit(hass, entry, SID, name="Room", keep_connected=False)
+    assert result["reason"] == "reconfigure_successful"
+    await settled(hass, entry)
+    assert entry.data["speakers"][SID]["keep_connected"] is False
+    assert patches and patches[-1]["keep_connected"] is False
+
+    # Renaming without touching keep_connected preserves False.
+    peer.state["speakers"][0]["keep_connected"] = False
+    peer.state["speakers"][0]["name_revision"] = patches[-1]["name_revision"]
+    result = await edit(hass, entry, SID, name="New room")
+    assert result["reason"] == "reconfigure_successful"
+    await settled(hass, entry)
+    assert entry.data["speakers"][SID]["keep_connected"] is False
+    assert patches[-1]["keep_connected"] is False
+
+    # Re-enabling keep_connected via output settings syncs True.
+    peer.state["speakers"][0]["name_revision"] = patches[-1]["name_revision"]
+    result = await edit(hass, entry, SID, name="New room", keep_connected=True)
+    assert result["reason"] == "reconfigure_successful"
+    await settled(hass, entry)
+    assert entry.data["speakers"][SID]["keep_connected"] is True
+    assert patches[-1]["keep_connected"] is True
+
+
+async def test_legacy_removed_switches_are_cleaned_up_on_setup(hass, old):  # noqa: F811
+    entry = old.entry
+    entities = er.async_get(hass)
+    key = old.bid + "/dev-1"
+    removed = [
+        entities.async_get_or_create(
+            "switch", "bluadio", SID + "-keep-connected", config_entry=entry
+        ),
+        entities.async_get_or_create(
+            "switch", "bluadio", key + "-microphone", config_entry=entry
+        ),
+        entities.async_get_or_create(
+            "switch", "bluadio", key + "-physical-volume-sync", config_entry=entry
+        ),
+        entities.async_get_or_create(
+            "switch", "bluadio", key + "-physical-volume-verified", config_entry=entry
+        ),
+    ]
+    kept = entities.async_get_or_create(
+        "switch", "bluadio", key + "-hid", config_entry=entry
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    for item in removed:
+        assert entities.async_get(item.entity_id) is None
+    assert entities.async_get(kept.entity_id) is not None
+    assert group(entry, "audio") is not None
 
 
 async def test_no_proxy_switch_created(hass, rig):  # noqa: F811
