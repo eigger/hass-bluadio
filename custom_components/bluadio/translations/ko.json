@@ -425,7 +425,7 @@
         },
         "sendspin_settings": {
           "title": "Sendspin 자동 전환 설정",
-          "description": "현재 블루투스 연결 유지 설정: {keep_connected}. 선점을 허용하면 전환 시 기존 재생이 중단되며 실패해도 자동으로 복원되지 않습니다. 그룹 재생·일시정지·안내 방송·통화는 보호됩니다.",
+          "description": "현재 블루투스 연결 유지 설정: {keep_connected}. 로컬 안내 방송을 지원하는 프록시는 Sendspin 재생 중 음악을 자동으로 낮추고 TTS·알림음을 혼합합니다. 현재 Sendspin 규격은 단일 스피커 범위를 증명할 수 없어 선점과 MA 위임 옵션은 기본으로 숨깁니다.",
           "data": {
             "enabled": "이 스피커에 Sendspin 사용",
             "route": "승인된 수신 프록시 (단일 경로)",

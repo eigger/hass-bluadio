@@ -455,3 +455,93 @@ async def test_progress_anchor_and_metadata_cleanup(playing, loss):
     assert player.media_title is None and player.media_artist is None
     assert player.media_position is None and player.media_position_updated_at is None
     assert player.media_duration is None
+
+
+async def test_live_artwork_and_volume_echo_and_delay(playing):
+    """Cross-project test: album art HTTP fetch, volume echo fix, and A2DP delay."""
+    live = playing
+    jpeg = b"\xff\xd8\xff\xe0" + b"\x22" * 48
+    live.cbs["artwork"](0, jpeg)
+    await live.receive("sendspin.state_changed")
+    assert live.player.media_image_hash is not None
+    img, ctype = await live.player.async_get_media_image()
+    assert img == jpeg and ctype == "image/jpeg"
+
+    # Clearing artwork removes it from both HA and proxy HTTP endpoint.
+    live.cbs["artwork_clear"]()
+    await live.receive("sendspin.state_changed")
+    assert live.player.media_image_hash is None
+    assert await live.player.async_get_media_image() == (None, None)
+
+    # Volume echo regression: HA 20% -> server 80% -> server 20% ends at 20%.
+    await live.client.request(
+        "POST",
+        f"sendspin/speakers/{live.module.SID}/commands",
+        {"command": "volume_set", "volume": 0.2},
+    )
+    live.cbs["server_command"]({"command": "volume", "volume": 80})
+    await live.receive("sendspin.state_changed")
+    live.cbs["server_command"]({"command": "volume", "volume": 20})
+    await live.receive("sendspin.state_changed")
+    state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
+    assert state["volume"] == 0.2
+
+    # Output delay fields are exposed in state.
+    assert state["output_delay_ms"] == 50.0
+    assert state["output_delay_source"] == "default_fallback"
+
+
+async def test_live_local_overlay_cancel_and_timeout(playing):
+    """Send real HA requests through the service while a simulated decoder waits."""
+    live = playing
+    started = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def overlay(*_args):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            finished.set()
+
+    audio = live.service.runtime.audio
+    audio.play_overlay = overlay
+    bridge = live.rt.bridges[live.owner["bridge_id"]]
+    bridge.data = await live.client.state(bridge.bridge_id)
+    ss = live.rt.sendspin
+    sid, key = live.module.SID, live.module.KEY
+
+    async def resolve(_mid):
+        return "https://ha.example/tts.mp3"
+
+    target = ss.announcement_target(sid, key)
+    task = asyncio.create_task(ss.local_announce(sid, key, resolve, "tts", {}, target))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        live.cbs["stream_clear"](None)
+        with pytest.raises(BridgeError) as stale:
+            await asyncio.wait_for(task, 2)
+        assert stale.value.status == 409
+        assert finished.is_set()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    # With the HA stream still behind, the service must reject the original token.
+    with pytest.raises(BridgeError) as delayed:
+        await ss.local_announce(sid, key, resolve, "tts", {}, target)
+    assert delayed.value.status == 409
+
+    async def timeout(*_args):
+        raise TimeoutError
+
+    audio.play_overlay = timeout
+    async with asyncio.timeout(2):
+        while ss.announcement_target(sid, key) == target:
+            await live.receive("sendspin.state_changed")
+    with pytest.raises(BridgeError) as error:
+        await ss.local_announce(
+            sid, key, resolve, "tts", {}, ss.announcement_target(sid, key)
+        )
+    assert error.value.status == 504
+    assert error.value.code == "playback_failed"

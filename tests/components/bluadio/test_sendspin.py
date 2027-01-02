@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 from homeassistant.components.media_player import MediaPlayerState
@@ -16,9 +18,12 @@ from custom_components.bluadio.api import BridgeError, Client
 from custom_components.bluadio.diagnostics import async_get_config_entry_diagnostics
 from custom_components.bluadio.media_player import Player
 from custom_components.bluadio.sendspin_manager import SendspinManager, SendspinStream
+from custom_components.bluadio.sessions import Sessions
 
 V1 = json.loads(Path(__file__).with_name("fixtures").joinpath("v1.json").read_text())
 BID = V1["http"]["GET /v1/state"]["response"]["bridge_id"]
+CONTROLLER = "00000000-0000-4000-8000-000000000002"
+ADAPTER = "adapter-demo"
 SID = "00000000-0000-4000-8000-000000000003"
 ROUTE = "00000000-0000-4000-8000-000000000004"
 KEY = "ab" * 32
@@ -55,6 +60,18 @@ async def test_sendspin_transport_contract(endpoint, case):
             for e in V1["sendspin"]["events"]
         ]
         assert [e async for e in client.sendspin_events()] == V1["sendspin"]["events"]
+    elif endpoint.endswith("/artwork"):
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+        response = session.get.return_value.__aenter__.return_value
+        response.status = case["status"]
+        response.content_type = case["response"]["content_type"]
+        response.content_length = len(jpeg)
+
+        async def _chunks(_size):
+            yield jpeg
+
+        response.content.iter_chunked = _chunks
+        assert await client.get_bytes(path) == (jpeg, "image/jpeg")
     else:
         response = session.request.return_value.__aenter__.return_value
         response.status = case["status"]
@@ -2316,3 +2333,319 @@ async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
             assert BID not in rt.data["sendspin"]["pending_disable"]
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_sendspin_local_announce_artwork_and_delay_sensor(hass):
+    """Test MEDIA_ANNOUNCE, album artwork, delay attributes, and hidden UI fields."""
+    from homeassistant.components.media_player import MediaPlayerEntityFeature
+
+    from custom_components.bluadio.sensor import SendspinStatus
+
+    entry = MockConfigEntry(
+        domain="bluadio",
+        data={
+            "controller_id": CONTROLLER,
+            "secret": "00" * 32,
+            "bridges": {
+                BID: {"address": "https://proxy.local", "fingerprint": "aa" * 32}
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": KEY,
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+        },
+    )
+    entry.add_to_hass(hass)
+    requests = []
+    art_bytes = b"\xff\xd8\xff\xe0" + b"\x11" * 16
+
+    class FakeClient:
+        base = "https://proxy.local/v1/"
+
+        async def request(self, method, path, body=None, **_kw):
+            requests.append((method, path, body))
+            return {"status": "finished", "result": {}}
+
+        async def get_bytes(self, path, **_kw):
+            requests.append(("GET_BYTES", path, None))
+            return art_bytes, "image/jpeg"
+
+    bridge = SimpleNamespace(
+        client=FakeClient(),
+        last_update_success=True,
+        data={
+            "capabilities": ["sendspin", "sendspin_local_announce", "sendspin_artwork"],
+            "speakers": [
+                {
+                    "speaker_id": SID,
+                    "route_id": ROUTE,
+                    "device_key": KEY,
+                    "adapter_id": ADAPTER,
+                    "connection": "connected",
+                    "playback": "playing",
+                }
+            ],
+        },
+        async_add_listener=lambda _cb: lambda: None,
+    )
+    sessions = Sessions(hass, entry, {BID: bridge})
+    sessions.data = {
+        "owners": {
+            KEY: {
+                "bridge_id": BID,
+                "route_id": ROUTE,
+                "lease_id": str(uuid4()),
+                "generation": 2,
+                "purpose": "playback",
+                "source": "sendspin",
+            }
+        },
+        "pending": {},
+        "levels": {},
+        "history": {},
+        "generations": {},
+        "ignored": {},
+        "updates": {},
+        "sendspin": {
+            "servers": {},
+            "speakers": {
+                SID: {
+                    "enabled": True,
+                    "bridge_id": BID,
+                    "route_id": ROUTE,
+                }
+            },
+            "revisions": {},
+        },
+    }
+    sessions.owners = sessions.data["owners"]
+    sessions.levels = sessions.data["levels"]
+    sessions.ignored = sessions.data["ignored"]
+    sessions.updates = sessions.data["updates"]
+    sessions.sendspin_config = sessions.data["sendspin"]
+    sessions.reconcile = AsyncMock()
+    sessions.proxy_name = lambda _bid: "Demo proxy"
+    ss = SendspinManager(sessions)
+    sessions.sendspin = ss
+    stream = SendspinStream(bridge, lambda: None, lambda _e: None)
+    stream.available = True
+    stream.speakers[SID] = {
+        "speaker_id": SID,
+        "state": "playing",
+        "lease_id": sessions.owners[KEY]["lease_id"],
+        "lease_generation": 2,
+        "stream_generation": 8,
+        "announce_epoch": 1,
+        "ready": True,
+        "group_scope": "unknown",
+        "artwork_hash": "0123456789abcdef",
+        "output_delay_ms": 205.0,
+        "output_delay_source": "a2dp_reported",
+    }
+    ss.streams[BID] = stream
+
+    player = Player(SID, sessions)
+    player.hass = hass
+    player._resolve = lambda _mid: asyncio.sleep(0, result="https://ha.example/tts.mp3")
+
+    assert player.supported_features & MediaPlayerEntityFeature.MEDIA_ANNOUNCE
+    assert player.media_image_hash == "0123456789abcdef"
+    assert await player.async_get_media_image() == (art_bytes, "image/jpeg")
+
+    # Default local announce uses duck mode (duck_ratio=0.2).
+    await player.async_play_media(
+        "audio/mpeg", "https://ha.example/tts.mp3", announce=True
+    )
+    assert requests[-1][2] == {
+        "command": "announce",
+        "lease_id": sessions.owners[KEY]["lease_id"],
+        "generation": 2,
+        "stream_generation": 8,
+        "announce_epoch": 1,
+        "url": "https://ha.example/tts.mp3",
+        "duck_ratio": 0.2,
+        "fade_ms": 300,
+    }
+
+    # Explicit pause mode sends duck_ratio=0.0.
+    await player.async_play_media(
+        "audio/mpeg",
+        "https://ha.example/tts.mp3",
+        announce=True,
+        extra={
+            "announcement_mode": "pause",
+            "announcement_volume": 80,
+            "fade_ms": 100,
+        },
+    )
+    assert requests[-1][2]["duck_ratio"] == 0.0
+    assert requests[-1][2]["announcement_volume"] == 0.8
+    assert requests[-1][2]["fade_ms"] == 100
+
+    # A slow HTTP overlay must never serialize a user's mute behind playback.
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked(*args, **kwargs):
+        started.set()
+        await release.wait()
+
+    bridge.client.request = AsyncMock(side_effect=blocked)
+    sessions.command = AsyncMock()
+    player.async_write_ha_state = MagicMock()
+    task = asyncio.create_task(
+        player.async_play_media("audio/mpeg", "tts", announce=True)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(player.async_mute_volume(True), 1)
+        sessions.command.assert_awaited_once_with(KEY, "mute_set", {"muted": True})
+    finally:
+        release.set()
+        await task
+
+    # Never retarget media resolved across a lease, stream or clear boundary.
+    for field in (
+        "stream_generation",
+        "announce_epoch",
+        "lease_generation",
+        "lease_id",
+    ):
+        previous = stream.speakers[SID][field]
+
+        async def changed(_mid, field=field):
+            stream.speakers[SID][field] = 99
+            return "https://ha.example/old.mp3"
+
+        player._resolve = changed
+        with pytest.raises(BridgeError):
+            await player.async_play_media("audio/mpeg", "tts", announce=True)
+        stream.speakers[SID][field] = previous
+    bridge.client.request.assert_awaited_once()
+
+    async def replace_stream(_key):
+        stream.speakers[SID]["stream_generation"] += 1
+
+    sessions.reconcile = replace_stream
+    player._resolve = AsyncMock()
+    with pytest.raises(BridgeError):
+        await player.async_play_media("audio/mpeg", "tts", announce=True)
+    player._resolve.assert_not_awaited()
+    bridge.client.request.assert_awaited_once()
+
+    # Diagnostic sensor exposes output_delay_ms and output_delay_source.
+    sensor = SendspinStatus(sessions, SID)
+    attrs = sensor.extra_state_attributes
+    assert attrs["output_delay_ms"] == 205.0
+    assert attrs["output_delay_source"] == "a2dp_reported"
+
+    # When sendspin_local_announce is NOT advertised, MEDIA_ANNOUNCE is hidden.
+    bridge.data["capabilities"] = ["sendspin"]
+    assert not (player.supported_features & MediaPlayerEntityFeature.MEDIA_ANNOUNCE)
+
+
+async def test_sendspin_settings_hides_blocked_options_by_default(hass, monkeypatch):
+    """Protocol-blocked preemption and MA delegation options stay hidden when unset."""
+    state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+    state["capabilities"] = ["sendspin", "sendspin_local_announce"]
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            return state
+        if path == "sendspin/config":
+            return _echo_config(body if method == "PUT" else {})
+        return {}
+
+    async def empty(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty)
+    monkeypatch.setattr(Client, "sendspin_events", empty)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        data={
+            "controller_id": CONTROLLER,
+            "secret": "00" * 32,
+            "bridges": {
+                BID: {"address": "https://proxy.local", "fingerprint": "aa" * 32}
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": state["speakers"][0]["device_key"],
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    try:
+        sub = next(x for x in entry.subentries.values() if x.unique_id == "group:audio")
+        flow = hass.config_entries.subentries
+        first = await flow.async_init(
+            (entry.entry_id, "audio"),
+            context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+        )
+        menu = await flow.async_configure(first["flow_id"], {"device": SID})
+        form = await flow.async_configure(
+            menu["flow_id"], {"next_step_id": "sendspin_settings"}
+        )
+        keys = {str(k) for k in form["data_schema"].schema}
+        assert keys == {"enabled", "route"}
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_client_get_bytes_guards():
+    """get_bytes rejects non-image types, SVG, empty 200, oversized, and errors."""
+    session = MagicMock()
+    client = Client(session, "https://bridge", "ab" * 32, "test")
+    resp = session.get.return_value.__aenter__.return_value
+
+    async def _feed(data):
+        async def _gen(_size):
+            if data:
+                yield data
+
+        resp.content.iter_chunked = _gen
+
+    # Non-allowed image/svg+xml rejected.
+    resp.status = 200
+    resp.content_type = "image/svg+xml"
+    resp.content_length = 10
+    await _feed(b"<svg></svg>")
+    assert await client.get_bytes("x") == (None, None)
+
+    # Empty 200 rejected.
+    resp.content_type = "image/png"
+    resp.content_length = 0
+    await _feed(b"")
+    assert await client.get_bytes("x") == (None, None)
+
+    # Oversized Content-Length rejected.
+    resp.content_length = 2 * 1024 * 1024
+    await _feed(b"\x89PNG\r\n\x1a\n")
+    assert await client.get_bytes("x", max_bytes=1024 * 1024) == (None, None)
+
+    # Non-200 rejected.
+    resp.status = 404
+    resp.content_length = 10
+    assert await client.get_bytes("x") == (None, None)
+
+    # Valid PNG accepted.
+    png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 8
+    resp.status = 200
+    resp.content_type = "image/png"
+    resp.content_length = len(png)
+    await _feed(png)
+    assert await client.get_bytes("x") == (png, "image/png")
