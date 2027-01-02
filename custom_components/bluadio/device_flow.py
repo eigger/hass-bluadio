@@ -48,6 +48,7 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
 
     def __init__(self):
         super().__init__()
+        self._sendspin_flow = None
         self.device_scan = False
         self.bridge_id = None
         self.adapter_id = None
@@ -609,6 +610,13 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             return self.async_abort(reason="gone")
         if key in self.speakers:
             self.sid = key
+            options = self._sendspin_options()
+            if options:
+                return self.async_show_menu(
+                    step_id="manage",
+                    menu_options=["output", *options, "reconfigure"],
+                    description_placeholders={"device": choices[key]},
+                )
             return await self.async_step_output()
         self.settings_key = key
         self.device_label = self.hid_label = choices[key]
@@ -638,13 +646,8 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
                 options.append("assist_settings")
         if self.runtime.data.get("hid_buttons", {}).get(key):
             options.append("choose_button")
-        if (
-            self.family == AUDIO
-            and device_uses_speaker(self.runtime, rec)
-            and getattr(self.runtime, "sendspin", None)
-            and self.runtime.sendspin.any_supported(rec["speaker_id"])
-        ):
-            options.append("sendspin_settings")
+        if device_uses_speaker(self.runtime, rec):
+            options.extend(self._sendspin_options())
         if key in self.runtime.data.get("hid_button_cleanup", {}):
             options.append("button_cleanup")
         options.append("connection")
@@ -919,6 +922,76 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             )
         return self.async_show_form(step_id="settings", data_schema=vol.Schema(fields))
 
+    def _sendspin_options(self):
+        ss = getattr(self.runtime, "sendspin", None)
+        if (
+            self.family != AUDIO
+            or not ss
+            or not (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
+        ):
+            return []
+        options = ["sendspin_settings"]
+        if ss.pairing_target(self.sid):
+            options.append("sendspin_pair")
+        return options
+
+    async def async_step_sendspin_pair(self, user_input=None):
+        """Ask before opening the display on the selected receiver."""
+        if not self.current:
+            return self.async_abort(reason="not_loaded")
+        if user_input is None:
+            self._sendspin_target = self.runtime.sendspin.pairing_target(self.sid)
+            if not self._sendspin_target:
+                return self.async_abort(reason="sendspin_not_supported")
+            return self.async_show_form(
+                step_id="sendspin_pair",
+                data_schema=vol.Schema({}),
+                description_placeholders={"device": self.speakers[self.sid]["name"]},
+            )
+        self._sendspin_flow = str(uuid4())
+        return await self._pairing_step("start")
+
+    async def async_step_sendspin_code(self, user_input=None):
+        return await self._pairing_step(
+            "cancel" if (user_input or {}).get("cancel") else "status"
+        )
+
+    async def _pairing_step(self, action):
+        if not self.current or not self._sendspin_flow:
+            return self.async_abort(reason="not_loaded")
+        try:
+            result = await self.runtime.sendspin.pairing(
+                self.sid, self._sendspin_target, self._sendspin_flow, action
+            )
+        except BridgeError:
+            return self.async_abort(reason="sendspin_pair_failed")
+        status = result.get("status")
+        if status in ("paired", "cancelled"):
+            self._sendspin_flow = None
+            return self.async_abort(reason="sendspin_" + status)
+        code = result.get("code")
+        if status == "waiting":
+            code = "\u2026"
+        elif (
+            status != "code"
+            or not isinstance(code, str)
+            or not code.isascii()
+            or not code.replace("-", "").isdigit()
+            or len(code) > 16
+        ):
+            return self.async_abort(reason="sendspin_pair_failed")
+        return self.async_show_form(
+            step_id="sendspin_code",
+            description_placeholders={"code": code},
+            data_schema=vol.Schema({vol.Optional("cancel", default=False): bool}),
+        )
+
+    async def _cancel_sendspin(self, sid, target, flow):
+        try:
+            await self.rt.sendspin.pairing(sid, target, flow, "cancel")
+        except BridgeError:
+            pass
+
     async def async_step_sendspin_settings(self, user_input=None):
         """Configure single-route Sendspin switching for an audio speaker."""
         if not self.current:
@@ -929,17 +1002,17 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
             not ss
             or not speaker
             or speaker.get("deleting")
-            or not ss.any_supported(self.sid)
+            or not (ss.any_supported(self.sid) or ss.speaker_config(self.sid))
         ):
             return self.async_abort(reason="sendspin_not_supported")
+        current = ss.speaker_config(self.sid)
         routes = {
             bid: self.runtime.proxy_choice(bid)
             for bid in speaker.get("routes", {})
-            if ss.supported(bid)
+            if ss.supported(bid) or bid == current.get("bridge_id")
         }
         if not routes:
             return self.async_abort(reason="sendspin_not_supported")
-        current = ss.speaker_config(self.sid)
         default_route = (
             current.get("bridge_id")
             if current.get("bridge_id") in routes
@@ -948,7 +1021,9 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         errors = {}
         if user_input is not None:
             bid = user_input["route"]
-            if bid not in routes:
+            if bid not in routes or (
+                user_input.get("enabled") and not ss.supported(bid)
+            ):
                 errors["base"] = "sendspin_not_supported"
             else:
                 ma_entity = (
@@ -1328,6 +1403,18 @@ class AudioFlow(SpeakerFlow, config_entries.ConfigSubentryFlow):
         """Cancel the private stream when the flow is closed."""
         super().async_remove()
         self.dialog_closed = not self.hass.is_stopping
+        if (
+            self._sendspin_flow
+            and self.rt
+            and not self.rt.closed
+            and self.dialog_closed
+        ):
+            self.hass.async_create_task(
+                self._cancel_sendspin(
+                    self.sid, self._sendspin_target, self._sendspin_flow
+                )
+            )
+            self._sendspin_flow = None
         if self.wait_task and not self.wait_task.done():
             self.wait_task.cancel()
         if (

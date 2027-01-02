@@ -769,3 +769,8 @@ M1–M5 검증 기록
 - 서비스 Python 3.14.7, aiosendspin 14.0.2에서 `python -m pytest -q` 628건 통과(Sendspin 38건 포함). `ruff check src tests`, `ruff format --check src tests`, `mypy src` 통과.
 - HA 2026.8.0과 2026.10.4에서 `BLUADIO_TEST_SERVICE=../bluadio PYTHONPATH=.:../bluadio/src python -m pytest -q tests/components/bluadio` 각각 627건 통과(Sendspin 교차 시험 11건 포함). `ruff check custom_components tests`, `ruff format --check custom_components tests` 통과.
 - 독립 정적 리뷰에서 이전 거절 보고와 신규 시작 간 경합, 상태 보고 대기 상한 누락을 발견해 수정했다. 재검토에서 추가 차단 결함은 발견되지 않았다.
+
+### Sendspin 동적 코드 페어링
+
+- [x] 오디오 전용 페어링 화면과 결과 메시지를 세 언어 파일에서 검사한다. 비활성화 시 같은 경로의 유효한 안내 방송 연결은 보존하며 재활성화 때 다시 검증한다. 최소·현재 HA에서 번역 키 검사와 안내 방송 연결 회귀 시험 각각 2건 통과.
+- [ ] 실제 Music Assistant와 HA 화면에서의 최초 페어링, Bluetooth 출력은 미검증이다.

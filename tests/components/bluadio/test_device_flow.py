@@ -434,7 +434,13 @@ def test_input_flow_translation_keys_present():
 
     root = Path(__file__).resolve().parents[3] / "custom_components" / "bluadio"
     tree = ast.parse((root / "device_flow.py").read_text(encoding="utf-8"))
-    audio_only_steps = {"output", "assist_settings", "sendspin_settings"}
+    audio_only_steps = {
+        "output",
+        "assist_settings",
+        "sendspin_settings",
+        "sendspin_pair",
+        "sendspin_code",
+    }
     steps, aborts = set(), set()
     for node in ast.walk(tree):
         if (
@@ -452,11 +458,17 @@ def test_input_flow_translation_keys_present():
                 ):
                     target.add(kw.value.value)
     for filename in ("strings.json", "translations/en.json", "translations/ko.json"):
-        section = json.loads((root / filename).read_text(encoding="utf-8"))[
+        groups = json.loads((root / filename).read_text(encoding="utf-8"))[
             "config_subentries"
-        ]["input"]
+        ]
+        section = groups["input"]
         assert (steps - audio_only_steps) <= set(section["step"]), filename
-        assert aborts <= set(section["abort"]), filename
+        audio = groups["audio"]
+        assert audio_only_steps <= set(audio["step"]), filename
+        assert {"sendspin_pair_failed", "sendspin_paired", "sendspin_cancelled"} <= set(
+            audio["abort"]
+        ), filename
+        assert aborts - {"sendspin_pair_failed"} <= set(section["abort"]), filename
 
 
 def test_standalone_removal_menu_is_consistent():

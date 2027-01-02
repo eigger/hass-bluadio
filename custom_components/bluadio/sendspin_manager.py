@@ -218,6 +218,50 @@ class SendspinManager:
         )
         return any(self.supported(bid) for bid in routes)
 
+    def pairing_target(self, sid):
+        """Bind an operator gesture to one confirmed configuration."""
+        cfg = self._config()
+        sc = self.speaker_config(sid)
+        bid = sc.get("bridge_id")
+        srv = self.server_config(bid)
+        rev = cfg["revisions"].get(bid)
+        speaker = self.sessions.entry.data["speakers"].get(sid)
+        if (
+            not self.supported(bid)
+            or not rev
+            or not sc.get("enabled")
+            or not srv.get("enabled")
+            or not speaker
+            or speaker.get("deleting")
+            or sc.get("route_id") != speaker["routes"].get(bid)
+            or bid in cfg["pending_disable"]
+            or bid in cfg["pending_apply"]
+            or "sendspin_pairing"
+            not in self.sessions.bridges[bid].data.get("capabilities", [])
+        ):
+            return None
+        return (bid, sc["route_id"], srv["server_id"], rev)
+
+    async def pairing(self, sid, target, request_id, action):
+        async with self._config_lock:
+            if not target or self.pairing_target(sid) != target:
+                raise BridgeError.translated("sendspin_not_supported")
+            bid, route, server, revision = target
+            result = await self.sessions.bridges[bid].client.request(
+                "POST",
+                f"sendspin/speakers/{sid}/pairing",
+                {
+                    "route_id": route,
+                    "server_id": server,
+                    "config_revision": revision,
+                    "request_id": request_id,
+                    "action": action,
+                },
+            )
+            if not isinstance(result, dict) or self.pairing_target(sid) != target:
+                raise BridgeError.translated("sendspin_apply_failed")
+            return result
+
     def start(self):
         for bid, bridge in self.sessions.bridges.items():
             stream = SendspinStream(
@@ -458,10 +502,18 @@ class SendspinManager:
     async def _set_server_config_unlocked(
         self, bridge_id, *, enabled, url="", server_id=""
     ):
-        if not self.supported(bridge_id):
-            raise BridgeError.translated("sendspin_not_supported")
         cfg = self._config()
         prev_server = cfg["servers"].get(bridge_id)
+        if not self.supported(bridge_id):
+            if enabled or not prev_server:
+                raise BridgeError.translated("sendspin_not_supported")
+            cfg["servers"][bridge_id] = {**prev_server, "enabled": False}
+            cfg["pending_apply"].pop(bridge_id, None)
+            cfg["pending_disable"][bridge_id] = True
+            cfg["revisions"][bridge_id] = str(uuid4())
+            await self.sessions.save()
+            self._notify()
+            return False
         prev_rev = cfg["revisions"].get(bridge_id)
         prev_payload = self._build_proxy_payload(bridge_id, config_revision=prev_rev)
         candidate = {
@@ -557,7 +609,25 @@ class SendspinManager:
         old_cfg = prev_entry or {}
         old_bid = old_cfg.get("bridge_id")
         binding = None
-        if ma_announce_entity_id:
+        if not enabled:
+            # Keep an unchanged approval dormant. Enabling validates it live again.
+            previous = old_cfg.get("ma_announce_binding")
+            if (
+                previous
+                and old_bid == bridge_id
+                and old_cfg.get("route_id") == route_id
+                and ma_announce_entity_id == old_cfg.get("ma_announce_entity_id")
+                and (
+                    entity := er.async_get(self.sessions.hass).async_get(
+                        ma_announce_entity_id
+                    )
+                )
+                and entity.unique_id == previous.get("unique_id")
+            ):
+                binding = previous
+            else:
+                ma_announce_entity_id = None
+        elif ma_announce_entity_id:
             binding = self._validate_ma_target(
                 speaker_id, ma_announce_entity_id, target_bridge_id=bridge_id
             )

@@ -1080,6 +1080,16 @@ async def test_ma_announce_target_validation_strict(hass: HomeAssistant, monkeyp
         "source": "sendspin",
         "controller_id": "00000000-0000-4000-8000-000000000002",
     }
+    approval = ss.speaker_config(SID)["ma_announce_binding"]
+    for enabled in (False, True):
+        await ss.set_speaker_config(
+            SID,
+            enabled=enabled,
+            bridge_id=BID,
+            route_id=ROUTE,
+            ma_announce_entity_id="media_player.right_room",
+        )
+        assert ss.speaker_config(SID)["ma_announce_binding"] == approval
     reg.async_update_entity("media_player.right_room", new_unique_id="replaced-id")
     with pytest.raises(BridgeError) as err:
         await ss.handle_announce(
@@ -2176,3 +2186,133 @@ async def test_incomplete_put_and_get_config_responses_rejected(
     get_reply[0]["config_status"] = "applied"
     assert await ss._reconcile_bridge_config(BID, expected) == "applied"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+async def test_sendspin_pairing_flow_and_disable(hass, monkeypatch, offline):
+    """An output without a Bluetooth registration can pair and disable offline."""
+    state = json.loads(json.dumps(V1["http"]["GET /v1/state"]["response"]))
+    state["capabilities"] = ["sendspin", "sendspin_pairing"]
+    posted = []
+    actions = []
+
+    async def request(self, method, path, body=None, *args, **kwargs):
+        if path == "state":
+            return state
+        if path == "sendspin/config":
+            if method == "PUT":
+                posted.append(body)
+                return _echo_config(body)
+            return _echo_config(posted[-1] if posted else {})
+        if path.endswith("/pairing"):
+            actions.append(body["action"])
+            assert body["config_revision"] == posted[-1]["config_revision"]
+            assert body["route_id"] == ROUTE and body["server_id"] == "ma-1"
+            if body["action"] == "start":
+                return {"status": "waiting"}
+            if len(actions) == 2:
+                return {"status": "code", "code": "123-456"}
+            return {"status": "paired"}
+        return {}
+
+    async def empty(self):
+        yield V1["events"][0]
+
+    monkeypatch.setattr(Client, "request", request)
+    monkeypatch.setattr(Client, "events", empty)
+    monkeypatch.setattr(Client, "sendspin_events", empty)
+    entry = MockConfigEntry(
+        domain="bluadio",
+        unique_id="bluadio",
+        data={
+            "controller_id": "00000000-0000-4000-8000-000000000002",
+            "bridges": {
+                BID: {
+                    "address": "https://bridge",
+                    "fingerprint": "ab" * 32,
+                    "token": "t",
+                }
+            },
+            "speakers": {
+                SID: {
+                    "name": "Demo",
+                    "device_key": state["speakers"][0]["device_key"],
+                    "revision": 1,
+                    "routes": {BID: ROUTE},
+                    "keep_connected": True,
+                }
+            },
+            "scopes": {BID: ["control", "update"]},
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rt = entry.runtime_data
+    ss = rt.sendspin
+    try:
+        await ss.set_server_config(
+            BID, enabled=True, url="ws://ma.local:8927/sendspin", server_id="ma-1"
+        )
+        await ss.set_speaker_config(SID, enabled=True, bridge_id=BID, route_id=ROUTE)
+        flow = hass.config_entries.subentries
+        sub = next(x for x in entry.subentries.values() if x.unique_id == "group:audio")
+
+        async def menu():
+            first = await flow.async_init(
+                (entry.entry_id, "audio"),
+                context={"source": "reconfigure", "subentry_id": sub.subentry_id},
+            )
+            return await flow.async_configure(first["flow_id"], {"device": SID})
+
+        result = await menu()
+        fid = result["flow_id"]
+        assert "sendspin_pair" in result["menu_options"]
+        form = await flow.async_configure(fid, {"next_step_id": "sendspin_pair"})
+        assert not actions and form["step_id"] == "sendspin_pair"
+        wait = await flow.async_configure(fid, {})
+        assert wait["step_id"] == "sendspin_code"
+        code = await flow.async_configure(fid, {})
+        assert code["description_placeholders"]["code"] == "123-456"
+        assert "123-456" not in str(rt.data)
+        done = await flow.async_configure(fid, {})
+        assert done["reason"] == "sendspin_paired"
+        assert actions == ["start", "status", "status"]
+        rt.data["sendspin"]["speakers"][SID]["ma_announce_entity_id"] = (
+            "media_player.removed"
+        )
+        rt.bridges[BID].last_update_success = not offline
+        before = len(posted)
+        result = await menu()
+        assert ("sendspin_pair" in result["menu_options"]) is not offline
+        fid = result["flow_id"]
+        await flow.async_configure(fid, {"next_step_id": "sendspin_settings"})
+        done = await flow.async_configure(
+            fid,
+            {
+                "route": BID,
+                "enabled": False,
+                "ma_announce_entity_id": "media_player.removed",
+            },
+        )
+        assert done["reason"] == ("deferred" if offline else "settings_saved")
+        assert not ss.speaker_config(SID)["enabled"]
+        assert ss.speaker_config(SID)["ma_announce_entity_id"] is None
+        if offline:
+            options = hass.config_entries.options
+            init = await options.async_init(entry.entry_id)
+            fid = init["flow_id"]
+            disable = await options.async_configure(fid, {"next_step_id": "sendspin"})
+            assert disable["step_id"] == "sendspin_disable"
+            done = await options.async_configure(fid, {})
+            assert done["reason"] == "sendspin_disable_saved"
+            assert len(posted) == before
+            assert not ss.server_config(BID)["enabled"]
+            assert ss.server_config(BID)["server_id"] == "ma-1"
+            assert BID in rt.data["sendspin"]["pending_disable"]
+            rt.bridges[BID].last_update_success = True
+            await ss.sync_bridge(BID)
+            assert posted[-1]["enabled"] is False
+            assert BID not in rt.data["sendspin"]["pending_disable"]
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)

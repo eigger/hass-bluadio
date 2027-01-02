@@ -404,7 +404,8 @@
             "assist_settings": "Configure Assist",
             "remove_device": "Delete device but keep pairing",
             "reconfigure": "Back to device list",
-            "sendspin_settings": "Sendspin automatic switching"
+            "sendspin_settings": "Sendspin automatic switching",
+            "sendspin_pair": "Pair with Sendspin server"
           }
         },
         "roles": {
@@ -431,6 +432,17 @@
             "allow_ha_preempt_sendspin": "Allow HA playback to preempt single-speaker Sendspin",
             "allow_sendspin_preempt_ha": "Allow Sendspin to preempt HA playback",
             "ma_announce_entity_id": "Music Assistant entity for announcement delegation (optional)"
+          }
+        },
+        "sendspin_pair": {
+          "title": "Pair with Sendspin server",
+          "description": "Open a two-minute pairing window for {device}. Start pairing this speaker on the approved Sendspin server, then refresh the next screen."
+        },
+        "sendspin_code": {
+          "title": "Pair with Sendspin server",
+          "description": "Pairing code **{code}**. Enter it only on the approved server. Submit to refresh while waiting and after entering each code. If time runs out, reopen pairing.",
+          "data": {
+            "cancel": "Cancel this attempt"
           }
         }
       },
@@ -469,7 +481,10 @@
         "speaker_pin": "Speaker pairing does not support PIN entry. Scan again and choose Bluetooth features only.",
         "device_removed": "Registration deleted. Pairing kept.",
         "removal_pending": "Deletion unconfirmed. Restore the proxy and check removal_pending and removal_error before retrying.",
-        "sendspin_not_supported": "This proxy does not support Sendspin."
+        "sendspin_not_supported": "This proxy does not support Sendspin.",
+        "sendspin_paired": "Paired with the approved server.",
+        "sendspin_cancelled": "Pairing window closed.",
+        "sendspin_pair_failed": "Check the proxy and server connection, stop playback and reopen pairing. Confirm that the server supports dynamic codes."
       },
       "error": {
         "select_controls": "Select at least one control to enable HID input.",
@@ -1068,6 +1083,10 @@
           "server_url": "Approved server WebSocket URL (ws:// or wss://)",
           "server_id": "Approved server ID"
         }
+      },
+      "sendspin_disable": {
+        "title": "Disable Sendspin",
+        "description": "The proxy is unavailable. Submit to save a request to disable Sendspin when it reconnects. The proxy may continue to play until it confirms the change."
       }
     },
     "error": {
@@ -1081,7 +1100,8 @@
     },
     "abort": {
       "no_proxies": "No proxies are registered.",
-      "sendspin_not_supported": "This proxy does not support Sendspin."
+      "sendspin_not_supported": "This proxy does not support Sendspin.",
+      "sendspin_disable_saved": "Disable request saved. Check Sendspin status after reconnection."
     }
   },
   "selector": {

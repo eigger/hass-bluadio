@@ -291,7 +291,7 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
     def _sendspin_supported(self, bid):
         rt = getattr(self.config_entry, "runtime_data", None)
         ss = getattr(rt, "sendspin", None) if rt else None
-        return bool(ss and ss.supported(bid))
+        return bool(ss and (ss.supported(bid) or ss.server_config(bid)))
 
     async def async_step_init(self, user_input=None):
         bridges = self._bridges()
@@ -325,9 +325,11 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
         bid = self._bridge_id
         rt = getattr(self.config_entry, "runtime_data", None)
         ss = getattr(rt, "sendspin", None) if rt else None
-        if not ss or not ss.supported(bid):
+        if not ss or not self._sendspin_supported(bid):
             return self.async_abort(reason="sendspin_not_supported")
         current = ss.server_config(bid)
+        if not ss.supported(bid):
+            return await self.async_step_sendspin_disable()
         errors = {}
         if user_input is not None:
             enabled = bool(user_input.get("enabled", False))
@@ -373,6 +375,18 @@ class BluadioOptionsFlow(config_entries.OptionsFlow):
             ),
             errors=errors,
         )
+
+    async def async_step_sendspin_disable(self, user_input=None):
+        if user_input is None:
+            return self.async_show_form(
+                step_id="sendspin_disable", data_schema=vol.Schema({})
+            )
+        ss = self.config_entry.runtime_data.sendspin
+        try:
+            await ss.set_server_config(self._bridge_id, enabled=False)
+        except BridgeError:
+            return self.async_abort(reason="sendspin_not_supported")
+        return self.async_abort(reason="sendspin_disable_saved")
 
     async def async_step_ble_proxy(self, user_input=None):
         """The switch and the first adapter. Further adapters get their own page."""
