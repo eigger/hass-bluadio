@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.3 · 2027-01-02
+
+- Recover from interrupted microphone setup when the service confirms a missing request was cancelled. Update the Bluadio service first.
+- Prevent ambiguous proxy names from routing audio to another proxy. Long labels are shortened. If an automation rejects an old name, check the intended proxy and select its current label.
+- Back up Home Assistant before updating. To roll back, reinstall 0.16.2 in HACS and restart Home Assistant. Tested with simulated devices only.
+
+- 마이크 설정 중 연결이 끊겨도 서비스가 미수신 요청의 취소를 확인하면 대기 상태를 해제합니다. Bluadio 서비스를 먼저 업데이트하세요.
+- 프록시 이름이 겹쳐 다른 출력이 선택되는 문제를 수정하고 긴 이름은 줄여 표시합니다. 자동화에서 이전 이름이 거부되면 대상 프록시를 확인하고 현재 이름으로 다시 선택하세요.
+- 업데이트 전 Home Assistant를 백업하세요. 복구하려면 HACS에서 0.16.2를 다시 설치하고 Home Assistant를 재시작하세요. 모의 장치로만 검증했습니다.
+
 ## 0.16.2 · 2027-01-02
 
 - Show Bluetooth adapter names on proxy devices and in proxy settings, re-registration and speaker proxy lists. User-defined names take precedence. Update automations that compare the selector state with an old label.
