@@ -454,8 +454,10 @@ class SendspinManager:
         if not target:
             return None
         bid, state = target
-        if state.get("controller_active") is not True or not isinstance(
-            state.get("supported_commands"), list
+        if (
+            state.get("controller_active") is not True
+            or not state.get("group_id")
+            or not isinstance(state.get("supported_commands"), list)
         ):
             return None
         return bid, state
@@ -474,13 +476,22 @@ class SendspinManager:
         if (
             not isinstance(state, dict)
             or state.get("controller_active") is not True
+            or not state.get("group_id")
+            or not state.get("connection_epoch")
             or command not in (state.get("supported_commands") or [])
         ):
             raise BridgeError.translated("sendspin_use_ma")
         await self.sessions.bridges[owner["bridge_id"]].client.request(
             "POST",
             f"sendspin/speakers/{speaker_id}/commands",
-            {"command": command, **kwargs},
+            {
+                **kwargs,
+                "command": command,
+                "lease_id": owner["lease_id"],
+                "generation": owner["generation"],
+                "group_id": state["group_id"],
+                "connection_epoch": state["connection_epoch"],
+            },
         )
 
     async def send_idle_command(self, sid, command, **kwargs):
@@ -493,11 +504,12 @@ class SendspinManager:
             "POST",
             f"sendspin/speakers/{sid}/commands",
             {
+                **kwargs,
                 "command": command,
                 "idle": True,
+                "group_id": state["group_id"],
                 "route_id": state["route_id"],
                 "connection_epoch": state["connection_epoch"],
-                **kwargs,
             },
         )
         return True

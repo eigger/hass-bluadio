@@ -35,6 +35,9 @@ MEMBERS = (
     ("sensor", "-delay_reporting"),
     ("sensor", "-bluetooth_delay"),
     ("sensor", "-sendspin"),
+    ("sensor", "-buffer_ms"),
+    ("sensor", "-late_chunks"),
+    ("sensor", "-cache_pauses"),
 )
 DEVICE_MEMBERS = (
     ("binary_sensor", "-device-connection"),

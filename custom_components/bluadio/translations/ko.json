@@ -31,16 +31,6 @@
       "volume_changed": "출력 상태를 확인할 수 없습니다. 재생을 중지하고 새로 시작한 후 다시 시도하세요."
     }
   },
-  "issues": {
-    "download_failed": {
-      "title": "{proxy} 서비스 업데이트 실패",
-      "description": "이전 다운로드가 실패했습니다({code}). 프록시 인터넷 연결을 확인하고 재생을 정지하세요. 업데이트 확인을 누른 뒤 표시된 버전을 확인하고 설치하세요."
-    },
-    "update_failed": {
-      "title": "{proxy} 서비스 업데이트 실패",
-      "description": "프록시에서 설치 버전과 이전 업데이트 결과({code})를 확인하세요. 복구에 실패했다면 파일을 보존하세요. 결과가 불확실하면 설치를 반복하지 마세요."
-    }
-  },
   "exceptions": {
     "update_blocked": {
       "message": "media_player.media_stop 액션으로 정지하고 유지보수 종료 후 설치 버전과 API 호환성을 확인하세요."
@@ -445,7 +435,7 @@
         "no_devices": "등록된 Bluetooth 장치가 없습니다.",
         "cancelled": "취소했습니다.",
         "settings_unavailable": "장치 상태를 확인할 수 없습니다. 프록시를 복구하세요.",
-        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
+        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 설정을 다시 여세요. 미디어 버튼 제어가 중단되면 버튼 모드를 확인하세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
         "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
@@ -691,7 +681,7 @@
         "no_devices": "등록된 Bluetooth 장치가 없습니다.",
         "cancelled": "취소했습니다.",
         "settings_unavailable": "장치 상태를 확인할 수 없습니다. 프록시를 복구하세요.",
-        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 다시 여세요.",
+        "settings_unknown": "설정을 확인하지 못했습니다. 프록시 상태를 확인한 뒤 설정을 다시 여세요. 미디어 버튼 제어가 중단되면 버튼 모드를 확인하세요.",
         "settings_saved": "장치 설정을 저장했습니다.",
         "disable_queued": "기능 해제를 저장했습니다. 프록시 복귀 후 적용합니다.",
         "hid_unavailable": "사용 가능한 HID 장치가 없습니다. 프록시와 장치 연결을 확인하세요.",
@@ -860,6 +850,15 @@
           "fallback": "기본 출력 설정 사용",
           "restore_failed": "출력 설정 복원 실패"
         }
+      },
+      "buffer_ms": {
+        "name": "재생 버퍼 잔량"
+      },
+      "late_chunks": {
+        "name": "Sendspin 지연 폐기 횟수"
+      },
+      "cache_pauses": {
+        "name": "mpv 버퍼 대기 횟수"
       },
       "delay_reporting": {
         "name": "Bluetooth 지연 보고 지원",

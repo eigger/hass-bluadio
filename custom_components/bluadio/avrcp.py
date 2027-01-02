@@ -90,6 +90,7 @@ class AvrcpManager:
                 return
             idle_route = idle[1]["route_id"]
             idle_epoch = idle[1]["connection_epoch"]
+            idle_group = idle[1]["group_id"]
             received_at = self.sessions.hass.loop.time()
 
             def idle_guard(*, reserved=False):
@@ -103,6 +104,7 @@ class AvrcpManager:
                     and cur[0] == bridge_id
                     and cur[1]["route_id"] == idle_route
                     and cur[1]["connection_epoch"] == idle_epoch
+                    and cur[1]["group_id"] == idle_group
                     and self.sessions.players.get(sid) is player
                 )
 
@@ -117,6 +119,8 @@ class AvrcpManager:
             )
             return
         received_at = self.sessions.hass.loop.time()
+        is_sendspin = owner.get("source") == "sendspin"
+        target = player._controller_target() if is_sendspin else None
         lease_id, generation = owner.get("lease_id"), owner.get("generation")
         command_seq = owner.get("command_seq")
         playlist = getattr(player, "playlist", None)
@@ -177,6 +181,7 @@ class AvrcpManager:
             return bool(
                 match
                 and current is owner
+                and (not is_sendspin or target == player._controller_target())
                 and current.get("accepted") is True
                 and current.get("lease_id") == lease_id
                 and current.get("generation") == generation

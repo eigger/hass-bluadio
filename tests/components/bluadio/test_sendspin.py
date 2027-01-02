@@ -302,6 +302,8 @@ async def test_sendspin_start_preemption_group_and_announce(
         "speaker_id": SID,
         "state": "playing",
         "group_scope": "group",
+        "group_id": "g1",
+        "connection_epoch": "epoch-1",
         "controller_active": True,
         "supported_commands": [
             "play",
@@ -326,43 +328,93 @@ async def test_sendspin_start_preemption_group_and_announce(
     assert player.extra_state_attributes["playback_source"] == "sendspin"
     assert player.extra_state_attributes["sendspin_group_scope"] == "group"
 
+    # A queued stop must never follow a receiver to a new group.
+    async with rt.locks[dev_key]:
+        queued = hass.async_create_task(player.async_media_stop())
+        await asyncio.sleep(0)
+        stream.speakers[SID]["group_id"] = "g2"
+        sent.clear()
+    await queued
+    assert not any(path.endswith("/commands") for _, path, _ in sent)
+    stream.speakers[SID]["group_id"] = "g1"
+
     # Transport control forwarded during Sendspin playback even for group scope.
     await player.async_media_stop()
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "stop"},
+        {
+            "command": "stop",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     await player.async_media_pause()
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "pause"},
+        {
+            "command": "pause",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     await player.async_media_play()
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "play"},
+        {
+            "command": "play",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     await player.async_media_seek(12.5)
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "seek", "position_ms": 12500},
+        {
+            "command": "seek",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "position_ms": 12500,
+            "group_id": "g1",
+            "connection_epoch": "epoch-1",
+        },
     )
+    local_modes = player.playlist.repeat, player.playlist.shuffle
     await player.async_set_repeat("all")
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "repeat_all"},
+        {
+            "command": "repeat_all",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     await player.async_set_shuffle(True)
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "shuffle"},
+        {
+            "command": "shuffle",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
+
+    assert (player.playlist.repeat, player.playlist.shuffle) == local_modes
 
     # Unsupported / inactive controller commands still raise sendspin_use_ma.
     stream.speakers[SID]["controller_active"] = False
@@ -521,13 +573,25 @@ async def test_sendspin_start_preemption_group_and_announce(
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "next"},
+        {
+            "command": "next",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     await player.async_media_previous_track()
     assert sent[-1] == (
         "POST",
         f"sendspin/speakers/{SID}/commands",
-        {"command": "previous"},
+        {
+            "command": "previous",
+            "group_id": "g1",
+            "lease_id": owner["lease_id"],
+            "generation": owner["generation"],
+            "connection_epoch": "epoch-1",
+        },
     )
     with pytest.raises(BridgeError) as err:
         await player.async_select_sound_mode("Voice")
@@ -970,6 +1034,16 @@ async def test_stop_race_with_sendspin_start_does_not_release_sendspin(
         "source": "sendspin",
         "source_request_id": "00000000-0000-4000-8000-0000000000c3",
     }
+    # An idle stop must also leave a newly acquired session alone.
+    await rt.locks[dev_key].acquire()
+    stop_task = hass.async_create_task(player.async_media_stop())
+    await asyncio.sleep(0)
+    rt.owners[dev_key] = ss_owner
+    rt.locks[dev_key].release()
+    await stop_task
+    assert released == []
+    assert rt.owners[dev_key] is ss_owner
+
     rt.owners[dev_key] = mpv_owner
     await rt.locks[dev_key].acquire()
     stop_task = hass.async_create_task(player.async_media_stop())
@@ -3371,6 +3445,7 @@ async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monke
     stream.speakers[SID] = {
         "speaker_id": SID,
         "state": "idle",
+        "group_id": "g1",
         "route_id": ROUTE,
         "ready": True,
         "connected_to_server": True,
@@ -3387,6 +3462,7 @@ async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monke
         {
             "command": "play",
             "idle": True,
+            "group_id": "g1",
             "route_id": ROUTE,
             "connection_epoch": "epoch-1",
         },
@@ -3417,6 +3493,7 @@ async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monke
             {
                 "command": expected,
                 "idle": True,
+                "group_id": "g1",
                 "route_id": ROUTE,
                 "connection_epoch": "epoch-1",
             },
@@ -3437,6 +3514,8 @@ async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monke
         "speaker_id": SID,
         "state": "playing",
         "group_scope": "group",
+        "group_id": "g1",
+        "connection_epoch": "epoch-1",
         "controller_active": True,
         "supported_commands": [
             "play",
@@ -3490,7 +3569,13 @@ async def test_sendspin_group_controls_and_idle_avrcp(hass: HomeAssistant, monke
         assert sent[-1] == (
             "POST",
             f"sendspin/speakers/{SID}/commands",
-            {"command": expected},
+            {
+                "command": expected,
+                "group_id": "g1",
+                "lease_id": owner["lease_id"],
+                "generation": owner["generation"],
+                "connection_epoch": "epoch-1",
+            },
         )
 
     assert await hass.config_entries.async_unload(entry.entry_id)

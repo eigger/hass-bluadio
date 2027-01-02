@@ -88,6 +88,15 @@
       "output_comparison": {
         "default": "mdi:compare-horizontal"
       },
+      "buffer_ms": {
+        "default": "mdi:timer-sand"
+      },
+      "late_chunks": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "cache_pauses": {
+        "default": "mdi:pause-circle-outline"
+      },
       "delay_reporting": {
         "default": "mdi:bluetooth-settings"
       },

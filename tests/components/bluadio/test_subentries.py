@@ -1015,6 +1015,43 @@ def test_compare_24bit_packing(fmt):
     assert compare_output({**audio, "format": "S32LE"}, "USB DAC") == "mismatch"
 
 
+async def test_playback_metrics_follow_source(hass, old):
+    entry = old.entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await settled(hass, entry)
+    bridge = entry.runtime_data.bridges[old.bid]
+    state = old.peer.state["speakers"][0]
+    registry = er.async_get(hass)
+
+    def readings():
+        return [
+            hass.states.get(
+                registry.async_get_entity_id("sensor", "bluadio", SID + "-" + name)
+            ).state
+            for name in ("buffer_ms", "late_chunks", "cache_pauses")
+        ]
+
+    assert readings() == ["unknown"] * 3
+    state.update(
+        connection="connected",
+        playback="playing",
+        source="sendspin",
+        playback_metrics={"buffer_ms": 725, "late_chunks": 3},
+    )
+    await bridge.async_refresh()
+    assert readings() == ["725", "3", "unknown"]
+    state.update(
+        playback="buffering",
+        source="mpv",
+        playback_metrics={"buffer_ms": 0, "cache_pauses": 1},
+    )
+    await bridge.async_refresh()
+    assert readings() == ["0", "unknown", "1"]
+    state.update(playback="idle")
+    await bridge.async_refresh()
+    assert readings() == ["unknown"] * 3
+
+
 async def test_delay_reports(hass, old):
     entry = old.entry
     assert await hass.config_entries.async_setup(entry.entry_id)

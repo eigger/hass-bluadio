@@ -139,6 +139,7 @@ async def test_mode_configuration_requires_explicit_service_success(contract):
         contract["devices"]["http"]["GET /v1/devices/{device_id}"]["response"]
     )
     device["input_attribution"] = "verified"
+    key = "bid/" + device["device_id"]
     calls = []
 
     async def request(method, path, body=None):
@@ -163,19 +164,17 @@ async def test_mode_configuration_requires_explicit_service_success(contract):
     }
     sessions = SimpleNamespace(
         bridges={"bid": bridge},
-        data={"bluetooth_devices": {"key": record}},
+        data={"bluetooth_devices": {key: record}},
         save=AsyncMock(),
         device_changed=Mock(),
     )
     manager = DeviceRegistrations(sessions)
-    await manager.configure("key", device["config_revision"], True, False, "event")
-    assert sessions.data["avrcp_modes"]["key"] == "event"
+    await manager.configure(key, device["config_revision"], True, False, "event")
+    assert sessions.data["avrcp_modes"][key] == "event"
     assert set(calls[0]["enabled_features"]) == {"battery", "avrcp"}
     device["media_input_source"] = "hid"
     with pytest.raises(BridgeError):
-        await manager.configure(
-            "key", device["config_revision"], True, False, "control"
-        )
+        await manager.configure(key, device["config_revision"], True, False, "control")
     assert len(calls) == 1
     device["media_input_source"] = "avrcp"
 
@@ -186,11 +185,53 @@ async def test_mode_configuration_requires_explicit_service_success(contract):
 
     bridge.client.request = fail
     with pytest.raises(BridgeError):
-        await manager.configure(
-            "key", device["config_revision"], True, False, "control"
-        )
-    assert sessions.data["avrcp_modes"]["key"] == "off"
-    assert sessions.data["device_actions"]["key"]["action"] == "config"
+        await manager.configure(key, device["config_revision"], True, False, "control")
+    assert sessions.data["avrcp_modes"][key] == "event"
+    assert sessions.data["device_actions"][key]["action"] == "config"
+
+    # The pending config must not suppress previously approved observations.
+    from custom_components.bluadio.device_manager import DeviceStream
+    from custom_components.bluadio.volume import physical_volume_state
+
+    sessions.closed = False
+    bridge.bridge_id = "bid"
+    avrcp = AvrcpManager(sessions)
+    avrcp.listeners[key] = Mock()
+    stream = DeviceStream(bridge, Mock(), avrcp.handle)
+    sessions.device_streams = {"bid": stream}
+    device["enabled_features"] = ["avrcp"]
+    event = {"stream_id": "s", "device_id": device["device_id"]}
+    assert await stream.process(
+        {
+            **event,
+            "sequence": 1,
+            "type": "device.snapshot",
+            "data": {"devices": [device]},
+        }
+    )
+    epoch = device["connection_epoch"]
+    assert await stream.process(
+        {
+            **event,
+            "sequence": 2,
+            "type": "avrcp.command",
+            "data": {
+                "connection_epoch": epoch,
+                "input_attribution": "verified",
+                "command": "pause",
+            },
+        }
+    )
+    avrcp.listeners[key].assert_called_once_with("pause")
+    assert await stream.process(
+        {
+            **event,
+            "sequence": 3,
+            "type": "avrcp.volume_changed",
+            "data": {"connection_epoch": epoch, "available": True, "volume": 0.42},
+        }
+    )
+    assert physical_volume_state(sessions, key)["volume"] == 0.42
 
 
 async def test_play_pause_executes_once_only_after_guard_under_lock():

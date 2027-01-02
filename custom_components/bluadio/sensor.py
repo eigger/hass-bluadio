@@ -52,6 +52,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     [DelayReporting(sessions, sid), BluetoothDelay(sessions, sid)]
                 )
             entities.append(SendspinStatus(sessions, sid))
+            entities.extend(
+                PlaybackMetric(sessions, sid, name)
+                for name in ("buffer_ms", "late_chunks", "cache_pauses")
+            )
             async_add_entities(
                 entities,
                 config_subentry_id=sub.subentry_id,
@@ -660,7 +664,7 @@ class DelaySensor(SensorEntity):
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self.async_write_ha_state))
 
-    def report(self):
+    def active_route(self):
         speaker = self.sessions.entry.data["speakers"].get(self.sid, {})
         owner = self.sessions.owners.get(speaker.get("device_key"))
         rows = [
@@ -677,12 +681,43 @@ class DelaySensor(SensorEntity):
         ]
         playing = [r for r in rows if r.get("playback") in ("playing", "paused")]
         rows = playing or rows
-        report = rows[0].get("a2dp_delay") if len(rows) == 1 else None
+        return rows[0] if len(rows) == 1 else {}
+
+    def report(self):
+        report = self.active_route().get("a2dp_delay")
         return (
             report
             if isinstance(report, dict) and report.get("reporting") == "available"
             else {}
         )
+
+
+class PlaybackMetric(DelaySensor):
+    """Show only measurements for the current playback source."""
+
+    def __init__(self, sessions, sid, name):
+        self._attr_translation_key = name
+        super().__init__(sessions, sid)
+        if name == "buffer_ms":
+            self._attr_native_unit_of_measurement = "ms"
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_device_class = SensorDeviceClass.DURATION
+
+    @property
+    def native_value(self):
+        row = self.active_route()
+        source = row.get("source")
+        metrics = row.get("playback_metrics")
+        if (
+            row.get("playback") not in ("playing", "buffering", "paused")
+            or source not in ("sendspin", "mpv")
+            or not isinstance(metrics, dict)
+            or (self.translation_key == "late_chunks" and source != "sendspin")
+            or (self.translation_key == "cache_pauses" and source != "mpv")
+        ):
+            return None
+        value = metrics.get(self.translation_key)
+        return value if type(value) is int and value >= 0 else None
 
 
 class DelayReporting(DelaySensor):

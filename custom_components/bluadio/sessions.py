@@ -719,6 +719,10 @@ class Sessions:
         }
         if target_source == "sendspin":
             body["target_request_id"] = target_request_id
+        elif manager := getattr(self, "sendspin", None):
+            state = manager.speaker_stream_state(owner["speaker_id"]) or {}
+            if state.get("group_id"):
+                body["group_id"] = state["group_id"]
         owner["handoff_request_id"] = req_id
         self.uncertain.add(key)
         await self.save()

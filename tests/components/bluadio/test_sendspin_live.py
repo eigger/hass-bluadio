@@ -198,6 +198,15 @@ async def test_sendspin_end_to_end_with_service(live_service):
     assert lease["source"] == "sendspin"
     await asyncio.sleep(0.05)
 
+    state = await client.request("GET", "state")
+    metrics = next(
+        s["playback_metrics"]
+        for s in state["speakers"]
+        if s["speaker_id"] == module.SID
+    )
+    assert metrics["buffer_ms"] >= 0
+    assert metrics["late_chunks"] >= 0
+
     # Individual volume succeeds.
     vol = await client.request(
         "POST",
@@ -210,6 +219,20 @@ async def test_sendspin_end_to_end_with_service(live_service):
     cbs["group_update"](
         {"group_id": "g1", "group_scope": "group", "playback_state": "playing"}
     )
+    handoff_body = {
+        "controller_id": service.session.controller,
+        "device_key": module.KEY,
+        "generation": 50,
+        "target_source": "mpv",
+    }
+    for stale in ({}, {"group_id": "old"}):
+        with pytest.raises(BridgeError) as err:
+            await client.request(
+                "POST",
+                f"leases/{lease['lease_id']}/handoff",
+                {**handoff_body, **stale, "request_id": str(uuid4())},
+            )
+        assert err.value.code == "preemption_blocked"
     handoff = await client.request(
         "POST",
         f"leases/{lease['lease_id']}/handoff",
@@ -219,6 +242,7 @@ async def test_sendspin_end_to_end_with_service(live_service):
             "device_key": module.KEY,
             "generation": 50,
             "target_source": "mpv",
+            "group_id": "g1",
         },
     )
     assert handoff["termination_confirmed"] is True

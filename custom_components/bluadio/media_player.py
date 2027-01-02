@@ -209,6 +209,22 @@ class Player(MediaPlayerEntity):
         owner = self.sessions.owners.get(self.key)
         return owner if owner and owner.get("source") == "sendspin" else None
 
+    def _controller_target(self):
+        """Snapshot the receiver before waiting for the playback lock."""
+        manager = getattr(self.sessions, "sendspin", None)
+        if not manager:
+            return None
+        owner = self.sessions.owners.get(self.key) or {}
+        if owner and owner.get("source") != "sendspin":
+            return (owner.get("lease_id"), owner.get("generation"))
+        state = manager.speaker_stream_state(self.unique_id) or {}
+        return (
+            owner.get("lease_id"),
+            owner.get("generation"),
+            state.get("connection_epoch"),
+            state.get("group_id"),
+        )
+
     def _sendspin_state(self):
         sendspin = getattr(self.sessions, "sendspin", None)
         if not sendspin or not self._sendspin_owner():
@@ -229,7 +245,12 @@ class Player(MediaPlayerEntity):
             if sendspin and sendspin.can_local_announce(owner["bridge_id"]):
                 flags |= Feature.MEDIA_ANNOUNCE
             ss = self._sendspin_state()
-            if isinstance(ss, dict) and ss.get("controller_active") is True:
+            if (
+                isinstance(ss, dict)
+                and ss.get("controller_active") is True
+                and ss.get("group_id")
+                and ss.get("connection_epoch")
+            ):
                 cmds = set(ss.get("supported_commands") or [])
                 if "play" in cmds:
                     flags |= Feature.PLAY
@@ -1056,7 +1077,12 @@ class Player(MediaPlayerEntity):
             await self.sessions.reconcile(self.key)
 
     async def _advance(self, step, completed=None, guard=None):
+        if guard is not None and not guard():
+            return
+        target = self._controller_target()
         async with self.sessions.locks[self.key]:
+            if target != self._controller_target() and not completed:
+                return
             owner = getattr(self.sessions, "owners", {}).get(self.key)
             if owner and owner.get("source") == "sendspin":
                 if completed:
@@ -1149,32 +1175,38 @@ class Player(MediaPlayerEntity):
 
     async def async_set_repeat(self, repeat):
         if self._sendspin_owner():
+            target = self._controller_target()
             async with self.sessions.locks[self.key]:
-                if self._sendspin_owner():
-                    cmd = {
-                        "off": "repeat_off",
-                        "one": "repeat_one",
-                        "all": "repeat_all",
-                    }.get(str(repeat))
-                    sendspin = getattr(self.sessions, "sendspin", None)
-                    if not cmd or not sendspin:
-                        raise BridgeError.translated("sendspin_use_ma")
-                    await sendspin.send_command(self.unique_id, self.key, cmd)
+                if not self._sendspin_owner() or target != self._controller_target():
+                    return
+                cmd = {
+                    "off": "repeat_off",
+                    "one": "repeat_one",
+                    "all": "repeat_all",
+                }.get(str(repeat))
+                sendspin = getattr(self.sessions, "sendspin", None)
+                if not cmd or not sendspin:
+                    raise BridgeError.translated("sendspin_use_ma")
+                await sendspin.send_command(self.unique_id, self.key, cmd)
+                return
         self._attr_repeat = self.playlist.repeat = repeat
         self.async_write_ha_state()
 
     async def async_set_shuffle(self, shuffle):
         if self._sendspin_owner():
+            target = self._controller_target()
             async with self.sessions.locks[self.key]:
-                if self._sendspin_owner():
-                    sendspin = getattr(self.sessions, "sendspin", None)
-                    if not sendspin:
-                        raise BridgeError.translated("sendspin_use_ma")
-                    await sendspin.send_command(
-                        self.unique_id,
-                        self.key,
-                        "shuffle" if shuffle else "unshuffle",
-                    )
+                if not self._sendspin_owner() or target != self._controller_target():
+                    return
+                sendspin = getattr(self.sessions, "sendspin", None)
+                if not sendspin:
+                    raise BridgeError.translated("sendspin_use_ma")
+                await sendspin.send_command(
+                    self.unique_id,
+                    self.key,
+                    "shuffle" if shuffle else "unshuffle",
+                )
+                return
         self._attr_shuffle = self.playlist.shuffle = shuffle
         self.async_write_ha_state()
 
@@ -1193,8 +1225,12 @@ class Player(MediaPlayerEntity):
             self.async_write_ha_state()
 
     async def control(self, command, **args):
+        transport = command in ("pause", "resume")
+        target = self._controller_target() if transport else None
         async with self.sessions.locks[self.key]:
             await self._reconcile_ended()
+            if transport and target != self._controller_target():
+                return
             if self.key in self.sessions.owners:
                 owner = self.sessions.owners[self.key]
                 if owner.get("source") == "sendspin":
@@ -1330,9 +1366,11 @@ class Player(MediaPlayerEntity):
         if not owner:
             raise BridgeError.translated("seek_changed")
         if owner.get("source") == "sendspin":
+            target = self._controller_target()
             async with sessions.locks[self.key]:
                 if (
-                    sessions.owners.get(self.key) is not owner
+                    target != self._controller_target()
+                    or sessions.owners.get(self.key) is not owner
                     or owner.get("source") != "sendspin"
                 ):
                     raise BridgeError.translated("seek_changed")
@@ -1468,6 +1506,7 @@ class Player(MediaPlayerEntity):
 
     async def async_media_stop(self):
         initial_owner = self.sessions.owners.get(self.key)
+        target = self._controller_target()
         initial_id = (
             (
                 initial_owner["lease_id"],
@@ -1486,6 +1525,10 @@ class Player(MediaPlayerEntity):
             self.playlist.intent += 1
         async with self.sessions.locks[self.key]:
             current_owner = self.sessions.owners.get(self.key)
+            if initial_id is None and current_owner is not None:
+                return
+            if initial_sendspin and target != self._controller_target():
+                return
             if initial_id is not None:
                 if current_owner is None:
                     if not initial_sendspin:
