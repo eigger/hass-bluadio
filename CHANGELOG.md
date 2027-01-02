@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.0 · 2027-01-02
+
+Adds Sendspin server mDNS auto-discovery dropdown and confirmed manual URL lookup (`sendspin_discovery`), switches **Pair with Sendspin server** to one-click one-time `PAIRING_PSK` (`SP:...`, 5-minute expiry) token pairing that stays active when closing the Home Assistant dialog, and includes idle Sendspin level sync and software gain preservation from `#85`. Update the proxy first and then the Home Assistant integration to `0.19.0`.
+
+**Sendspin 자동 전환** 설정에 mDNS 서버 자동 발견 드롭다운과 확인 기반 수동 주소 조회(`sendspin_discovery`)를 추가하고, **Sendspin 서버와 페어링**을 창을 닫아도 유지되는 일회용 `PAIRING_PSK`(`SP:...`, 5분 유효) 즉시 토큰 발급 방식으로 전환했습니다. `#85`의 대기 중 Sendspin 음량·음소거 동기화와 소프트웨어 이득 보존도 함께 포함됩니다. 프록시부터 업데이트한 뒤 HA 통합을 `0.19.0`으로 업데이트하세요.
+
+Back up Home Assistant first. To roll back, reinstall `0.18.0` in HACS and restart HA. Tested with simulated devices only; physical speakers, LAN mDNS discovery, and real Music Assistant remain unverified.
+
+먼저 HA를 백업하세요. 복구하려면 HACS에서 `0.18.0`을 다시 설치하고 HA를 재시작하세요. 모의 장치로만 검증했으며 실물 스피커, 실제 LAN mDNS 발견, 실제 Music Assistant는 미검증입니다.
+
 ## 0.18.0 · 2027-01-02
 
 Adds optional Sendspin automatic switching between Bluadio and Sendspin (Music Assistant) playback, dynamic pairing from Home Assistant, and local announcements over Sendspin audio. Sendspin is disabled by default and never enables on upgrade. Update the proxy first and then the Home Assistant integration to 0.18.0.
