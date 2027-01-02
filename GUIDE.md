@@ -79,7 +79,7 @@ Back up Home Assistant and stop playback. HACS manages the integration. Restart 
 
 Open **Settings → Devices & services → Bluadio → Configure** to manage optional Home Assistant Bluetooth proxy support per Bluadio proxy.
 
-- **Default off:** Both new and existing installations keep **Use Bluetooth proxy** turned off. Older Bluadio services without `ble_proxy` or Home Assistant instances without the Bluetooth integration continue to run audio playback normally.
+- **Default off:** Both new and existing installations keep **Use Bluetooth proxy** turned off. Bluadio services without `ble_proxy` or Home Assistant instances without the Bluetooth integration continue to run audio playback normally.
 - **Adapter roles & scan modes:** Choose **Audio only** (default), **BLE only**, **Audio and BLE** (experimental), or **Do not use this adapter**. The choices are saved while the proxy is off and apply once it is on. **Scan mode** defaults to **Automatic**. It listens passively and switches to active scanning when Home Assistant requests it. Without passive support it stays active. **Active** requests extra data. **Passive** listens only, may miss details and requires BlueZ advertisement monitor support.
 - **Advertisement-only vs connectable:** Without connection permission enabled, the remote scanner registers with `connectable=false` so BTHome, iBeacon, and similar integrations receive advertisements without allowing GATT connections.
 - Update both the service and integration, then enable **Allow connections to all BLE devices** for GATT without address registration. Leave it off for advertisements only. Set **Connection slots** to 1–8 per adapter (default 1). Multiple connections are experimental. Reduce to 1 if playback stalls. Upgrading alone keeps legacy restrictions. Choose whether to allow all when saving settings again. HA displays a short `BA-…` identifier for the adapter. It is not a hardware address.
@@ -93,7 +93,7 @@ Open **Settings → Devices & services → Bluadio → Configure** to manage opt
 
 Run `wpctl status` as the service user on the proxy and check Audio → Sinks. Only active profiles with distinct PipeWire outputs appear. Jacks sharing an output cannot be selected separately, and unplugging an AUX cable may leave the output visible. Reconnect a USB DAC to the same port to restore the existing player if the output identity is unchanged. Restart playback manually. Wired outputs have been tested with simulated devices.
 
-- **If only Skip is shown**, distinguish the HACS integration from the update entity on the proxy device. With integration 0.12.1 or later, check the proxy network after a failed download and press **Check for updates**. Review the offered version, stop playback and choose **Install**. Checking does not install anything. If the version changes during confirmation, review the new offer before selecting it again.
+- **If only Skip is shown**, distinguish the HACS integration from the update entity on the proxy device. Check the proxy network after a failed download and press **Check for updates**. Review the offered version, stop playback and choose **Install**. Checking does not install anything. If the version changes during confirmation, review the new offer before selecting it again.
 - **Failure history** appears in Notifications and **Settings → System → Repairs**. The service can return to idle after about ten minutes while retaining the previous error. In that case `last_update_error` refers to the earlier attempt. A successful release check does not clear the repair. Confirmation of a later successful installation clears it. Do not repeat an unconfirmed install.
 - **Update result:** `rolled_back` in `update_status` means the previous version was restored. For `failed` or `unknown`, reconnect the proxy and check the installed version and result on the host before trying again.
 - **Session records were lost** (for example after restoring a backup): reconnect every proxy registered for the speaker. If one cannot be recovered, restore a backup made before the error first appeared, while the speaker was not playing. An unreachable proxy cannot be skipped.
@@ -133,11 +133,11 @@ When media buttons are enabled and a supported device reports physical volume, B
 
 Close the dialog to discard unsaved edits. From the device menu, select **Back to device list**. Closing the dialog does not undo commands already sent.
 
-When registering an input device, add only unwanted controls to **Inputs to exclude**. Leave it empty to allow all standard keys, buttons, the D-pad and wheel. Mouse and trackball movement and analog gamepad axes start off. Use **Input devices → Configure → device → Keys and buttons** to enable movement or individual axes, or exclude keys. Existing approvals and disabled states are preserved. Update both components for full key support. Older proxies use the original profiles and 64-control limit. Exclude all inputs and clear additions to stop forwarding. Never register a keyboard used to enter passwords. For **Audio devices**, select **Keys and buttons** and enable the HID switch.
+When registering an input device, add only unwanted controls to **Inputs to exclude**. Leave it empty to allow all standard keys, buttons, the D-pad and wheel. Mouse and trackball movement and analog gamepad axes start off. Use **Input devices → Configure → device → Keys and buttons** to enable movement or individual axes, or exclude keys. Existing approvals and disabled states are preserved. Exclude all inputs and clear additions to stop forwarding. Never register a keyboard used to enter passwords. For **Audio devices**, select **Keys and buttons** and enable the HID switch.
 
 Automatic reconnection is preselected for new input devices. Change it in connection settings for existing devices. After a manual disconnect, use **Connect** to resume. Check `reconnect_policy` and `reconnect_state` on the connection sensor. If `action_pending` is true, check the proxy before issuing another command. With HID disabled, suggestions may use the device name and the permission field does not verify access.
 
-**Mouse and trackball movement** is off by default. With service 0.15.0 or later, turn on **Send mouse movement** and set **Movement interval** (250 ms by default, range 100–5000 ms). Windows with zero net movement on both axes produce no event. Look for `control=rel_motion`, `action=move`, and relative device counts in `value.dx` and `value.dy`. Positive values represent right and down. Screen coordinates and pixel distances are unavailable. Check the Recorder settings below.
+**Mouse and trackball movement** is off by default. Turn on **Send mouse movement** and set **Movement interval** (250 ms by default, range 100–5000 ms). Windows with zero net movement on both axes produce no event. Look for `control=rel_motion`, `action=move`, and relative device counts in `value.dx` and `value.dy`. Positive values represent right and down. Screen coordinates and pixel distances are unavailable. Check the Recorder settings below.
 
 Under **Gamepad analog inputs**, select any combination of X, Y, Z, RX, RY and RZ and save. Stick and trigger assignments vary by device. Clear the selection to stop analog input while keeping D-pad and button settings.
 
@@ -183,21 +183,24 @@ To learn a button, save input settings first, then open **Configure** on **Audio
 
 On a supported connected device, **Allow microphone capture** is off by default. Turning it on grants permission only; it does not start recording. **Microphone capturing** turns on only when the proxy confirms the capture source opened. If the proxy connection is lost, its state becomes unavailable until confirmed again. Turning permission off stops local delivery immediately and queues proxy cleanup if needed. Restore the proxy if cleanup remains pending. To use Assist, configure a working Home Assistant Assist pipeline and a Bluadio output with a fixed proxy route. Use a separate output by default. See below for same-headset requirements. In the Bluetooth device settings choose **Configure Assist**, select the microphone, output and pipeline, and optionally select an approved HID button. Enable microphone permission, then press **Start Assist** or hold the selected HID button while speaking. Releasing the HID button ends capture. Capture is limited to 30 seconds; the integration does not save audio or recognition text. Your selected speech provider may send audio outside your network: check its privacy settings. If Assist is unavailable, check the microphone permission, connection, pipeline, and pinned output; reconnect the proxy if cleanup is pending. If response completion cannot be confirmed, Assist remains busy; reconnect the output proxy and stop the output manually if needed. Hardware and actual voice use remain unverified.
 
-## Compatibility and diagnostics
+## Feature settings and diagnostics
 
 Proxy options use IDs to distinguish names that overlap another proxy’s former default or adapter label. Long labels are shortened. If an automation rejects an old name, verify the proxy and adapter in speaker settings and select the current option again.
 
-If a microphone request loses its connection, reconnect the original proxy. With `audio_input_cancel_missing`, the integration blocks late execution of an unreceived request before clearing it. Requests in progress remain under observation. If recovery stalls on an older service, update the service first. Avoid repeating capture requests or deleting stored data.
+If a microphone request loses its connection, reconnect the original proxy. With `audio_input_cancel_missing`, the integration blocks late execution of an unreceived request before clearing it. Requests in progress remain under observation. If recovery stalls, update the service first. Avoid repeating capture requests or deleting stored data.
 
-| Feature | Recommended pairing |
+| Feature | Requirements and settings |
 |---|---|
-| BLE scanning and slots | Integration 0.11.0 and service 0.12.0 or later |
-| Device registration, battery, buttons, physical volume and microphone | Integration 0.13.0 and service 0.13.0 or later |
-| Same-headset Assist during playback | Integration 0.13.0 and service 0.14.0 or later |
-| Optional mouse and trackball movement | Integration 0.14.0 and service 0.15.0 or later |
+| BLE scanning and connection slots | Set up Bluetooth in HA and enable **Use Bluetooth proxy** on the selected adapter. It starts off. |
+| Battery and physical volume | The device must report each value. Test the buttons at low volume and check the reported level before enabling synchronization. |
+| Input device triggers | New input devices allow standard keys, buttons, the D-pad and wheel by default. Choose exclusions in **Keys and buttons**. |
+| Mouse or trackball movement and analog gamepad axes | These start off. Enable movement or individual axes as needed. |
+| Same-headset Assist during playback | Approve microphone capture and profile switching separately. Automatic resumption requires proxy support and a ready track. |
 
-Update the service first. Keep existing pairings. Availability depends on proxy and device support and user approval. Allow microphone capture and headset profile switching separately. Only fully received seekable tracks up to 8 MiB qualify. Only previously playing tracks resume after a successful response. Stop other sources first. If recovery fails, reconnect the original headset and check status before requesting recovery. Never repeat an unconfirmed command.
+Update the service first, then the HA integration. Keep existing pairings. Availability depends on proxy and device support and user approval.
 
-Start speakers at low volume. Confirm that physical buttons report volume before enabling sync. Approve only required input controls. To retire a device, disable microphone and HID permissions and remove its registration.
+**Assist playback recovery** requires a fully received, seekable track of up to 8 MiB. Only previously playing tracks resume after a successful response. Stop other sources first. If recovery fails, reconnect the original headset and check status before requesting recovery. Never repeat an unconfirmed command.
+
+To retire a device, disable microphone and HID permissions and remove its registration.
 
 Download diagnostics from the HA integration entry menu. Check each proxy’s version, capabilities, last successful state request duration (ms), BLE connection failures and dropped advertisements, device capabilities, enabled features and recovery status. A user reported substantially smoother playback after switching to Ethernet. If playback stalls, compare the same track with BLE off and automatic scanning enabled. Request duration does not measure audio delay.
