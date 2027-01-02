@@ -92,6 +92,7 @@ class Player(MediaPlayerEntity):
         self._attr_shuffle = self.playlist.shuffle
         self._attr_sound_mode = self.playlist.sound_mode
         self._sendspin_sample = None
+        self._idle_level_markers = {}
         self._progress_from = None
         self._attr_volume_level, self._attr_is_volume_muted = sessions.levels.get(
             key, [0.25, False]
@@ -109,9 +110,9 @@ class Player(MediaPlayerEntity):
             lambda: self.sessions.device_callbacks.remove(self.async_write_ha_state)
         )
         if sendspin := getattr(self.sessions, "sendspin", None):
-            sendspin.callbacks.append(self.async_write_ha_state)
+            sendspin.callbacks.append(self._sendspin_updated)
             self.async_on_remove(
-                lambda: sendspin.callbacks.remove(self.async_write_ha_state)
+                lambda: sendspin.callbacks.remove(self._sendspin_updated)
             )
         self.async_on_remove(lambda: self._unregister_player())
         if self.playlist.items and self.key in self.sessions.owners:
@@ -119,6 +120,47 @@ class Player(MediaPlayerEntity):
             self._update_progress()
         for bridge in self.sessions.bridges.values():
             self.async_on_remove(bridge.async_add_listener(self._refresh_state))
+
+    def _sendspin_updated(self):
+        # Never copy an initial server default over a saved local playback level.
+        target = self.sessions.sendspin.idle_levels(self.unique_id)
+        if target:
+            bid, state = target
+            changed = False
+            for level_key, revision in (
+                ("volume", "volume_revision"),
+                ("muted", "mute_revision"),
+            ):
+                value = state.get(level_key)
+                marker = (bid, state["connection_epoch"], state[revision])
+                if self._idle_level_markers.get(level_key) == marker:
+                    continue
+                self._idle_level_markers[level_key] = marker
+                if (
+                    self.key in self.sessions.owners
+                    or type(state[revision]) is not int
+                    or state[revision] <= 0
+                ):
+                    continue
+                if (
+                    level_key == "volume"
+                    and type(value) in (int, float)
+                    and 0 <= value <= 1
+                ):
+                    self._attr_volume_level = value
+                    changed = True
+                elif level_key == "muted" and type(value) is bool:
+                    self._attr_is_volume_muted = value
+                    changed = True
+            if changed:
+                self.sessions.levels[self.unique_id] = [
+                    self._attr_volume_level,
+                    self._attr_is_volume_muted,
+                ]
+                self.sessions.entry.async_create_background_task(
+                    self.hass, self.sessions.save(), "Bluadio idle levels"
+                )
+        self.async_write_ha_state()
 
     def _unregister_player(self):
         if self.sessions.players.get(self.unique_id) is self:
@@ -445,7 +487,7 @@ class Player(MediaPlayerEntity):
             pb = ss.get("state")
             if pb == "playing":
                 if isinstance(ss.get("volume"), (int, float)):
-                    self._attr_volume_level = ss["volume"]
+                    self._attr_volume_level = ss.get("pcm_volume", ss["volume"])
                 if isinstance(ss.get("muted"), bool):
                     self._attr_is_volume_muted = ss["muted"]
                 self._apply_sendspin_metadata(ss.get("metadata"))
@@ -463,7 +505,10 @@ class Player(MediaPlayerEntity):
         if (
             owner.get("accepted")
             and bridge.observed_at > self.playlist.accepted_at
-            and all(l["lease_id"] != owner["lease_id"] for l in bridge.data["leases"])
+            and all(
+                lease["lease_id"] != owner["lease_id"]
+                for lease in bridge.data["leases"]
+            )
         ):
             return MediaPlayerState.IDLE  # The proxy has already ended it.
         if self.key in self.sessions.uncertain:
@@ -1109,10 +1154,13 @@ class Player(MediaPlayerEntity):
                     await self._set_physical_volume(key, saved, args["volume"])
                 else:
                     await self.sessions.command(self.key, command, args)
-            elif command == "volume_set":
-                self._attr_volume_level = args["volume"]
-            elif command == "mute_set":
-                self._attr_is_volume_muted = args["muted"]
+            elif command in ("volume_set", "mute_set"):
+                if sendspin := getattr(self.sessions, "sendspin", None):
+                    await sendspin.set_idle_level(self.unique_id, command, args)
+                if command == "volume_set":
+                    self._attr_volume_level = args["volume"]
+                else:
+                    self._attr_is_volume_muted = args["muted"]
             else:
                 raise BridgeError.translated("resume")
             if self.key not in self.sessions.owners:

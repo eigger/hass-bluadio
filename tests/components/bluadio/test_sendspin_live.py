@@ -545,3 +545,33 @@ async def test_live_local_overlay_cancel_and_timeout(playing):
         )
     assert error.value.status == 504
     assert error.value.code == "playback_failed"
+
+
+async def test_live_idle_volume_bound_to_connection(live_service):
+    live = live_service
+    sid = live.module.SID
+    await live.client.request(
+        "POST",
+        f"sendspin/requests/{live.pending['request_id']}/reject",
+        {"reason": "rejected"},
+    )
+    state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
+    path = f"sendspin/speakers/{sid}/commands"
+    body = {
+        "idle": True,
+        "connection_epoch": state["connection_epoch"],
+        "route_id": live.module.ROUTE,
+        "command": "volume_set",
+        "volume": 0.18,
+    }
+    with pytest.raises(BridgeError):
+        await live.client.request(
+            "POST", path, {**body, "connection_epoch": str(uuid4())}
+        )
+    assert (await live.client.request("POST", path, body))["volume"] == 0.18
+    assert live.transport.states[-1][2] == 18
+    assert not live.service.proxy.book.live()
+    live.cbs["server_command"]({"command": "mute", "mute": True})
+    state = (await live.client.request("GET", "sendspin/state"))["speakers"][0]
+    assert state["muted"] and state["volume"] == 0.18
+    assert state["volume_revision"] == state["mute_revision"] == 1
